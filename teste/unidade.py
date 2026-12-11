@@ -689,6 +689,32 @@ def promessa_nao_le_mensagem_compartilhada():
           "relida e deixou de ser promessa: sai")
 
 
+# ---- Windows -----------------------------------------------------------------------------------------------------
+def _pasta_instaladores(arquivos: dict) -> str:
+    import atexit
+    import shutil
+    import tempfile
+    d = tempfile.mkdtemp(prefix="fio-unidade-")
+    atexit.register(shutil.rmtree, d, True)
+    for nome, conteudo in arquivos.items():
+        with open(os.path.join(d, nome), "wb") as f:
+            f.write(conteudo)
+    return d
+
+
+@teste
+def claude_do_npm_roda_o_programa_e_nao_o_cmd():
+    # o claude.cmd do npm passaria o texto das conversas pelo cmd.exe: o Fio acha o programa que ele chama
+    from fio import sistema as S
+    d = _pasta_instaladores({
+        "claude.cmd": b'@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\n'
+                      b'CALL :find_dp0\r\n"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*\r\n'})
+    exe = os.path.join(d, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")
+    os.makedirs(os.path.dirname(exe))
+    open(exe, "wb").close()
+    igual(S._alvo_do_cmd(os.path.join(d, "claude.cmd")), [exe])
+
+
 def main() -> int:
     falhas = 0
     for f in TESTES:

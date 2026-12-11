@@ -35,22 +35,79 @@ def pasta_temporaria() -> str:
 
 # ---- o claude -------------------------------------------------------------------------------------
 def claude_cmd() -> list[str]:
-    """Como chamar o Claude Code. No Windows: o claude.exe do instalador oficial; se for o do npm
-    (claude.cmd), o node direto no cli.js, porque o cmd.exe estraga os argumentos com aspas."""
+    """Como chamar o Claude Code. FIO_CLAUDE aponta para outro (os testes usam o Claude de mentira).
+
+    No Windows, o claude.exe do instalador oficial. O do npm é um claude.cmd, e chamar um .cmd passa os argumentos
+    pelo cmd.exe, que estraga aspas, & | e % (e o texto das conversas vai como argumento): o Fio acha o programa
+    que o .cmd chama e roda direto. Hoje o pacote do npm traz um claude.exe (node_modules/@anthropic-ai/
+    claude-code/bin/claude.exe); os antigos, um cli.js para o node."""
+    fixo = os.environ.get("FIO_CLAUDE")
+    if fixo and os.path.isfile(fixo):
+        return _sem_cmd(fixo)
     p = shutil.which("claude")
     if WINDOWS:
         if not p:
-            for c in (os.path.expanduser("~\\.local\\bin\\claude.exe"),
-                      os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "claude", "claude.exe")):
+            for c in (os.path.join(os.path.expanduser("~"), ".local", "bin", "claude.exe"),
+                      os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "claude", "claude.exe"),
+                      os.path.join(os.environ.get("APPDATA", ""), "npm", "claude.cmd")):
                 if os.path.isfile(c):
                     p = c
                     break
-        if p and p.lower().endswith((".cmd", ".bat")):
-            cli = os.path.join(os.path.dirname(p), "node_modules", "@anthropic-ai", "claude-code", "cli.js")
-            node = shutil.which("node")
-            if node and os.path.isfile(cli):
-                return [node, cli]
+        if p:
+            return _sem_cmd(p)
     return [p or "claude"]
+
+
+def _sem_cmd(caminho: str) -> list[str]:
+    ext = os.path.splitext(caminho)[1].lower()
+    if ext in (".cmd", ".bat"):
+        return _alvo_do_cmd(caminho) or [caminho]
+    if ext in (".js", ".cjs", ".mjs"):
+        return [shutil.which("node") or "node", caminho]
+    if ext in ("", ".py") and _script_python(caminho):
+        # o Claude de mentira dos testes (um script com #!); no Fio.exe, sys.executable é o próprio Fio
+        py = (shutil.which("python") or shutil.which("py")) if getattr(sys, "frozen", False) else sys.executable
+        return [py or "python", caminho]
+    return [caminho]
+
+
+def _script_python(caminho: str) -> bool:
+    if caminho.lower().endswith(".py"):
+        return True
+    try:
+        with open(caminho, "rb") as f:
+            linha = f.readline(200)
+        return linha.startswith(b"#!") and b"python" in linha
+    except OSError:
+        return False
+
+
+def _alvo_do_cmd(caminho: str) -> list[str] | None:
+    """O programa que o .cmd do npm chama: "%dp0%/node_modules/.../claude.exe" (ou .../cli.js, com o node)."""
+    try:
+        with open(caminho, encoding="utf-8", errors="replace") as f:
+            txt = f.read()
+    except OSError:
+        return None
+    pasta = os.path.dirname(os.path.abspath(caminho))
+    alvos = [os.path.normpath(os.path.join(pasta, m.group(1).lstrip("\\")))
+             for m in re.finditer(r'"%(?:~)?dp0%?\\?([^"%]+)"', txt, re.I)]
+    for a in alvos:
+        if a.lower().endswith(".exe") and os.path.basename(a).lower() != "node.exe" and os.path.isfile(a):
+            return [a]
+    for a in alvos:
+        if a.lower().endswith((".js", ".cjs", ".mjs")) and os.path.isfile(a):
+            node = os.path.join(pasta, "node.exe")
+            return [node if os.path.isfile(node) else (shutil.which("node") or "node"), a]
+    # um pacote do npm com o layout de sempre, mesmo que o .cmd mude de formato
+    base = os.path.join(pasta, "node_modules", "@anthropic-ai", "claude-code")
+    for exe in (os.path.join(base, "bin", "claude.exe"),):
+        if os.path.isfile(exe):
+            return [exe]
+    cli = os.path.join(base, "cli.js")
+    if os.path.isfile(cli) and shutil.which("node"):
+        return [shutil.which("node"), cli]
+    return None
 
 
 def tem_claude() -> bool:
