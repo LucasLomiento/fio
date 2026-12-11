@@ -1,6 +1,7 @@
-"""Reuniões de hoje, lidas do mesmo lugar que a barra do Omarchy já usa:
-o script calendar_events.py do plugin do relógio (cache offline do Thunderbird,
-Google Calendar do trabalho incluído). Não duplica a leitura do Thunderbird.
+"""Reuniões de hoje, lidas do cache offline do Thunderbird (com o Google Calendar do trabalho).
+
+Usa o script do plugin do relógio do Omarchy, se ele existir (é o mesmo que a barra mostra), e
+senão a cópia que vem com o Fio (fio/agenda_thunderbird.py), para quem não tem o plugin.
 """
 from __future__ import annotations
 
@@ -9,13 +10,18 @@ import json
 import os
 import subprocess
 
-SCRIPT = os.path.expanduser(
-    "~/.config/omarchy/plugins/lucaslomiento.clock/calendar_events.py"
-)
+PLUGIN = os.path.expanduser("~/.config/omarchy/plugins/lucaslomiento.clock/calendar_events.py")
+PROPRIO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agenda_thunderbird.py")
+SCRIPT = PLUGIN if os.path.exists(PLUGIN) else PROPRIO
+
+
+def _tem_thunderbird() -> bool:
+    return any(os.path.exists(os.path.expanduser(p)) for p in
+               ("~/.config/thunderbird/profiles.ini", "~/.thunderbird/profiles.ini"))
 
 
 def reunioes_hoje() -> list[dict]:
-    if not os.path.exists(SCRIPT):
+    if not os.path.exists(SCRIPT) or not _tem_thunderbird():
         return []
     try:
         p = subprocess.run(["python3", SCRIPT], capture_output=True, text=True, timeout=25)
@@ -65,5 +71,5 @@ if __name__ == "__main__":
 
 
 def disponivel() -> bool:
-    """Há de onde ler a agenda? (o plugin do relógio do Omarchy com o Thunderbird)"""
-    return os.path.exists(SCRIPT)
+    """Há de onde ler a agenda? (o Thunderbird com o calendário em modo offline)"""
+    return os.path.exists(SCRIPT) and _tem_thunderbird()

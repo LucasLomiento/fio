@@ -35,6 +35,9 @@ python3 -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('WebK
 command -v wl-paste >/dev/null || { echo "  falta wl-clipboard: sudo pacman -S wl-clipboard"; falta=1; }
 command -v claude   >/dev/null || { echo "  falta o claude (Claude Code) no PATH"; falta=1; }
 command -v slack    >/dev/null || { echo "  o Slack não está instalado em /usr/bin/slack"; falta=1; }
+# opcional: a agenda vem do Thunderbird (calendário com "Suporte offline"); para ler, precisa do dateutil
+python3 -c "import dateutil" 2>/dev/null \
+  || echo "  (opcional) para ver suas reuniões: sudo pacman -S python-dateutil, e o Thunderbird com a agenda em modo offline"
 [ "$falta" = 1 ] && { echo "Resolva os itens acima e rode de novo."; exit 1; }
 
 echo "==> Instalando comandos em $BIN"

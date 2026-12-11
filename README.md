@@ -199,7 +199,10 @@ limite do plano; `CLAUDE_REAL=1 teste/rodar.sh` usa o de verdade.
 ## Precisa de
 
 `python-gobject`, `gtk4`, `webkitgtk-6.0`, `wl-clipboard`, o `claude` no PATH e o
-Slack em `/usr/bin/slack`. (O instalador confere.)
+Slack em `/usr/bin/slack`. (O instalador confere.) Para as reuniões: o Thunderbird
+com a agenda em modo offline e `python-dateutil` (o Fio lê o cache do Thunderbird
+com a cópia que vem nele, `fio/agenda_thunderbird.py`, ou com o plugin do relógio
+do Omarchy, se existir).
 
 ## Conferido no Slack de verdade (09/12/2026, Slack 4.53)
 
@@ -228,7 +231,8 @@ seletores (`window.__FIO._alvo(el)` mostra o que ele entende de um elemento).
 | `fio/caderno.py` | o caderno de cada conversa: aplica o que o Claude devolve, tarefas com número |
 | `fio/extras.py` | busca, agendar envio, respostas prontas, "me lembre se ninguém responder" |
 | `docs/caderno-ritmo-lider.md` | o contrato entre a ponte e a janela (ritmo, caderno, modo líder, extras) |
-| `fio/calendario.py` | reuniões de hoje (via o script do relógio do Omarchy) |
+| `fio/calendario.py` | reuniões de hoje (cache do Thunderbird; marca as da equipe no modo líder) |
+| `fio/agenda_thunderbird.py` | leitor do cache de agenda do Thunderbird (cópia do plugin do relógio) |
 | `fio/store.py` | estado em `~/.local/share/fio/state.json` |
 | `fio/tema.py` | cores e fontes lidas do Zed (a cara do Crew) |
 | `fio/chat.py` | o chat: ler ao vivo, imagens, enviar com arquivos, reagir, editar, apagar, baixar |
