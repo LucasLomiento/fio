@@ -21,6 +21,7 @@ const UI = {
   focoVisto: Number(localStorage.getItem('fio.foco') || 0),
   passosEscondidos: localStorage.getItem('fio.passos') === '0',
   hist: [],                                        // de onde você veio: [{sel, thread}] (o botão Voltar)
+  frente: [],                                      // para onde dá para ir de novo depois de voltar (Avançar)
   voltando: false,
 };
 const $ = (s, r=document) => r.querySelector(s);
@@ -28,13 +29,26 @@ const $$ = (s, r=document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function send(msg){ try{ window.webkit.messageHandlers.fio.postMessage(JSON.stringify(msg)); }catch(e){ console.log('send', JSON.stringify(msg).slice(0,300)); } }
 function hash(s){ let h=0; for(const c of String(s)) h=(h*31 + c.charCodeAt(0))|0; return (h>>>0).toString(36); }
-// Voltar: cada ida a outro lugar (outra tela, outra conversa, outra thread) guarda de onde você veio
+// Voltar e Avançar, como num navegador: cada ida a outro lugar (outra tela, outra conversa, outra
+// thread) guarda de onde você veio; voltar guarda onde você estava para poder avançar de novo
+function aqui(){ return {sel:UI.sel||null, thread:UI.thread&&UI.thread.ts||null}; }
+function mesmoLugar(a, b){ return !!a && !!b && a.sel===b.sel && a.thread===b.thread; }
 function marcarVolta(sel, thread){
-  const de={sel:UI.sel||null, thread:UI.thread&&UI.thread.ts||null};
-  if(UI.voltando || (de.sel===(sel||null) && de.thread===(thread||null))) return;
-  const ult=UI.hist[UI.hist.length-1];
-  if(ult && ult.sel===de.sel && ult.thread===de.thread) return;
+  const de=aqui();
+  if(UI.voltando || mesmoLugar(de, {sel:sel||null, thread:thread||null})) return;
+  UI.frente=[];                      // caminho novo: o "avançar" de antes não vale mais
+  if(mesmoLugar(UI.hist[UI.hist.length-1], de)) return;
   UI.hist.push(de); if(UI.hist.length>40) UI.hist.shift();
+}
+function irPara(v){
+  UI.voltando=true;
+  try{
+    if(v.sel && v.sel.startsWith('c:')){
+      abrirChat(v.sel.slice(2), {thread:v.thread||undefined, foco:false});
+      if(!v.thread && UI.thread){ UI.thread=null; if(UI.rtab==='thread') UI.rtab='claude'; renderRight(); }
+    } else selecionar(v.sel);
+  } finally { UI.voltando=false; }
+  renderTop();
 }
 function lugarNome(v){
   const s=v&&v.sel;
@@ -45,14 +59,12 @@ function lugarNome(v){
   return {dia:'Fechar o dia', estilo:'Seu jeito', ajustes:'Ajustes', busca:'a busca'}[s] || 'a tela anterior';
 }
 function voltar(){
-  const v=UI.hist.pop(); if(!v){ renderTop(); return; }
-  UI.voltando=true;
-  try{
-    if(v.sel && v.sel.startsWith('c:')){
-      abrirChat(v.sel.slice(2), {thread:v.thread||undefined, foco:false});
-      if(!v.thread && UI.thread){ UI.thread=null; if(UI.rtab==='thread') UI.rtab='claude'; renderRight(); }
-    } else selecionar(v.sel);
-  } finally { UI.voltando=false; }
+  const v=UI.hist.pop(); if(!v) return;
+  UI.frente.push(aqui()); irPara(v);
+}
+function avancar(){
+  const v=UI.frente.pop(); if(!v) return;
+  UI.hist.push(aqui()); irPara(v);
 }
 function guardar(){ if(UI.sel) localStorage.setItem('fio.sel', UI.sel); else localStorage.removeItem('fio.sel'); }
 function cfg(){ return (D && D.config) || {}; }
@@ -82,6 +94,7 @@ function lugarToast(el){
 const ICON = {
   hash:'<svg class="ic" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14M10 4L8 20M16 4l-2 16"/></svg>',
   voltar:'<svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>',
+  avancar:'<svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
   lock:'<svg class="ic" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   users:'<svg class="ic" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21 20c0-2.6-1.6-4.8-4-5.6"/></svg>',
   user:'<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>',

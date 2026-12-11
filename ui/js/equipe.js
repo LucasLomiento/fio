@@ -216,7 +216,8 @@ function frentesDe(uid){
   // 4) quem espera resposta dela
   for(const x of esperam){
     const th=x.tipo==='mencao'?x.thread_ts:null;
-    fr(chaveFrente(x.channel, th), {channel:x.channel, thread:th, label:x.label, tipo:x.tipo}).esperam.push(x);
+    const g=fr(chaveFrente(x.channel, th), {channel:x.channel, thread:th, label:x.label, tipo:x.tipo});
+    g.esperam.push(x); if(th && x.titulo && !g.tituloThread) g.tituloThread=x.titulo;
   }
   return ordem.map(fk=>{
     const g=F[fk], c=convDaFrente(fk);
@@ -228,7 +229,10 @@ function frentesDe(uid){
       if(x){ e.semResposta=x; g.esperam=g.esperam.filter(y=>y!==x); }
     }
     g.conv=c;
-    g.titulo=(c&&c.analise&&c.analise.titulo)||null;
+    // o título do Claude é da conversa acompanhada; uma thread de um canal acompanhado inteiro tem o assunto dela
+    const exata=c && (c.k===fk || !g.thread);
+    const raiz=g.thread && c ? (c.mensagens||[]).find(m=>m.ts===g.thread) : null;
+    g.titulo=(exata && c.analise && c.analise.titulo) || g.tituloThread || (raiz && curto(textoPlano(raiz.text),80)) || null;
     g.onde=g.tipo==='dm' ? 'mensagem direta' : label(c ? c.name : (g.label||g.channel));
     for(const e of g.entregas) e.etapa=etapaEntrega(e, g);
     g.entregas.sort((a,b)=>(a.feita-b.feita) || prazoInfo(a.prazo).ord-prazoInfo(b.prazo).ord);
