@@ -167,7 +167,7 @@ const SELETOR='[data-bv],[data-bvesc],[data-ti],[data-mi],[data-emoji],[data-men
   '[data-ver],[data-baixar],[data-arqslack],[data-fecharlb],[data-edsalvar],[data-edcancelar],[data-fer],[data-claude],[data-enviar],[data-rmanx],'+
   '[data-av],[data-tar],[data-lembrar],[data-pend],[data-ask],[data-parar],[data-analisar],[data-resumir],[data-estilo],[data-cfg],[data-texto],[data-exp],'+
   '[data-antigas],[data-recarregar],[data-thread],[data-url],[data-canal],[data-pi],#team,'+
-  '[data-agenda],[data-reler],[data-reabrir],[data-tirar],[data-dm],[data-resumo-pessoa],[data-pequipe],[data-x]';
+  '[data-agenda],[data-reler],[data-reabrir],[data-tirar],[data-dm],[data-resumo-pessoa],[data-pequipe],[data-seguir-frente],[data-x]';
 // confirmação de dois cliques que sobrevive a um redesenho da tela: armado('tirar:U1') -> true por 4 s
 function armado(k){ return !!(UI.armado && UI.armado.k===k && Date.now()<UI.armado.ate); }
 function armar(k, repintar){ UI.armado={k, ate:Date.now()+4000}; repintar(); setTimeout(()=>{ if(UI.armado && UI.armado.k===k){ UI.armado=null; repintar(); } }, 4100); }
@@ -219,6 +219,9 @@ document.addEventListener('click', e=>{
   if(ds.desadiar){ desadiar(ds.desadiar); return; }
   if(ds.desfazer){ desfazer(ds.desfazer); return; }
   if(ds.seguir){ seguirConversa(ds.seguir); return; }
+  if(ds.seguirFrente){ const [ch, th]=ds.seguirFrente.split('|'); const r=conversa(ch);
+    send(th ? {action:'seguir', channel:ch, ts:th, thread_ts:th} : {action:'seguir', channel:ch, name:r?r.label:ch});
+    toast('O Claude vai ler '+(th?'a thread':(r?label(r.label):'a conversa'))+' e marcar a entrega quando ela acontecer'); return; }
   if(ds.seguirThread){ if(UI.thread){ send({action:'seguir', channel:UI.thread.channel, ts:UI.thread.ts, thread_ts:UI.thread.ts}); toast('O Claude está lendo a thread'); } return; }
   if(ds.fav){ const sim=!(D.favoritos||[]).includes(ds.fav); send({action:'favorito', id:ds.fav, sim});
     D.favoritos=sim?(D.favoritos||[]).concat([ds.fav]):(D.favoritos||[]).filter(x=>x!==ds.fav);

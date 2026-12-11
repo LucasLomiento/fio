@@ -74,12 +74,15 @@ function tituloItem(it){
   if(it.tipo==='tarefa') return i.texto;
   if(it.tipo==='cobrar') return 'Lembrete: '+i.texto;
   if(it.tipo==='entrega') return (i.dono&&i.dono!=='eu'?primeiroNome(i.dono)+': ':'')+i.texto;
+  if(it.tipo==='frente') return i.texto;
   return 'Esperando '+(i.quem||i.onde);
 }
 function acaoItem(key, acao, el){
   const it=ITENS[key]; if(!it) return;
   const i=it.item;
   if(acao==='abrir'){ if(i.alvo&&i.alvo.channel) abrirChat(i.alvo.channel, {thread:i.alvo.thread, msg:i.alvo.msg}); return; }
+  if(acao==='resolver' && i.oks){ resolverVarios(i.oks, tituloItem(it), 'Marcado como entregue'); return; }
+  if(acao==='desfazer' && i.oks){ for(const k of i.oks) desfazer(k); return; }
   if(acao==='resolver'){ resolver(i.ok||i.key, tituloItem(it), ['entrega','pprom'].includes(it.tipo)?'Marcado como entregue':null); return; }
   if(acao==='descobrar'){ descobrar(i.ck); return; }
   if(acao==='adiar') menuAdiar(el, {key:i.key, titulo:tituloItem(it), n:i.n||0});
@@ -88,6 +91,12 @@ function resolver(key, titulo, msg){
   send({action:'dispensar',key,titulo}); D.feitos=D.feitos||{}; D.feitos[key]=agora();
   const d=D.dia||(D.dia={}); (d.resolvidas||(d.resolvidas=[])).push({key,titulo,t:agora()});
   toast(msg||'Marcado como resolvido', [{t:'Desfazer', fn:()=>desfazer(key)}]); render(D);
+}
+// a mesma entrega pode ter mais de uma chave (a tarefa do caderno e a promessa que a pessoa escreveu)
+function resolverVarios(keys, titulo, msg){
+  D.feitos=D.feitos||{}; const d=D.dia||(D.dia={});
+  for(const key of keys){ send({action:'dispensar',key,titulo}); D.feitos[key]=agora(); (d.resolvidas||(d.resolvidas=[])).push({key,titulo,t:agora()}); }
+  toast(msg||'Marcado como resolvido', [{t:'Desfazer', fn:()=>{ for(const key of keys) desfazer(key); }}]); render(D);
 }
 function desfazer(key){
   send({action:'dispensar',key,desfazer:true}); if(D.feitos) delete D.feitos[key];

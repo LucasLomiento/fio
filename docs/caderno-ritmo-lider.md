@@ -100,6 +100,17 @@ Ações da janela:
   `{action:'resumo_pessoa', id}` (Claude por clique; enquanto isso `D.ocupado['p:'+uid]='resumindo'`).
 - O Fio só vê o que você vê no Slack: canais em que você está; não as DMs dela com outras pessoas.
 
+Página da pessoa (ui/js/equipe.js, `frentesDe`): tudo o que ela tem numa mesma conversa
+(canal, ou canal + thread) fica junto, uma "frente" por conversa. Dentro dela, cada entrega
+mostra a etapa — `Assumiu`/`<Nome> pediu` → `Em andamento` | `Esperando a <Nome>` |
+`Atrasada` | `sem resposta` → `Entregue` — e a linha do tempo com as mensagens que provam
+cada passo. Juntam numa entrega só: a tarefa do caderno (dono = a pessoa), a promessa com
+prazo que ela escreveu (mesma mensagem, mesmo dia de prazo ou mesmas palavras), o pedido sem
+resposta que originou a tarefa e o que ela espera de alguém na mesma conversa (a pergunta sem
+resposta e a tarefa do caderno "para" ela). "Entregue" marca todas as chaves juntas; o Claude
+marca sozinho (com a mensagem que prova) nas conversas que acompanha, e uma frente de conversa
+não acompanhada oferece "Acompanhar com o Claude".
+
 ## 4. Extras (sem Claude)
 
 - **Buscar em todas as mensagens**: `{action:'buscar', q, pagina}` → `window.__busca({q, pagina, ok,
