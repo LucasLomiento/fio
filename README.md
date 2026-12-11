@@ -155,18 +155,25 @@ conta Empresa, como quando você cola uma conversa no chat.
 
 ## Instalar
 
+Do pacote (`fio-<versão>-linux.tar.gz`, na página de versões do GitHub):
+
 ```bash
+tar -xzf fio-0.1.0-linux.tar.gz
+cd fio-0.1.0-linux
 ./instalar.sh
 ```
 
-Põe o **Fio** no menu, faz o atalho do **Slack** abrir com a porta do Fio e cria
-os comandos `fio` e `fio-slack`. Depois, uma vez:
+Sem sudo: copia o Fio para `~/.local/lib/fio`, põe o **Fio** no menu, faz o atalho
+do **Slack** abrir com a porta do Fio e cria os comandos `fio` e `fio-slack`. De um
+clone do git, o mesmo `./instalar.sh` usa a própria pasta (mudou o código, é só
+reabrir o Fio). Depois, uma vez:
 
-1. feche o Slack **por completo** (bandeja → Sair; `Super+W` não basta);
-2. abra o Slack de novo pelo menu;
-3. abra o **Fio**.
+1. feche o Slack **por completo** (bandeja → Sair; fechar a janela não basta);
+2. abra o **Fio**: ele confere o Slack e o Claude e tem o botão *Abrir o Slack pelo Fio*.
 
-Para desfazer: `./instalar.sh --remover` (os dados em `~/.local/share/fio` ficam).
+Para desfazer: `~/.local/lib/fio/instalar.sh --remover` (os dados em `~/.local/share/fio` ficam).
+
+Para montar o pacote: `pacote/montar.sh` (sai em `dist/`, só com o que está salvo no git).
 
 ## Experimentar sem a conta real
 
@@ -198,11 +205,18 @@ limite do plano; `CLAUDE_REAL=1 teste/rodar.sh` usa o de verdade.
 
 ## Precisa de
 
-`python-gobject`, `gtk4`, `webkitgtk-6.0`, `wl-clipboard`, o `claude` no PATH e o
-Slack em `/usr/bin/slack`. (O instalador confere.) Para as reuniões: o Thunderbird
-com a agenda em modo offline e `python-dateutil` (o Fio lê o cache do Thunderbird
-com a cópia que vem nele, `fio/agenda_thunderbird.py`, ou com o plugin do relógio
-do Omarchy, se existir).
+- **Linux** com o GTK 4 e o WebKitGTK 6.0 para o Python (o instalador mostra o
+  comando da sua distro): Arch, Fedora 39+, Ubuntu 24.04+, Debian 13+. Wayland
+  ou X11.
+- **O app do Slack**: pacote da distro (deb, rpm, AUR), snap ou flatpak.
+- **O Claude Code** (`claude`), com a sua conta.
+- Opcional: `notify-send` (avisos de tarefas); para as reuniões, o Thunderbird
+  com a agenda em modo offline e `python-dateutil` (o Fio lê o cache do
+  Thunderbird com a cópia que vem nele, `fio/agenda_thunderbird.py`, ou com o
+  plugin do relógio do Omarchy, se existir).
+
+Ainda não roda no **Windows** nem no **macOS**: a janela é GTK + WebKitGTK, que
+só existem no Linux.
 
 ## Conferido no Slack de verdade (09/12/2026, Slack 4.53)
 

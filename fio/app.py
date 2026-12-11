@@ -31,7 +31,17 @@ AQUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UI = os.path.join(AQUI, "ui", "index.html")
 LANCADOR_SLACK = os.path.join(AQUI, "bin", "fio-slack")
 PORTA_SLACK = int(os.environ.get("FIO_SLACK_PORT", "9271"))
-PERFIL_SLACK = os.environ.get("FIO_SLACK_PERFIL", os.path.expanduser("~/.config/Slack-fio"))
+def _slack_flatpak() -> bool:
+    """O Slack desta máquina é o do flatpak (sem o do sistema nem o snap)? Igual ao bin/fio-slack."""
+    if os.path.exists("/usr/bin/slack") or os.path.exists("/snap/bin/slack"):
+        return False
+    return any(os.path.isdir(os.path.expanduser(d)) for d in
+               ("/var/lib/flatpak/app/com.slack.Slack", "~/.local/share/flatpak/app/com.slack.Slack"))
+
+
+# o perfil do Slack aberto pelo Fio (o mesmo que o bin/fio-slack escolhe)
+PERFIL_SLACK = os.environ.get("FIO_SLACK_PERFIL") or os.path.expanduser(
+    "~/.var/app/com.slack.Slack/config/Slack-fio" if _slack_flatpak() else "~/.config/Slack-fio")
 PASTA_ENVIO = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir(), "fio-envio")
 
 
@@ -384,7 +394,8 @@ class FioApp(Gtk.Application):
 
     def _checar_(self) -> dict:
         out = {"claude": False, "claude_logado": False, "claude_plano": None,
-               "slack": bool(shutil.which("slack") or os.path.exists("/usr/bin/slack")),
+               "slack": bool(shutil.which("slack") or os.path.exists("/usr/bin/slack")
+                             or os.path.exists("/snap/bin/slack") or _slack_flatpak()),
                "slack_aberto": False, "slack_porta": False, "slack_logado": False,
                "nome": None, "time": None, "calendario": calendario.disponivel()}
         if shutil.which("claude"):
@@ -435,8 +446,8 @@ class FioApp(Gtk.Application):
 
     def _entrar_claude(self):
         """Abre um terminal com o Claude Code, para fazer o login."""
-        for t in (["xdg-terminal-exec"], ["foot"], ["kitty"], ["alacritty", "-e"], ["ghostty", "-e"],
-                  ["gnome-terminal", "--"], ["konsole", "-e"], ["xterm", "-e"]):
+        for t in (["xdg-terminal-exec"], ["x-terminal-emulator", "-e"], ["ptyxis", "--"], ["gnome-terminal", "--"],
+                  ["konsole", "-e"], ["foot"], ["kitty"], ["alacritty", "-e"], ["ghostty", "-e"], ["xterm", "-e"]):
             if shutil.which(t[0]):
                 try:
                     subprocess.Popen(t + ["claude"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -446,15 +457,34 @@ class FioApp(Gtk.Application):
 
     # ---- ações --------------------------------------------------------------
     def _copiar(self, texto):
+        # pela área de transferência do GTK (Wayland e X11); sem ela, wl-copy ou xclip
         try:
-            p = subprocess.Popen(["wl-copy"], stdin=subprocess.PIPE)
-            p.communicate(texto.encode())
+            cb = Gdk.Display.get_default().get_clipboard()
+            cb.set_content(Gdk.ContentProvider.new_for_bytes("text/plain;charset=utf-8",
+                                                             GLib.Bytes.new(texto.encode())))
+            return
         except Exception:
             pass
+        for cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"]):
+            if shutil.which(cmd[0]):
+                try:
+                    subprocess.Popen(cmd, stdin=subprocess.PIPE).communicate(texto.encode())
+                    return
+                except Exception:
+                    continue
 
     def _abrir(self, url):
-        if url:
+        if not url:
+            return
+        try:
             subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except FileNotFoundError:
+            try:
+                from gi.repository import Gio
+                uri = url if "://" in url else Gio.File.new_for_path(url).get_uri()
+                Gio.AppInfo.launch_default_for_uri(uri, None)
+            except Exception:
+                pass
 
     def _abrir_conversa(self, channel, ts=None, thread_ts=None, url=None):
         """Abre a conversa no app do Slack (link slack://), não no navegador."""

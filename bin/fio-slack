@@ -11,22 +11,44 @@
 # vez ele é copiado do perfil normal (sem caches), para você continuar logado;
 # o perfil original fica intacto.
 #
-# Se por qualquer motivo o Slack com a porta não subir, abre o Slack normal —
-# você nunca fica sem Slack por causa do Fio.
+# Acha o Slack instalado pelo pacote da distro (deb, rpm, AUR), pelo snap ou
+# pelo flatpak. Se por qualquer motivo o Slack com a porta não subir, abre o
+# Slack normal — você nunca fica sem Slack por causa do Fio.
 
 PORT="${FIO_SLACK_PORT:-9271}"
-ORIGINAL="${HOME}/.config/Slack"
-PERFIL="${FIO_SLACK_PERFIL:-${HOME}/.config/Slack-fio}"
 LOG="${XDG_STATE_HOME:-$HOME/.local/state}/fio/slack.log"
 mkdir -p "$(dirname "$LOG")"
 
-slack_normal() { exec /usr/bin/slack "$@"; }
+# onde está o Slack, e onde fica o perfil dele
+SLACK=(); ORIGINAL="${HOME}/.config/Slack"; PERFIL_PADRAO="${HOME}/.config/Slack-fio"
+if [ -n "${FIO_SLACK_BIN:-}" ]; then
+  SLACK=("$FIO_SLACK_BIN")
+elif [ -x /usr/bin/slack ]; then
+  SLACK=(/usr/bin/slack)
+elif [ -x /snap/bin/slack ]; then
+  SLACK=(/snap/bin/slack)
+  [ -d "$HOME/snap/slack/current/.config/Slack" ] && ORIGINAL="$HOME/snap/slack/current/.config/Slack"
+elif command -v flatpak >/dev/null 2>&1 && flatpak info com.slack.Slack >/dev/null 2>&1; then
+  # o flatpak só escreve na pasta dele: o perfil do Fio fica lá dentro
+  SLACK=(flatpak run com.slack.Slack)
+  ORIGINAL="$HOME/.var/app/com.slack.Slack/config/Slack"
+  PERFIL_PADRAO="$HOME/.var/app/com.slack.Slack/config/Slack-fio"
+elif command -v slack >/dev/null 2>&1; then
+  SLACK=("$(command -v slack)")
+else
+  echo "$(date '+%F %T') não achei o Slack instalado" >>"$LOG"
+  echo "Não achei o Slack. Instale o app do Slack (slack.com/downloads/linux) e tente de novo." >&2
+  exit 1
+fi
+PERFIL="${FIO_SLACK_PERFIL:-$PERFIL_PADRAO}"
+
+slack_normal() { exec "${SLACK[@]}" "$@"; }
 
 # Se o Slack do Fio já está aberto (ou subindo), só repassa para ele: traz
 # para frente / abre o link. Mesmo perfil = o Slack entrega para a janela aberta.
 if pgrep -f -- "--user-data-dir=${PERFIL}" >/dev/null 2>&1 ||
    curl -s -m 2 "http://127.0.0.1:${PORT}/json/version" >/dev/null 2>&1; then
-  exec /usr/bin/slack --user-data-dir="${PERFIL}" "$@"
+  exec "${SLACK[@]}" --user-data-dir="${PERFIL}" "$@"
 fi
 
 # Se há um Slack rodando sem a porta, avisa (não derruba o Slack dele sozinho).
@@ -37,19 +59,24 @@ if pgrep -x slack >/dev/null 2>&1; then
 fi
 
 # Primeira vez: cria o perfil do Fio a partir do seu (sem caches, ~20 MB).
-if [ ! -d "${PERFIL}" ] && [ -d "${ORIGINAL}" ]; then
-  mkdir -p "${PERFIL}.tmp" &&
-  (cd "${ORIGINAL}" && tar --exclude='./Cache' --exclude='./Code Cache' \
-      --exclude='./GPUCache' --exclude='./GPUPersistentCache' \
-      --exclude='./DawnGraphiteCache' --exclude='./DawnWebGPUCache' \
-      --exclude='./Service Worker' --exclude='./logs' --exclude='./Crashpad' \
-      --exclude='./Singleton*' --exclude='./SingletonLock' \
-      -cf - .) | (cd "${PERFIL}.tmp" && tar -xf -) &&
-  mv "${PERFIL}.tmp" "${PERFIL}" || rm -rf "${PERFIL}.tmp"
+# Sem perfil normal (Slack nunca aberto), o Slack do Fio começa vazio e pede o login.
+if [ ! -d "${PERFIL}" ]; then
+  if [ -d "${ORIGINAL}" ]; then
+    mkdir -p "${PERFIL}.tmp" &&
+    (cd "${ORIGINAL}" && tar --exclude='./Cache' --exclude='./Code Cache' \
+        --exclude='./GPUCache' --exclude='./GPUPersistentCache' \
+        --exclude='./DawnGraphiteCache' --exclude='./DawnWebGPUCache' \
+        --exclude='./Service Worker' --exclude='./logs' --exclude='./Crashpad' \
+        --exclude='./Singleton*' --exclude='./SingletonLock' \
+        -cf - .) | (cd "${PERFIL}.tmp" && tar -xf -) &&
+    mv "${PERFIL}.tmp" "${PERFIL}" || rm -rf "${PERFIL}.tmp"
+  else
+    mkdir -p "${PERFIL}"
+  fi
 fi
 
 if [ -d "${PERFIL}" ]; then
-  /usr/bin/slack --remote-debugging-port="${PORT}" --user-data-dir="${PERFIL}" "$@" >>"$LOG" 2>&1 &
+  "${SLACK[@]}" --remote-debugging-port="${PORT}" --user-data-dir="${PERFIL}" "$@" >>"$LOG" 2>&1 &
   pid=$!
   # Se recusar ou cair logo de cara, cai para o Slack normal.
   for _ in 1 2 3 4 5 6; do

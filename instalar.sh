@@ -1,95 +1,165 @@
 #!/usr/bin/env bash
-# Instala o Fio para o seu usuário (sem sudo): atalhos no menu, o Slack passando
-# a abrir com a porta que o Fio usa, e os comandos `fio` e `fio-slack` no PATH.
-# Nada é alterado dentro do Slack. Desfaz com:  ./instalar.sh --remover
+# Instala o Fio para o seu usuário (sem sudo): o Fio no menu de aplicativos, o
+# Slack passando a abrir com a porta que o Fio usa, e os comandos `fio` e
+# `fio-slack` em ~/.local/bin. Nada é alterado dentro do Slack.
+#
+#   ./instalar.sh            instala (de um pacote baixado: copia para ~/.local/lib/fio;
+#                            de um clone do git: usa a própria pasta, para quem mexe no código)
+#   ./instalar.sh --remover  desinstala (os seus dados em ~/.local/share/fio ficam)
 set -euo pipefail
 
 AQUI="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
-APPS="$HOME/.local/share/applications"
+DADOS="${XDG_DATA_HOME:-$HOME/.local/share}"
+APPS="$DADOS/applications"
 BIN="$HOME/.local/bin"
-ICONS="$HOME/.local/share/icons/hicolor/scalable/apps"
-SLACK_BAK="$APPS/slack.desktop.fio-bak"
+ICONS="$DADOS/icons/hicolor/scalable/apps"
+DESTINO="$HOME/.local/lib/fio"
+
+if [ -t 1 ]; then V=$'\033[32m'; A=$'\033[33m'; N=$'\033[1m'; R=$'\033[0m'; else V= A= N= R=; fi
+ok()    { printf '%s✓%s %s\n' "$V" "$R" "$*"; }
+aviso() { printf '%s!%s %s\n' "$A" "$R" "$*"; }
+tem()   { command -v "$1" >/dev/null 2>&1; }
+
+# o atalho do Slack que o menu usa: o do pacote (slack.desktop), o do snap ou o do flatpak.
+# O Fio põe um com o mesmo nome na sua pasta, que vale no lugar do original.
+SLACK_ID=""; SLACK_ORIGINAL=""
+for id in slack.desktop slack_slack.desktop com.slack.Slack.desktop; do
+  for d in /usr/share/applications /usr/local/share/applications /var/lib/snapd/desktop/applications \
+           /var/lib/flatpak/exports/share/applications "$DADOS/flatpak/exports/share/applications"; do
+    if [ -f "$d/$id" ]; then SLACK_ID="$id"; SLACK_ORIGINAL="$d/$id"; break 2; fi
+  done
+done
+[ -n "$SLACK_ID" ] || SLACK_ID="slack.desktop"
+SLACK_BAK="$APPS/$SLACK_ID.fio-bak"
 
 remover() {
   rm -f "$BIN/fio" "$BIN/fio-slack" "$APPS/fio.desktop" "$ICONS/fio.svg"
+  rm -rf "$DESTINO"
   if [ -f "$SLACK_BAK" ]; then
-    mv -f "$SLACK_BAK" "$APPS/slack.desktop"
-    echo "Slack: atalho restaurado."
-  else
-    rm -f "$APPS/slack.desktop"
+    mv -f "$SLACK_BAK" "$APPS/$SLACK_ID"
+    ok "Slack: atalho restaurado."
+  elif grep -qs "fio-slack" "$APPS/$SLACK_ID"; then
+    rm -f "$APPS/$SLACK_ID"
   fi
-  update-desktop-database "$APPS" 2>/dev/null || true
-  echo "Fio removido. (os dados em ~/.local/share/fio foram mantidos)"
-  if [ -d "$HOME/.config/Slack-fio" ]; then
-    echo "O perfil do Slack usado pelo Fio ficou em ~/.config/Slack-fio (tem o seu login)."
-    echo "O Slack volta a abrir com o perfil normal; apague essa pasta se não for mais usar."
-  fi
+  tem update-desktop-database && update-desktop-database "$APPS" 2>/dev/null || true
+  ok "Fio removido. (os seus dados em ~/.local/share/fio foram mantidos)"
+  for p in "$HOME/.config/Slack-fio" "$HOME/.var/app/com.slack.Slack/config/Slack-fio"; do
+    if [ -d "$p" ]; then
+      echo "O perfil do Slack usado pelo Fio ficou em $p (tem o seu login)."
+      echo "O Slack volta a abrir com o perfil normal; apague essa pasta se não for mais usar."
+    fi
+  done
   exit 0
 }
 [ "${1:-}" = "--remover" ] && remover
 
-echo "==> Conferindo o necessário"
-falta=0
-python3 -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('WebKit','6.0'); from gi.repository import Gtk,WebKit" 2>/dev/null \
-  || { echo "  faltam GTK4/WebKit6 para Python: sudo pacman -S python-gobject gtk4 webkitgtk-6.0"; falta=1; }
-command -v wl-paste >/dev/null || { echo "  falta wl-clipboard: sudo pacman -S wl-clipboard"; falta=1; }
-command -v claude   >/dev/null || { echo "  falta o claude (Claude Code) no PATH"; falta=1; }
-command -v slack    >/dev/null || { echo "  o Slack não está instalado em /usr/bin/slack"; falta=1; }
-# opcional: a agenda vem do Thunderbird (calendário com "Suporte offline"); para ler, precisa do dateutil
+# --- o que precisa ------------------------------------------------------------------------------
+echo "${N}Conferindo o necessário${R}"
+if tem pacman; then GER=pacman; elif tem apt-get; then GER=apt; elif tem dnf; then GER=dnf; elif tem zypper; then GER=zypper; else GER=; fi
+pacotes() {   # o comando que instala o que falta, na distro de quem roda
+  case "$GER:$1" in
+    pacman:gtk) echo "sudo pacman -S --needed python-gobject gtk4 webkitgtk-6.0" ;;
+    apt:gtk)    echo "sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-webkit-6.0" ;;
+    dnf:gtk)    echo "sudo dnf install python3-gobject gtk4 webkitgtk6.0" ;;
+    zypper:gtk) echo "sudo zypper install python3-gobject typelib-1_0-Gtk-4_0 typelib-1_0-WebKit-6_0" ;;
+    *:gtk)      echo "instale o PyGObject, o GTK 4 e o WebKitGTK 6.0 pelo gerenciador de pacotes" ;;
+    pacman:not) echo "sudo pacman -S --needed libnotify" ;;
+    apt:not)    echo "sudo apt install libnotify-bin" ;;
+    dnf:not)    echo "sudo dnf install libnotify" ;;
+    *:not)      echo "instale o libnotify (comando notify-send)" ;;
+    pacman:cal) echo "sudo pacman -S --needed python-dateutil" ;;
+    apt:cal)    echo "sudo apt install python3-dateutil" ;;
+    dnf:cal)    echo "sudo dnf install python3-dateutil" ;;
+    *:cal)      echo "instale o python-dateutil" ;;
+  esac
+}
+tem python3 || { aviso "falta o Python 3"; exit 1; }
+if ! python3 -c "import gi; gi.require_version('Gtk','4.0'); gi.require_version('WebKit','6.0'); from gi.repository import Gtk, WebKit" 2>/dev/null; then
+  aviso "faltam o GTK 4 e o WebKitGTK 6.0 para o Python:"
+  echo "    $(pacotes gtk)"
+  echo "  (no Debian, só a partir do 13; no Ubuntu, a partir do 24.04; no Fedora, do 39)"
+  echo "Instale e rode de novo."
+  exit 1
+fi
+ok "GTK 4 e WebKitGTK 6.0"
+# o resto não impede de instalar: a janela do Fio mostra o que falta e ajuda a conectar
+if [ -x /usr/bin/slack ] || [ -x /snap/bin/slack ] || tem slack || [ "$SLACK_ID" = "com.slack.Slack.desktop" ]; then
+  ok "Slack"
+else
+  aviso "não achei o app do Slack: instale de slack.com/downloads/linux (o Fio lê pelo app)"
+fi
+CLAUDE="$(PATH="$PATH:$HOME/.local/bin:$HOME/.claude/local" command -v claude || true)"
+if [ -n "$CLAUDE" ]; then ok "Claude Code ($CLAUDE)"
+else aviso "falta o Claude Code: curl -fsSL https://claude.ai/install.sh | bash   (e depois rode \`claude\` uma vez para entrar)"; fi
+tem notify-send && ok "avisos na área de trabalho" || aviso "(opcional) para os avisos de tarefas: $(pacotes not)"
 python3 -c "import dateutil" 2>/dev/null \
-  || echo "  (opcional) para ver suas reuniões: sudo pacman -S python-dateutil, e o Thunderbird com a agenda em modo offline"
-[ "$falta" = 1 ] && { echo "Resolva os itens acima e rode de novo."; exit 1; }
+  || aviso "(opcional) para ver as suas reuniões (vêm do Thunderbird, com a agenda em modo offline): $(pacotes cal)"
 
-echo "==> Instalando comandos em $BIN"
+# --- onde o Fio fica ----------------------------------------------------------------------------
+if [ -d "$AQUI/.git" ]; then
+  APP="$AQUI"   # clone do git: usa esta pasta (mudou o código, é só reabrir o Fio)
+  echo "${N}Usando esta pasta${R} ($APP)"
+else
+  echo "${N}Copiando o Fio${R} para $DESTINO"
+  rm -rf "$DESTINO.tmp"; mkdir -p "$DESTINO.tmp"
+  cp -r "$AQUI/bin" "$AQUI/fio" "$AQUI/ui" "$AQUI/instalar.sh" "$DESTINO.tmp/"
+  [ -f "$AQUI/VERSAO" ] && cp "$AQUI/VERSAO" "$DESTINO.tmp/"
+  find "$DESTINO.tmp" -name __pycache__ -prune -exec rm -rf {} +
+  rm -rf "$DESTINO"; mv "$DESTINO.tmp" "$DESTINO"
+  APP="$DESTINO"
+fi
+
 mkdir -p "$BIN" "$APPS" "$ICONS"
-chmod +x "$AQUI/bin/fio" "$AQUI/bin/fio-slack"
-ln -sf "$AQUI/bin/fio" "$BIN/fio"
-ln -sf "$AQUI/bin/fio-slack" "$BIN/fio-slack"
-cp -f "$AQUI/ui/fio.svg" "$ICONS/fio.svg"
+chmod +x "$APP/bin/fio" "$APP/bin/fio-slack"
+ln -sf "$APP/bin/fio" "$BIN/fio"
+ln -sf "$APP/bin/fio-slack" "$BIN/fio-slack"
+cp -f "$APP/ui/fio.svg" "$ICONS/fio.svg"
+ok "comandos fio e fio-slack em $BIN"
 
-echo "==> Atalho do Fio no menu"
 cat > "$APPS/fio.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Fio
 Comment=Acompanhar o Slack com o Claude
-Exec=$AQUI/bin/fio
+Exec=$APP/bin/fio
 Icon=fio
 Terminal=false
 Categories=Network;Utility;
 StartupWMClass=io.writechoice.fio
 EOF
+ok "Fio no menu de aplicativos"
 
-echo "==> Fazendo o Slack abrir com a porta do Fio"
-# guarda o override antigo do usuário só uma vez (o do sistema fica intacto)
-if [ -f "$APPS/slack.desktop" ] && [ ! -f "$SLACK_BAK" ]; then
-  cp -f "$APPS/slack.desktop" "$SLACK_BAK"
+# o Slack do menu passa a abrir pelo Fio (com a porta); o atalho antigo da sua pasta fica guardado
+if [ -f "$APPS/$SLACK_ID" ] && ! grep -qs "fio-slack" "$APPS/$SLACK_ID" && [ ! -f "$SLACK_BAK" ]; then
+  cp -f "$APPS/$SLACK_ID" "$SLACK_BAK"
 fi
-cat > "$APPS/slack.desktop" <<EOF
+ICONE_SLACK="$(sed -n 's/^Icon=//p' "${SLACK_ORIGINAL:-/dev/null}" 2>/dev/null | head -1)"
+cat > "$APPS/$SLACK_ID" <<EOF
 [Desktop Entry]
 Name=Slack
 StartupWMClass=Slack
-Comment=Slack Desktop (acompanhado pelo Fio)
+Comment=Slack (acompanhado pelo Fio)
 GenericName=Slack Client for Linux
-Exec=$AQUI/bin/fio-slack %U
-Icon=slack
+Exec=$APP/bin/fio-slack %U
+Icon=${ICONE_SLACK:-slack}
 Type=Application
 StartupNotify=true
 Categories=GNOME;GTK;Network;InstantMessaging;
 MimeType=x-scheme-handler/slack;
 EOF
+tem update-desktop-database && update-desktop-database "$APPS" 2>/dev/null || true
+ok "Slack do menu abrindo pelo Fio"
 
-update-desktop-database "$APPS" 2>/dev/null || true
+case ":$PATH:" in *":$BIN:"*) ;; *) aviso "$BIN não está no seu PATH: o Fio abre pelo menu; para o comando \`fio\`, ponha essa pasta no PATH" ;; esac
 
 cat <<EOF
 
-Pronto. O Fio está no menu (e o comando \`fio\`).
+${N}Pronto.${R} O Fio está no menu de aplicativos.
 
 Um passo único: para o Claude conseguir ler, o Slack precisa ser aberto pelo Fio.
-  1. Feche o Slack POR COMPLETO (clique direito na bandeja → Sair; Super+W não basta).
-  2. Abra o Slack de novo pelo menu (ou rode \`fio-slack\`).
-  3. Abra o Fio.
+  1. Feche o Slack POR COMPLETO (clique direito no ícone da bandeja → Sair;
+     fechar a janela não basta).
+  2. Abra o Fio. Ele confere tudo e, se precisar, tem o botão "Abrir o Slack pelo Fio".
 
-No Slack, passe o mouse numa mensagem e clique no ✦, ou copie o link de uma
-mensagem (⋯ → Copiar link): o Fio pergunta se quer que o Claude acompanhe.
+Para desinstalar: $APP/instalar.sh --remover  (ou ./instalar.sh --remover no pacote)
 EOF
