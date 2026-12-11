@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from typing import Any, Optional
 
 MODELO = os.environ.get("FIO_MODELO", "haiku")              # análise de cada novidade: rápida e barata
@@ -86,6 +87,27 @@ def _cmd(system: str, prompt: str, modelo: str, schema: Optional[dict]) -> list[
     return cmd + [prompt]
 
 
+_LIMITE = re.compile(r"usage limit|limit reached|rate.?limit|hit your limit|out of extra usage|limite de uso", re.I)
+
+
+def limite_ate(erro: str) -> Optional[float]:
+    """O Claude recusou por limite do plano? Devolve quando volta (o CLI às vezes manda "…|<epoch>"), senão None."""
+    if not erro or not _LIMITE.search(str(erro)):
+        return None
+    m = re.search(r"\|(\d{10})\b", str(erro))
+    return float(m.group(1)) if m else time.time() + 1800
+
+
+def _erro_de(p) -> str:
+    try:
+        out = json.loads(p.stdout or "")
+        if isinstance(out, dict) and out.get("result"):
+            return str(out["result"]).strip()[:300]
+    except Exception:
+        pass
+    return (p.stderr or p.stdout or "claude falhou").strip()[:300]
+
+
 def _run(system: str, prompt: str, schema: Optional[dict], timeout: float = 120,
          modelo: str = MODELO) -> Optional[dict]:
     """Com schema devolve o objeto; sem schema, {"texto": ...}. Erro: {"_erro": ...}."""
@@ -93,8 +115,10 @@ def _run(system: str, prompt: str, schema: Optional[dict], timeout: float = 120,
         p = subprocess.run(_cmd(system, prompt, modelo, schema),
                            capture_output=True, text=True, timeout=timeout, env=_env())
         if p.returncode != 0:
-            return {"_erro": (p.stderr or p.stdout or "claude falhou").strip()[:300]}
+            return {"_erro": _erro_de(p)}
         out = json.loads(p.stdout)
+        if isinstance(out, dict) and out.get("is_error"):
+            return {"_erro": str(out.get("result") or "o Claude devolveu um erro").strip()[:300]}
         if not schema:
             return {"texto": (out.get("result") or "").strip()}
         so = out.get("structured_output")

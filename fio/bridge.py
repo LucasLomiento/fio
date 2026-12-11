@@ -712,10 +712,17 @@ class Bridge(ChatMixin, ExtrasMixin):
                     pass
         auto = self.store.config().get("claude_auto", True)
         agora = time.time()
+        pausa = self.store.data.get("claude_pausa") or {}
+        pausado = float(pausa.get("ate") or 0) > agora
+        if pausa and not pausado:
+            self.store.data["claude_pausa"] = None
+            mudou = True
         fila = []
         for k, c in list(seg.items()):
             r = self._ritmo(c, agora)
             novo = {"n": r["n"], "motivo": r.get("motivo"), "ate": r.get("ate")} if r["n"] and not r.get("ler") else None
+            if r.get("ler") and pausado:
+                novo, r = {"n": r["n"], "motivo": "limite", "ate": float(pausa["ate"])}, {**r, "ler": False}
             if novo != c.get("ritmo"):
                 c["ritmo"] = novo
                 mudou = True
@@ -804,7 +811,14 @@ class Bridge(ChatMixin, ExtrasMixin):
         if not isinstance(delta, dict) or delta.get("_erro"):
             c["falhou_em"] = agora
             erro = (delta or {}).get("_erro", "sem resposta") if isinstance(delta, dict) else "resposta estranha"
-            self.store.evento(f"Claude não leu {c.get('name', k)}: {str(erro)[:80]}", k)
+            ate = claude.limite_ate(str(erro))
+            if ate:
+                # limite do plano: para de tentar sozinho até voltar (clique em "Ler agora" ainda tenta)
+                self.store.data["claude_pausa"] = {"ate": ate, "t": agora}
+                self.store.evento("O Claude chegou no limite do plano; o Fio volta a ler sozinho às "
+                                  + time.strftime("%H:%M", time.localtime(ate)), k)
+            else:
+                self.store.evento(f"Claude não leu {c.get('name', k)}: {str(erro)[:80]}", k)
             self.store.save()
             return True
         res = caderno.aplicar(cad, delta, mapa, k, feitos, me_id, me_nome, self._nomes(msgs), agora, zero=(modo == "zero"))

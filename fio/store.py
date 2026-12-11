@@ -47,6 +47,7 @@ _VAZIO = {
     "equipe_dados": {},  # id -> {info, promessas, esperam, espera, ultima, msgs_hoje, resumo, atualizado}
     "equipe_cache": {},  # id -> o que a varredura da pessoa já leu (não vai para a janela)
     "config": {},      # preferências (ver CONFIG_PADRAO)
+    "claude_pausa": None,  # {ate, t}: o Claude chegou no limite do plano; leitura automática parada até "ate"
     "slack_ok": False,
     "ultimo_ciclo": 0,
 }

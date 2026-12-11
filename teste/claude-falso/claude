@@ -5,6 +5,7 @@ Entra na frente no PATH (teste/fotos.sh e teste/rodar.sh); o Fio de verdade usa 
 FAKE_CLAUDE_LOG=/arquivo.jsonl   uma linha JSON por chamada: {t, modelo, tipo, conversa}
                                  (tipo: caderno | estilo | analise | pessoa | texto)
 FAKE_CLAUDE_ESPERA=0.2           segundos "pensando" antes de responder (padrão 1.2)
+FAKE_CLAUDE_LIMITE=1             responde como o plano no limite ("usage limit reached|<epoch>")
 """
 import datetime as dt
 import json
@@ -37,6 +38,11 @@ if os.environ.get("FAKE_CLAUDE_LOG"):
         f.write(json.dumps({"t": time.time(), "modelo": modelo, "tipo": tipo,
                             "conversa": (prompt.strip().splitlines() or [""])[0]}, ensure_ascii=False) + "\n")
 time.sleep(float(os.environ.get("FAKE_CLAUDE_ESPERA", "1.2")))
+if os.environ.get("FAKE_CLAUDE_LIMITE"):
+    # imita o Claude Code quando o plano chega no limite
+    print(json.dumps({"type": "result", "is_error": True,
+                      "result": f"Claude AI usage limit reached|{int(time.time()) + 3600}"}))
+    sys.exit(1)
 hoje = dt.date.today()
 def quando(d, h):
     return dt.datetime.combine(hoje + dt.timedelta(days=d), dt.time(h)).isoformat(timespec="minutes")

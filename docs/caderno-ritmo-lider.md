@@ -99,3 +99,8 @@ Ações da janela:
   `D.cobrar = {"<canal>:<ts>": {channel, ts, thread_ts, ate, texto, onde, criado, avisado?}}`;
   `{action:'descobrar', key}`. Na hora, se ninguém (além de você) respondeu na thread da mensagem
   (ou na DM/grupo), o Fio avisa (tipo `cobrar`, desligável em Ajustes: `avisar_cobrar`); se responderam, some.
+
+## 5. Limite do plano
+
+Se o Claude recusar por limite do plano, `D.claude_pausa = {ate, t}`: a leitura automática para
+até `ate` (o ritmo das conversas fica `{motivo:'limite', ate}`); "Ler agora" ainda tenta. Volta sozinho.

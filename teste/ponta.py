@@ -179,6 +179,25 @@ def rodar() -> int:
     snap = store.snapshot()
     ok("cache da varredura fica fora da janela", "equipe_cache" not in snap)
 
+    # 7b) limite do plano: uma tentativa, depois para de chamar o Claude até a hora de voltar
+    os.environ["FAKE_CLAUDE_LIMITE"] = "1"
+    base = len([x for x in chamadas() if x.get("tipo") == "caderno"])
+    injetar("C0AURO1", "U0RUI01", "outra coisa: alguém sabe do cliente novo?")
+    fim = time.time() + 45
+    while time.time() < fim and not store.data.get("claude_pausa"):
+        time.sleep(1)
+        b.ciclo()
+    ok("limite do plano: pausa a leitura", bool(store.data.get("claude_pausa")))
+    tentativas = len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base
+    for _ in range(8):
+        time.sleep(1)
+        b.ciclo()
+    depois = len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base
+    ok("limite do plano: não fica tentando", depois == tentativas, f"{tentativas} → {depois}")
+    ok("limite do plano: o painel sabe até quando", (cp.get("ritmo") or {}).get("motivo") == "limite")
+    del os.environ["FAKE_CLAUDE_LIMITE"]
+    store.data["claude_pausa"] = None
+
     # 8) extras: busca, agendar envio, "me lembre se ninguém responder"
     b.buscar("hotfix")
     r = next((d for n, d in emitidos if n == "__busca"), {})
