@@ -669,6 +669,26 @@ def promessa_fica_ate_o_prazo():
     igual(PD.juntar_promessas([velha], [nova], sexta), [nova], "a busca ainda acha: fica a nova")
 
 
+@teste
+def promessa_nao_le_mensagem_compartilhada():
+    # você compartilhou um post seu de outro canal: o Slack resume como "[data hora] autor: texto"
+    comp = ("[December 9th, 2026 6:08 PM] bia: [Projeto] @channel\nI'm building a tool that will help you "
+            "follow up on unanswered messages. I'll send the beta tomorrow.")
+    igual(_prom(comp), [], "só a mensagem compartilhada")
+    igual([x["texto"] for x in _prom("Vou mandar a versão nova até sexta 17h.\n" + comp)],
+          ["Vou mandar a versão nova até sexta 17h."], "o seu comentário vale, a compartilhada não")
+    igual(_prom("[9 de dezembro de 2026 18:08] bia: te mando amanhã às 10h"), [], "compartilhada em português")
+    igual(_prom("> te mando amanhã às 10h\nvalendo"), [], "linha citada")
+    igual(_prom("I'll send it by December 9"), [], "prazo antes da própria mensagem")
+    # guardada antes da regra: sai na próxima rodada
+    velha = {"key": "pr:C1:1", "texto": comp[:160], "mensagem": comp, "prazo": "2026-12-09T18:08", "ts": str(QUI)}
+    igual(PD.juntar_promessas([velha], [], QUI + 3600), [], "a errada guardada sai")
+    boa = {"key": "pr:C1:2", "texto": "te mando amanhã", "mensagem": "te mando amanhã", "prazo": "2026-12-11",
+           "ts": str(QUI)}
+    igual(PD.juntar_promessas([boa], [], QUI + 3600, relidas=[{"channel": "C1", "ts": "2"}]), [],
+          "relida e deixou de ser promessa: sai")
+
+
 def main() -> int:
     falhas = 0
     for f in TESTES:

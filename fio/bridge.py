@@ -1018,7 +1018,8 @@ class Bridge(ChatMixin, ExtrasMixin):
                     "info": info if info.get("ok") else (velho.get("info") or {"id": uid, "nome": p["nome"],
                                                                                 "avatar": p.get("avatar")}),
                     "atualizado": time.time(),
-                    "promessas": pendencias.juntar_promessas(velho.get("promessas") or [], v["promessas"]),
+                    "promessas": pendencias.juntar_promessas(velho.get("promessas") or [], v["promessas"],
+                                                             relidas=textos),
                     "esperam": v["voce"], "espera": v["outros"],
                     "ultima": ({"ts": ult["ts"], "label": ult.get("label"), "channel": ult.get("channel"),
                                 "thread_ts": ult.get("thread_ts"), "texto": (ult.get("text") or "")[:160]}
@@ -1159,7 +1160,7 @@ class Bridge(ChatMixin, ExtrasMixin):
         p = v.rodar(self.store.data.get("recentes") or [], self.store.data.get("mencoes") or [], minhas,
                     set(self.store.data["seguidas"].keys()))
         p["promessas"] = pendencias.juntar_promessas(
-            (self.store.data.get("pendencias") or {}).get("promessas") or [], p["promessas"])
+            (self.store.data.get("pendencias") or {}).get("promessas") or [], p["promessas"], relidas=minhas)
         novas = {x["key"] for x in p["voce"]}
         limite = time.time() - pendencias.SETE_DIAS + 600
         seg = self.store.data["seguidas"]

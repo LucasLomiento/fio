@@ -102,6 +102,20 @@ _PERIODOS = [
 ]
 
 
+# mensagem compartilhada (o Slack resume como "[December 10th, 2026 6:08 PM] lucas: texto") e citação ("> texto"):
+# é o que alguém escreveu antes, não o que você está dizendo agora
+_RE_COMPARTILHADA = re.compile(r"(?m)^[ \t]*\[[^\]\n]{0,60}?\d{1,2}:\d{2}[^\]\n]{0,20}\][ \t]*[^\n:\[\]]{1,60}:[ \t]")
+
+
+def sem_citacao(texto: str) -> str:
+    """O texto sem o que veio de outro lugar: a mensagem compartilhada (dali até o fim) e as linhas citadas."""
+    t = texto or ""
+    m = _RE_COMPARTILHADA.search(t)
+    if m:
+        t = t[:m.start()]
+    return "\n".join(x for x in t.splitlines() if not x.lstrip().startswith((">", "&gt;"))).strip()
+
+
 def _data_plausivel(base: dt.datetime, dia: int, mes: int, ano: Optional[int]) -> Optional[dt.date]:
     """Uma data citada como prazo: de ontem até uns 4 meses à frente (o resto é outra coisa: "24/7", versão)."""
     anos = [ano] if ano else [base.year, base.year + 1]
@@ -231,7 +245,7 @@ def promessas(minhas: list[dict], agora: Optional[float] = None) -> list[dict]:
         ts = _f(m.get("ts"))
         if agora - ts > JANELA_PROMESSAS:
             continue
-        txt = m.get("text") or ""
+        txt = sem_citacao(m.get("text") or "")
         if not _VERBO.search(txt):
             continue
         # frase a frase (e duas seguidas, para "Vou mandar o relatório. Até sexta."): a mesma mensagem pode
@@ -248,9 +262,9 @@ def promessas(minhas: list[dict], agora: Optional[float] = None) -> list[dict]:
                 break
         if not prazo:
             continue
-        # prazo vencido há mais de 2 dias: já não é o que importa hoje
+        # prazo vencido há mais de 2 dias: já não é o que importa hoje; e prazo antes da própria mensagem não é prazo
         fim = dt.datetime.fromisoformat(prazo if "T" in prazo else prazo + "T23:59").timestamp()
-        if agora - fim > 2 * 86400:
+        if agora - fim > 2 * 86400 or fim < ts:
             continue
         out.append({
             "key": f"pr:{m.get('channel')}:{m.get('ts')}",
@@ -268,18 +282,24 @@ def _fim_prazo(prazo: Optional[str]) -> Optional[float]:
         return None
 
 
-def juntar_promessas(antigas: list[dict], novas: list[dict], agora: Optional[float] = None) -> list[dict]:
+def juntar_promessas(antigas: list[dict], novas: list[dict], agora: Optional[float] = None,
+                     relidas: Optional[list[dict]] = None) -> list[dict]:
     """A busca só traz as últimas 100 mensagens da pessoa: uma promessa de dias atrás (com prazo ainda
-    pela frente) some dela. Fica até o prazo passar há 2 dias, como as que a busca ainda acha."""
+    pela frente) some dela. Fica até o prazo passar há 2 dias, como as que a busca ainda acha.
+    relidas: as mensagens que a busca trouxe agora; a que está nelas e deixou de ser promessa (regra nova,
+    mensagem editada) sai."""
     agora = agora or time.time()
     chaves = {p.get("key") for p in novas}
+    vistas = {f"pr:{m.get('channel')}:{m.get('ts')}" for m in relidas or []}
     out = list(novas)
     for p in antigas or []:
-        if not isinstance(p, dict) or p.get("key") in chaves:
+        if not isinstance(p, dict) or p.get("key") in chaves or p.get("key") in vistas:
             continue
         fim = _fim_prazo(p.get("prazo"))
         if fim is None or agora - fim > 2 * 86400 or agora - _f(p.get("ts")) > JANELA_PROMESSAS:
             continue
+        if fim < _f(p.get("ts")) or not sem_citacao(p.get("mensagem") or p.get("texto") or ""):
+            continue   # guardada antes destas regras: prazo antes da mensagem, ou só uma mensagem compartilhada
         out.append(p)
         chaves.add(p.get("key"))
     return out
@@ -423,7 +443,7 @@ class Varredura:
             if m.get("tipo") == "dm":
                 continue
             ts = _f(m["ts"])
-            txt, raw = m.get("text") or "", m.get("raw") or ""
+            txt, raw = sem_citacao(m.get("text") or ""), m.get("raw") or ""
             if "?" not in txt or not (3600 < agora - ts < 3 * 86400):
                 continue
             if not (m.get("thread_ts") or "<@" in raw):
