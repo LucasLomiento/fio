@@ -54,6 +54,7 @@ class CDP:
         nossa; por isso, se nada casar com a URL do Slack, cai na primeira."""
         best = None
         primeira = None
+        local = None   # testes: o Slack de mentira em 127.0.0.1 (um Edge com extensões abre outras páginas junto)
         for t in CDP.targets(port):
             if t.get("type") != "page":
                 continue
@@ -64,11 +65,13 @@ class CDP:
             if url.startswith(("chrome-extension:", "devtools:", "chrome:", "about:")):
                 continue   # páginas de extensão (ex.: 1Password por política) nunca são o Slack
             primeira = primeira or ws
+            if url.startswith(("http://127.0.0.1", "http://localhost")):
+                local = local or ws
             if "slack.com" in url or "/ssb/" in url:
                 if "client" in url or "app.slack.com" in url:
                     return ws
                 best = best or ws
-        return best or primeira
+        return best or local or primeira
 
     # ---- websocket (RFC6455, cliente) ---------------------------------------
     def connect(self) -> None:

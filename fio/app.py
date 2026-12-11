@@ -74,6 +74,10 @@ class FioApp(Gtk.Application, Nucleo):
             self.win.present()
         return False
 
+    def _sair(self):
+        self.quit()
+        return False
+
     def _copiar(self, texto):
         # pela área de transferência do GTK (Wayland e X11); sem ela, wl-copy ou xclip
         try:

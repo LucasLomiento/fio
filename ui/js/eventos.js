@@ -196,6 +196,11 @@ document.addEventListener('click', e=>{
     else if(a==='reabrir-slack'){ send({action:'reabrir_slack'}); toast('Fechando o Slack e abrindo pelo Fio…'); }
     else if(a==='entrar-claude'){ send({action:'entrar_claude'}); toast('Abri um terminal: entre na sua conta do Claude e volte aqui'); }
     else if(a==='checar'){ CHK=null; renderAjustes($('#main')); send({action:'checar'}); }
+    else if(a==='atu-instalar'){ send({action:'atualizacao_instalar'}); toast('Instalando a versão nova: o Fio fecha e abre de novo sozinho', null, 8000); }
+    else if(a==='atu-depois'){ send({action:'atualizacao_depois'}); }
+    else if(a==='atu-procurar'){ send({action:'atualizacao_procurar'}); toast('Procurando…'); }
+    else if(a==='atu-pasta'){ send({action:'atualizacao_pasta'}); }
+    else if(a==='atu-padrao'){ send({action:'atualizacao_pasta_padrao'}); }
     else if(a==='boas-vindas') abrirBoasVindas();
     else if(a==='esconder-passos'){ UI.passosEscondidos=true; localStorage.setItem('fio.passos','0'); renderMain(); }
     else if(a==='painel'){ UI.painel=!UI.painel; localStorage.setItem('fio.painel',UI.painel?'1':'0'); renderTop(); renderRight(); }

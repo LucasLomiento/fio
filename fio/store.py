@@ -65,6 +65,7 @@ CONFIG_PADRAO = {
     "texto": "normal",       # normal | grande
     "expediente": [9, 18],   # para as janelas livres da linha do dia
     "modo_lider": False,     # acompanhar as entregas das pessoas da sua equipe
+    "atualizacoes_pasta": None,  # onde procurar Fio-<versão>-setup.exe (None = a pasta que gerou o instalado)
 }
 
 
