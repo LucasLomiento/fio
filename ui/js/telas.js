@@ -12,6 +12,7 @@ function selecionar(sel){
   if(D){ renderTop(); renderSide(); renderMain(true); renderRight(); }
 }
 function renderMain(forcar){
+  if(arrastando('main', [forcar])) return;
   const M=$('#main'), sel=UI.sel;
   if(sel && sel.startsWith('c:')) return renderChat(M, sel.slice(2), forcar);
   chatMontado=null;
@@ -19,6 +20,7 @@ function renderMain(forcar){
   if(sel==='ajustes') return renderAjustes(M, forcar);
   if(sel==='dia') return renderDia(M);
   if(sel && sel.startsWith('lista:')) return renderLista(M, sel.slice(6));
+  if(sel && sel.startsWith('p:')) return renderPessoa(M, sel.slice(2));
   renderInicio(M);
 }
 function manterRolagem(M, fn){
@@ -37,7 +39,7 @@ function avisoConexao(){
 function registrar(tipo, item){ ITENS[item.key]={tipo, item}; return item.key; }
 function linhaPrecisa(i){
   const k=registrar('precisa', i), cl=calor(i.desde,i.n), cb=cobrou(i);
-  return `<div class="lin" data-item="${esc(k)}" data-it="abrir">${avatar(i.avatar,i.de)}
+  return `<div class="lin" data-item="${esc(k)}" data-it="abrir">${avatar(i.avatar,i.de,'',null,attrPessoa(i.x&&i.x.de_id,i.de,i.avatar))}
     <div class="tx"><div class="a"><b>${esc(quemEspera(i).nome)}</b> <span class="muted">· ${esc(i.onde)}${i.titulo?' › '+esc(i.titulo):''}</span></div><div class="b">${esc(i.texto)}</div></div>
     <div class="w"><span class="${cl}">${espera(i.desde)}</span>${cb?`<span class="c ${cl}">${cb}</span>`:''}</div>
     <div class="acts"><button class="btn sm" data-it="abrir">${ICON.thread} Responder</button><button class="btn sm ghost" data-it="resolver" title="Já respondi ou não precisa de resposta">${ICON.check} Resolvido</button><button class="btn sm ghost" data-it="adiar" title="Esconder até mais tarde">${ICON.clock}</button></div></div>`;
@@ -53,7 +55,7 @@ function linhaOutro(x){
   const k=registrar('outro', x), cl=agora()-x.desde>86400?'quente':'';
   return `<div class="lin" data-item="${esc(k)}" data-it="abrir">${avatar(x.avatar,x.quem||x.onde)}
     <div class="tx"><div class="a"><b>${esc(x.quem||'?')}</b> <span class="muted">· ${esc(x.onde)}</span></div><div class="b">você: ${esc(x.texto)}</div></div>
-    <div class="w"><span class="${cl}">${x.kind==='ag'?'na conversa':espera(x.desde)}</span><span class="c">sem resposta</span></div>
+    <div class="w"><span class="${cl}">${x.kind==='ag'&&!x.temDesde?'na conversa':espera(x.desde)}</span><span class="c">sem resposta</span></div>
     <div class="acts"><button class="btn sm" data-it="abrir">Ver conversa</button><button class="btn sm ghost" data-it="resolver">Já responderam</button><button class="btn sm ghost" data-it="adiar" title="Esconder até mais tarde">${ICON.clock}</button></div></div>`;
 }
 function linhaTarefaLista(t){
@@ -68,12 +70,13 @@ function tituloItem(it){
   if(it.tipo==='precisa') return i.de+(i.kind==='aw'&&i.x.tipo==='dm'?'':' em '+i.onde);
   if(it.tipo==='promessa') return 'Promessa: '+i.texto;
   if(it.tipo==='tarefa') return i.texto;
+  if(it.tipo==='entrega') return (i.dono&&i.dono!=='eu'?primeiroNome(i.dono)+': ':'')+i.texto;
   return 'Esperando '+(i.quem||i.onde);
 }
 function acaoItem(key, acao, el){
   const it=ITENS[key]; if(!it) return;
   const i=it.item;
-  if(acao==='abrir'){ if(i.alvo&&i.alvo.channel) abrirChat(i.alvo.channel, {thread:i.alvo.thread}); return; }
+  if(acao==='abrir'){ if(i.alvo&&i.alvo.channel) abrirChat(i.alvo.channel, {thread:i.alvo.thread, msg:i.alvo.msg}); return; }
   if(acao==='resolver'){ resolver(i.ok||i.key, tituloItem(it)); return; }
   if(acao==='adiar') menuAdiar(el, {key:i.key, titulo:tituloItem(it), n:i.n||0});
 }
@@ -116,7 +119,8 @@ function voltaQuando(t){
 // ======================================================================
 function linhaDoDia(proms, tarefas){
   const base=new Date(); base.setHours(0,0,0,0); const b=base.getTime()/1000, now=agora();
-  const reun=(D.reunioes||[]).filter(r=>r.inicio_iso).map(r=>{ const ini=new Date(r.inicio_iso).getTime()/1000;
+  // só a sua agenda (as da equipe ficam no painel Hoje e na página de cada pessoa)
+  const reun=(D.reunioes||[]).filter(r=>r.inicio_iso && !r.pessoa).map(r=>{ const ini=new Date(r.inicio_iso).getTime()/1000;
     return {titulo:r.titulo, ini, fim:r.fim_iso?new Date(r.fim_iso).getTime()/1000:ini+1800}; });
   const prazos=[...proms.map(p=>({p:p.prazo, txt:'Você prometeu: '+p.texto})), ...tarefas.map(t=>({p:t.prazo, txt:'Tarefa: '+t.texto}))]
     .filter(x=>x.p && x.p.includes('T')).map(x=>({...x, t:new Date(x.p).getTime()/1000})).filter(x=>x.t>=b && x.t<b+86400);
@@ -171,9 +175,12 @@ function renderInicio(M){
   const prox=proms.find(p=>p.prazo && contagem(p.prazo).cls!=='fervendo') || proms[0];
   const atras=proms.filter(p=>contagem(p.prazo).txt.startsWith('atrasada')).length;
   const card=(ic,k,v,dd,alvo)=>`<div class="card" data-sel="${alvo}" title="Ver a lista inteira"><div class="k">${ic}${k}</div><div class="v">${v}</div><div class="d">${dd}</div></div>`;
-  const porPessoa={}; for(const i of precisa){ const p=porPessoa[i.de]||(porPessoa[i.de]={n:0,avatar:i.avatar}); p.n++; if(!p.avatar) p.avatar=i.avatar; }
+  const porPessoa={}; for(const i of precisa){ const p=porPessoa[i.de]||(porPessoa[i.de]={n:0,avatar:i.avatar}); p.n++; if(!p.avatar) p.avatar=i.avatar;
+    if(!p.uid) p.uid=(i.x&&i.x.de_id) || (pessoaPorNome(i.de)||{}).id || null; }
   const pessoas=Object.entries(porPessoa).sort((a,b)=>b[1].n-a[1].n);
-  const chips = pessoas.length>1 ? `<div class="pchips">${pessoas.slice(0,6).map(([nm,p])=>`<button class="pchip${UI.pessoa===nm?' on':''}" data-pessoa="${esc(nm)}" title="Só o que ${esc(nm)} espera">${avatar(p.avatar,nm)}${esc(nm.split(' ')[0])} <b>${p.n}</b></button>`).join('')}</div>` : '';
+  // as pessoas também podem ser arrastadas para "Minha equipe" (modo líder)
+  const chips = pessoas.length>1 ? `<div class="pchips">${pessoas.slice(0,6).map(([nm,p])=>{ const arr=attrPessoa(p.uid,nm,p.avatar).replace(/ title="[^"]*"/,'');
+    return `<button class="pchip${UI.pessoa===nm?' on':''}" data-pessoa="${esc(nm)}" title="Só o que ${esc(nm)} espera" ${arr}>${avatar(p.avatar,nm)}${esc(nm.split(' ')[0])} <b>${p.n}</b></button>`; }).join('')}</div>` : '';
   const tarde=h>=17;
   let x=`<div class="home">${avisoConexao()}<div class="home-top"><div class="tx"><h2>${h<12?'Bom dia':h<18?'Boa tarde':'Boa noite'}${nome?', '+esc(nome):''}</h2>
       <div class="date">${dataLonga()}</div></div>
@@ -194,6 +201,7 @@ function renderInicio(M){
   const lim=5;
   x+=`<div class="sec-t">Precisa de você <span class="n">${lista.length}${UI.pessoa?' de '+precisa.length:''}</span>${lista.length>lim?`<span class="lk" data-sel="lista:precisa">Ver todas</span>`:''}</div>${chips}`;
   x+= lista.slice(0,lim).map(linhaPrecisa).join('') || `<div class="vazio">${D.pendencias&&D.pendencias.atualizado?'Ninguém está esperando resposta sua. O Fio olha mensagens diretas, grupos e onde marcaram você.':D.slack_ok?'Olhando o Slack…':'Conecte o Slack para o Fio ver quem espera você.'}</div>`;
+  x+=blocoEquipeInicio();
   if(proms.length){
     x+=`<div class="sec-t">Você prometeu <span class="n">${proms.length}</span>${proms.length>4?`<span class="lk" data-sel="lista:prometeu">Ver todas</span>`:''}</div>`;
     x+=proms.slice(0,4).map(linhaPromessa).join('');
@@ -361,6 +369,11 @@ function renderAjustes(M){
       <div class="grupo"><div class="t">Claude</div>
         ${opt('claude_auto','Ler as conversas acompanhadas sozinho','O Claude (Haiku, o modelo mais leve) lê as novidades das conversas que você acompanha e atualiza resumo e tarefas. Desligado, ele só lê quando você clica em “Ler agora”.', c.claude_auto!==false)}
         <div class="opt"><div class="tx"><div class="a">Respostas e resumos</div><div class="b">“Escrever pra mim”, “Ajustar” e “Resumir” só rodam quando você clica.</div></div><span class="muted" style="font-size:12.5px">sempre por clique</span></div>
+      </div>
+      <div class="grupo"><div class="t">Equipe</div>
+        ${opt('modo_lider','Modo líder','Acompanhe as entregas da sua equipe nos canais que você vê.', c.modo_lider===true)}
+        ${c.modo_lider===true?`<div class="opt"><div class="tx"><div class="a">Sua equipe</div><div class="b">${equipe().length?esc(equipe().map(p=>p.nome).join(', ')):'Ninguém ainda. Arraste pessoas para “Minha equipe”, na lateral, ou escolha aqui.'}</div></div>
+          <button class="btn sm" data-act="pal-pessoas">${ICON.plus} Escolher pessoas</button></div>`:''}
       </div>
       <div class="grupo"><div class="t">Avisos na área de trabalho</div>
         <div class="opt"><div class="tx"><div class="a">Mensagens e menções</div><div class="b">Quem avisa é o próprio Slack. O Fio só avisa de tarefas, para não repetir o aviso.</div></div><span class="muted" style="font-size:12.5px">pelo Slack</span></div>

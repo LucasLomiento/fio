@@ -35,10 +35,10 @@
 </div>
 
 <div id="pal"><div class="pbox">
-  <div class="pin"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>
+  <div class="pin"><span id="pic" style="display:flex"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg></span>
     <input id="pq" placeholder="Qual conversa o Claude deve acompanhar?" autocomplete="off"></div>
   <div class="plist" id="plist"></div>
-  <div class="foot">O Claude lê as novidades, resume e separa as suas tarefas. Também dá para colar o link de uma mensagem do Slack para acompanhar só aquela thread.</div>
+  <div class="foot" id="pfoot">O Claude lê as novidades, resume e separa as suas tarefas. Também dá para colar o link de uma mensagem do Slack para acompanhar só aquela thread.</div>
 </div></div>
 <div class="pop" id="menu"></div>
 <div class="pop" id="emo"></div>
@@ -46,12 +46,14 @@
 <div id="lb"></div>
 <div id="bv"></div>
 <div id="toast"></div>
+<div id="arrimg"></div>
 
 <script src="js/base.js"></script>
 <script src="js/lateral.js"></script>
 <script src="js/chat.js"></script>
 <script src="js/telas.js"></script>
 <script src="js/painel.js"></script>
+<script src="js/equipe.js"></script>
 <script src="js/eventos.js"></script>
 </body>
 </html>

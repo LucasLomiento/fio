@@ -188,8 +188,9 @@ function soEmoji(t){ return /^(\s*:[a-z0-9_+'\-]+(?:::skin-tone-\d)?:\s*){1,3}$/
 // avatares e nomes de conversa
 // ======================================================================
 function iniciais(n){ n=String(n||'?').replace(/^[#@]/,'').replace(/^grupo:\s*/,'').trim(); const p=n.split(/[\s,]+/).filter(Boolean); return ((p[0]||'?')[0]+(p[1]?p[1][0]:'')).toUpperCase(); }
-function avatar(url, nome, cls='', tipo){
-  if(url) return `<div class="av ${cls}"><img src="${esc(url)}" onerror="this.parentNode.textContent='${esc(iniciais(nome))}'" alt=""></div>`;
+function avatar(url, nome, cls='', tipo, attrs=''){
+  if(attrs) return avatar(url, nome, cls, tipo).replace('<div ', '<div '+attrs+' ');
+  if(url) return `<div class="av ${cls}"><img src="${esc(url)}" onerror="this.parentNode.textContent='${esc(iniciais(nome))}'" alt="" draggable="false"></div>`;
   if(tipo==='canal') return `<div class="av ${cls}">${ICON.hash}</div>`;
   if(tipo==='privado') return `<div class="av ${cls}">${ICON.lock}</div>`;
   if(tipo==='grupo') return `<div class="av ${cls}">${ICON.users}</div>`;
@@ -218,7 +219,10 @@ function avatarConversa(c){
 }
 function chavePend(c){ const a=c.analise||{}; return 'pend:'+c.k+':'+hash(a.pergunta||a.resumo||''); }
 function pendente(c){ const a=c.analise; return !!(a && a.pendente_resposta && !feito(chavePend(c))); }
-function tarefasDe(c){ const a=c.analise; if(!a||!a.tarefas) return []; return a.tarefas.map(t=>({...t, chave:c.k, conv:c.name, key:'tar:'+c.k+':'+hash(t.texto)})); }
+// chaves de "feito": com o número fixo da tarefa no caderno (t.id); sem ele, o antigo hash do texto
+function chaveTar(k, t){ return t && t.id!=null ? 'tar:'+k+':t'+t.id : 'tar:'+k+':'+hash(t.texto); }
+function chaveAg(k, a){ return a && a.id!=null ? 'ag:'+k+':t'+a.id : 'ag:'+k+':'+hash(a.quem+'|'+a.o_que); }
+function tarefasDe(c){ const a=c.analise; if(!a||!a.tarefas) return []; return a.tarefas.map(t=>({...t, chave:c.k, conv:c.name, key:chaveTar(c.k,t)})); }
 function todasTarefas(){ return seguidas().flatMap(tarefasDe); }
 const P = () => (D && D.pendencias) || {};
 function adiado(key, n){ const a=(D.adiados||{})[key]; return !!(a && a.ate>agora() && !((n||0)>(a.n||0))); }
@@ -246,6 +250,47 @@ function esperaSeguida(c){
 // cada item sabe abrir a conversa certa no chat: {channel, thread}
 function alvoAw(x){ return {channel:x.channel, thread: x.tipo==='mencao' && x.thread_ts ? x.thread_ts : null}; }
 function alvoSeg(c){ return {channel:c.channel||c.k.split(':')[0], thread:c.thread_ts||null}; }
+// a mensagem de onde saiu (ou que provou) uma tarefa: abre a conversa, a thread dela se tiver, e mostra a mensagem
+function alvoOrigem(c, o){
+  const a=alvoSeg(c); if(!o) return a;
+  return {channel:a.channel, thread:a.thread||o.thread_ts||null, msg:o.ts||null};
+}
+// atributos de um link para essa mensagem (o clique é o mesmo de qualquer data-abrir)
+function attrAlvo(al){ return al&&al.channel ? `data-abrir="${esc(al.channel)}"${al.thread?` data-thread="${esc(al.thread)}"`:''}${al.msg?` data-msg="${esc(al.msg)}"`:''}` : ''; }
+// "14:32", "ontem 14:32" ou "03/12"
+function quandoCurto(ts){
+  ts=Number(ts||0); if(!ts) return '';
+  const dia=diaRotulo(ts);
+  return dia==='Hoje' ? hhmm(ts) : dia==='Ontem' ? 'ontem '+hhmm(ts) : new Date(ts*1000).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
+}
+function primeiroNome(n){ return String(n||'').replace(/^@/,'').trim().split(/\s+/)[0] || ''; }
+function ehEu(nome){ const me=(D&&D.me)||{}, n=semAcento(String(nome||'').replace(/^@/,'').trim()); return !!n && (n===semAcento(me.nomeCompleto) || n===semAcento(me.userName)); }
+function nomeCurtoDe(nome, maiuscula){ return ehEu(nome) ? (maiuscula?'Você':'você') : primeiroNome(nome); }
+// "Rui · 14:32" (ontem: "Rui · ontem 14:32")
+function quemQuando(o){ return o ? [nomeCurtoDe(o.de, true), quandoCurto(o.ts)].filter(Boolean).join(' · ') : ''; }
+// texto do Slack sem marcação, para citar numa linha
+function textoPlano(t){
+  return decodeEnt(String(t||'').replace(/<@[UW][A-Z0-9]+\|([^>]*)>/g,'@$1').replace(/<@[UW][A-Z0-9]+>/g,'@alguém')
+    .replace(/<#[CG][A-Z0-9]+\|([^>]*)>/g,'#$1').replace(/<![a-z]+(?:\^[^|>]*)?(?:\|([^>]*))?>/g,(_,n)=>n||'@aqui')
+    .replace(/<([^|>]+)\|([^>]+)>/g,'$2').replace(/<([^>]+)>/g,'$1')).replace(/\s+/g,' ').trim();
+}
+function curto(t, n){ t=String(t||''); return t.length>n ? t.slice(0,n-1).trimEnd()+'…' : t; }
+// "Rui: “subi o hotfix” · 14:32": a mensagem que mostrou que a tarefa foi feita
+function provaTxt(p){ return p ? `${nomeCurtoDe(p.de,true)||'Alguém'}: “${curto(textoPlano(p.texto),70)}”`+(p.ts?' · '+quandoCurto(p.ts):'') : ''; }
+// quem pode ser arrastado para "Minha equipe" (só com o modo líder ligado)
+function attrPessoa(uid, nome, av){
+  if(!uid || !/^[UW]/.test(uid) || uid===meId() || !cfg().modo_lider) return '';
+  const ja=(D.equipe||[]).some(p=>p.id===uid);
+  return `draggable="true" data-arr-id="${esc(uid)}" data-arr-nome="${esc(nome||'')}" data-arr-av="${esc(av||'')}"`+(ja?'':` title="Arraste para “Minha equipe”, na lateral"`);
+}
+// pessoas do Slack: da equipe, da lista do espaço (ESC.usuarios) ou do que o Fio já leu dela
+function pessoaPorId(uid){
+  if(!uid) return null;
+  const eq=(D&&D.equipe||[]).find(p=>p.id===uid), u=ESC.usuarios.find(p=>p.id===uid);
+  const info=((D&&D.equipe_dados||{})[uid]||{}).info||{};
+  if(!eq && !u && !info.nome) return null;
+  return {id:uid, nome:info.nome||(eq&&eq.nome)||(u&&u.nome)||uid, avatar:info.avatar||(eq&&eq.avatar)||(u&&u.avatar)||null, apelido:u&&u.apelido};
+}
 function precisaTodos(){
   const out=[];
   for(const x of P().voce||[]){
@@ -274,7 +319,7 @@ function precisaItens(){ return precisaTodos().filter(i=>!adiado(i.key,i.n)); }
 function promessasTodas(){
   const out=[], chSeg=new Set(seguidas().map(c=>c.channel||c.k.split(':')[0]));
   for(const c of seguidas()) for(const t of tarefasDe(c)) if(t.tipo==='prometi')
-    out.push({kind:'tarefa', key:t.key, texto:t.texto, prazo:t.prazo, onde:label(c.name), para:t.para, alvo:alvoSeg(c)});
+    out.push({kind:'tarefa', key:t.key, texto:t.texto, prazo:t.prazo, onde:label(c.name), para:t.para, alvo:alvoOrigem(c, t.origem)});
   for(const p of P().promessas||[]){ if(chSeg.has(p.channel)) continue;
     out.push({kind:'msg', key:p.key, texto:p.texto, prazo:p.prazo, onde:label(p.label), p, alvo:{channel:p.channel, thread:p.thread_ts||null}}); }
   return out.filter(x=>!feito(x.key)).map(x=>({...x, pi:prazoInfo(x.prazo)})).sort((a,b)=>a.pi.ord-b.pi.ord);
@@ -286,14 +331,15 @@ function outrosTodos(){
     out.push({kind:'ao', key:x.key, ok, quem:x.quem||(x.label||'').replace(/^[@#]/,''), avatar:x.avatar, texto:x.texto||'', desde:Number(x.ts),
       onde:x.tipo==='dm'?'mensagem direta':label(x.label), alvo:{channel:x.channel, thread:x.thread_ts||null}, x}); }
   for(const c of seguidas()) for(const a of ((c.analise||{}).aguardando_de||[])){
-    const key='ag:'+c.k+':'+hash(a.quem+'|'+a.o_que); if(feito(key)) continue;
-    out.push({kind:'ag', key, ok:key, quem:a.quem, texto:a.o_que, desde:Number(c.atualizado||agora()), onde:label(c.name), alvo:alvoSeg(c)}); }
+    const key=chaveAg(c.k,a); if(feito(key)) continue;
+    const u=a.quem_id && pessoaPorId(a.quem_id);
+    out.push({kind:'ag', key, ok:key, quem:a.quem, avatar:u&&u.avatar, texto:a.o_que, desde:Number(a.desde||c.atualizado||agora()), temDesde:!!a.desde, onde:label(c.name), alvo:alvoOrigem(c, a.origem)}); }
   return out.sort((a,b)=>a.desde-b.desde);
 }
 function outrosItens(){ return outrosTodos().filter(x=>!adiado(x.key,0)); }
 function tarefasAbertas(){
   return todasTarefas().filter(t=>t.tipo!=='prometi' && !feito(t.key) && !adiado(t.key,0))
-    .map(t=>({...t,pi:prazoInfo(t.prazo),alvo:alvoSeg({...D.seguidas[t.chave],k:t.chave})})).sort((a,b)=>a.pi.ord-b.pi.ord);
+    .map(t=>({...t,pi:prazoInfo(t.prazo),alvo:alvoOrigem({...D.seguidas[t.chave],k:t.chave}, t.origem)})).sort((a,b)=>a.pi.ord-b.pi.ord);
 }
 function adiadosTodos(){
   return [...precisaTodos().filter(i=>adiado(i.key,i.n)).map(i=>({key:i.key,t:i.de+' · '+i.onde,alvo:i.alvo})),

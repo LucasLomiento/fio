@@ -17,6 +17,8 @@ function abrirChat(ch, opts={}){
   if(mudou){ UI.thread=null; UI.editando=null; if(CH[ch]) CH[ch].lidoAoAbrir=undefined; }
   if(!CH[ch]) CH[ch]={mensagens:[], carregando:true};
   CH[ch].irFim=true;
+  // ir até uma mensagem (a origem ou a prova de uma tarefa): rola até ela e destaca
+  UI.irMsg = opts.msg ? {ts:String(opts.msg), onde:opts.thread?'thread':'main'} : null;
   send({action:'abrir_chat', channel:ch});
   if(opts.thread) abrirThread(ch, opts.thread, false);
   else if(UI.rtab==='hoje' || UI.rtab==='thread') UI.rtab='claude';
@@ -139,8 +141,18 @@ function pintarMensagens(onde, irFim){
   if(c.prepend){ P.scrollTop = P.scrollHeight - alturaAntes + topoAntes; c.prepend=false; }
   else if(irFim||noFim||c.irFim){ P.scrollTop=P.scrollHeight; if(c.mensagens.length) c.irFim=false; }
   else P.scrollTop=topoAntes;
+  irParaMensagem(P, onde, c);
   pedirImagens(P);
   if(isMain) talvezMarcarLida(ch, c);
+}
+function irParaMensagem(P, onde, c){
+  const ir=UI.irMsg; if(!ir || ir.onde!==onde || !c.mensagens.length) return;
+  const el=P.querySelector(`.msg[data-ts="${CSS.escape(ir.ts)}"]`);
+  if(el){
+    UI.irMsg=null; UI.flash={ts:ir.ts, ate:Date.now()+2400};
+    el.classList.add('flash'); el.scrollIntoView({block:'center'});
+    setTimeout(()=>{ UI.flash=null; $$('.msg.flash').forEach(x=>x.classList.remove('flash')); }, 2400);
+  } else if(!c.carregando) UI.irMsg=null;   // mensagem antiga, fora do que foi carregado: fica só a conversa aberta
 }
 function topoChat(ch, c){
   const r=conversa(ch)||{label:nomeConversa(ch), tipo:tipoDe(nomeConversa(ch))}, so=c.sobre||{};
@@ -173,9 +185,12 @@ function msgHTML(m, ctx, cont){
   else corpo=(m.text?`<div class="body${soEmoji(m.text)?' so-emoji':''}">${fmtSlack(m.text)}${m.editada?'<span class="editada">(editada)</span>':''}</div>`:'')
     +anexosHTML(m)+arquivosHTML(m)+reacoesHTML(m)+respostasHTML(m, ctx);
   const who = cont ? `<span class="htm">${hhmm(m.ts)}</span>` : '';
-  const cab = cont ? '' : `<div class="who"><b>${esc(m.userName||'?')}</b>${m.bot?'<span class="app">APP</span>':''}<span class="tm" title="${new Date(m.ts*1000).toLocaleString('pt-BR')}">${hhmm(m.ts)}</span>${m.broadcast?'<span class="th">também mandada no canal</span>':''}</div>`;
+  // quem escreveu: dá para arrastar para "Minha equipe" (modo líder)
+  const arr = m.bot ? '' : attrPessoa(m.user, m.userName, m.avatar);
+  const cab = cont ? '' : `<div class="who"><b ${arr}>${esc(m.userName||'?')}</b>${m.bot?'<span class="app">APP</span>':''}<span class="tm" title="${new Date(m.ts*1000).toLocaleString('pt-BR')}">${hhmm(m.ts)}</span>${m.broadcast?'<span class="th">também mandada no canal</span>':''}</div>`;
   const barra = ed ? '' : `<div class="mbar"><button data-mact="reagir" title="Reagir">${ICON.smilePlus}</button>${ctx.th?'':`<button data-mact="thread" title="Responder na thread">${ICON.thread}</button>`}<button data-mact="copiar" title="Copiar o texto">${ICON.copy}</button><button data-mact="mais" title="Mais opções">${ICON.dots}</button></div>`;
-  return `<div class="msg${cont?' cont':''}" data-ts="${esc(m.ts)}" data-onde="${onde}">${who}${avatar(m.avatar,m.userName)}<div class="tx">${cab}${corpo}</div>${barra}</div>`;
+  const fl = UI.flash && UI.flash.ts===m.ts && Date.now()<UI.flash.ate ? ' flash' : '';
+  return `<div class="msg${cont?' cont':''}${fl}" data-ts="${esc(m.ts)}" data-onde="${onde}">${who}${avatar(m.avatar,m.userName,'',null,cont?'':arr)}<div class="tx">${cab}${corpo}</div>${barra}</div>`;
 }
 function envioHTML(e){
   const me=D.me||{};

@@ -91,6 +91,9 @@ window.__escrita = function(json){
   // emojis do espaço que já estavam na tela
   if(chatAberto() && !UI.editando) pintarMensagens('main');
   renderSide();
+  // a paleta de pessoas e a página da pessoa usam a lista do espaço (nomes e fotos)
+  if($('#pal').classList.contains('on')) renderPal();
+  if(UI.sel && UI.sel.startsWith('p:')) renderMain();
 };
 window.__resumo = function(json){
   const r=typeof json==='string'?JSON.parse(json):json;
@@ -162,7 +165,11 @@ const SELETOR='[data-bv],[data-bvesc],[data-ti],[data-mi],[data-emoji],[data-men
   '[data-pessoa],[data-desadiar],[data-desfazer],[data-seguir],[data-seguir-thread],[data-fav],[data-noslack],[data-rtab],[data-mact],[data-reacao],'+
   '[data-ver],[data-baixar],[data-arqslack],[data-fecharlb],[data-edsalvar],[data-edcancelar],[data-fer],[data-claude],[data-enviar],[data-rmanx],'+
   '[data-av],[data-tar],[data-lembrar],[data-pend],[data-ask],[data-parar],[data-analisar],[data-resumir],[data-estilo],[data-cfg],[data-texto],[data-exp],'+
-  '[data-antigas],[data-recarregar],[data-thread],[data-url],[data-canal],[data-pi],#team';
+  '[data-antigas],[data-recarregar],[data-thread],[data-url],[data-canal],[data-pi],#team,'+
+  '[data-agenda],[data-reler],[data-reabrir],[data-tirar],[data-dm],[data-resumo-pessoa],[data-pequipe]';
+// confirmação de dois cliques que sobrevive a um redesenho da tela: armado('tirar:U1') -> true por 4 s
+function armado(k){ return !!(UI.armado && UI.armado.k===k && Date.now()<UI.armado.ate); }
+function armar(k, repintar){ UI.armado={k, ate:Date.now()+4000}; repintar(); setTimeout(()=>{ if(UI.armado && UI.armado.k===k){ UI.armado=null; repintar(); } }, 4100); }
 document.addEventListener('click', e=>{
   const t=e.target.closest(SELETOR); if(!t) return;
   const ds=t.dataset;
@@ -180,6 +187,7 @@ document.addEventListener('click', e=>{
   if(ds.act){
     const a=ds.act;
     if(a==='pal') abrirPal();
+    else if(a==='pal-pessoas') abrirPal('pessoas');
     else if(a==='slack'){ send({action:'abrir_slack'}); toast('Abrindo o Slack…'); setTimeout(()=>send({action:'checar'}),4000); }
     else if(a==='reabrir-slack'){ send({action:'reabrir_slack'}); toast('Fechando o Slack e abrindo pelo Fio…'); }
     else if(a==='entrar-claude'){ send({action:'entrar_claude'}); toast('Abri um terminal: entre na sua conta do Claude e volte aqui'); }
@@ -202,9 +210,9 @@ document.addEventListener('click', e=>{
   }
   if(t.id==='team'){ selecionar(UI.sel==='ajustes'?null:'ajustes'); return; }
   if(ds.sel!==undefined){ selecionar(ds.sel||null); return; }
-  if(ds.abrir){ abrirChat(ds.abrir, {thread:ds.thread||null}); return; }
+  if(ds.abrir){ abrirChat(ds.abrir, {thread:ds.thread||null, msg:ds.msg||null}); return; }
   if(ds.sec){ UI.fechadas[ds.sec]=!UI.fechadas[ds.sec]; localStorage.setItem('fio.fechadas', JSON.stringify(UI.fechadas)); renderSide(); return; }
-  if(ds.todas){ UI.todas[ds.todas]=true; renderSide(); return; }
+  if(ds.todas){ UI.todas[ds.todas]=true; renderSide(); if(ds.todas.startsWith('feitas:')) renderRight(); return; }
   if(ds.pessoa!==undefined){ UI.pessoa = UI.pessoa===ds.pessoa ? null : ds.pessoa; renderMain(); return; }
   if(ds.desadiar){ desadiar(ds.desadiar); return; }
   if(ds.desfazer){ desfazer(ds.desfazer); return; }
@@ -269,6 +277,31 @@ document.addEventListener('click', e=>{
     else { t.dataset.armed='1'; t.innerHTML=ICON.stop+' Clique de novo para parar'; t.style.color='var(--warn)'; setTimeout(()=>{ if(t.isConnected){ delete t.dataset.armed; t.innerHTML=ICON.stop+' Parar de acompanhar'; t.style.color=''; } },3500); }
     return;
   }
+  if(ds.reler){
+    const k=ds.reler;
+    if(armado('reler:'+k)){ UI.armado=null; send({action:'reler_zero', chave:k}); D.ocupado=D.ocupado||{}; D.ocupado[k]='lendo';
+      toast('O Claude vai reler a conversa e refazer o resumo. As tarefas continuam.'); renderRight(); renderSide(); }
+    else armar('reler:'+k, renderRight);
+    return;
+  }
+  if(ds.reabrir){
+    const k=ds.reabrir, id=/^\d+$/.test(ds.id||'')?Number(ds.id):ds.id, s=(D.seguidas||{})[k];
+    send({action:'reabrir_tarefa', chave:k, id});
+    if(s && s.analise && s.analise.feitas) s.analise.feitas=s.analise.feitas.filter(f=>String(f.id)!==String(id));
+    if(s && s.caderno) for(const x of s.caderno.tarefas||[]) if(String(x.id)===String(id)){ x.status='aberta'; x.prova=null; }
+    toast('A tarefa voltou para a lista. O Claude não vai mais contar aquela mensagem.'); render(D); return;
+  }
+  // modo líder
+  if(ds.agenda){ UI.agenda=ds.agenda; renderRight(); return; }
+  if(ds.dm){ abrirDM(ds.dm); return; }
+  if(ds.resumoPessoa){ const uid=ds.resumoPessoa; send({action:'resumo_pessoa', id:uid}); D.ocupado=D.ocupado||{}; D.ocupado['p:'+uid]='resumindo'; renderMain(); return; }
+  if(ds.pequipe){ const i=infoPessoa(ds.pequipe); addEquipe({id:ds.pequipe, nome:i.nome, avatar:i.avatar}); return; }
+  if(ds.tirar){
+    const uid=ds.tirar;
+    if(armado('tirar:'+uid)){ UI.armado=null; tirarEquipe(uid); }
+    else armar('tirar:'+uid, ()=>renderMain());
+    return;
+  }
   if(ds.analisar){ send({action:'analisar_agora', chave:ds.analisar}); D.ocupado=D.ocupado||{}; D.ocupado[ds.analisar]='lendo'; renderRight(); renderSide(); return; }
   if(ds.resumir){ const k=chaveRasc(ds.resumir,null); delete RESUMO[k]; send({action:'resumir_chat', channel:ds.resumir}); D.ocupado=D.ocupado||{}; D.ocupado[k]='resumindo'; renderRight(); return; }
   // estilo
@@ -279,7 +312,14 @@ document.addEventListener('click', e=>{
     return;
   }
   // ajustes
-  if(ds.cfg){ const on=!t.classList.contains('on'); D.config[ds.cfg]=on; send({action:'config', mudancas:{[ds.cfg]:on}}); renderAjustes($('#main')); renderStatus(); return; }
+  if(ds.cfg){ const on=!t.classList.contains('on'); D.config[ds.cfg]=on; send({action:'config', mudancas:{[ds.cfg]:on}}); renderAjustes($('#main')); renderStatus();
+    if(ds.cfg==='modo_lider'){
+      renderSide(); renderRight();
+      if(on){ if(!ESC.usuarios.length && !ESC.pedido){ ESC.pedido=true; send({action:'escrita'}); }
+        toast(equipe().length?'Modo líder ligado: a sua equipe está na lateral':'Modo líder ligado. Arraste pessoas para “Minha equipe”, na lateral',
+          equipe().length?[]:[{t:'Escolher pessoas', fn:()=>abrirPal('pessoas')}]); }
+    }
+    return; }
   if(ds.texto){ D.config.texto=ds.texto; send({action:'config', mudancas:{texto:ds.texto}}); renderTop(); renderAjustes($('#main')); return; }
   if(ds.exp){ const v=ds.exp.split(',').map(Number); D.config.expediente=v; send({action:'config', mudancas:{expediente:v}}); renderAjustes($('#main')); return; }
   // links
@@ -365,7 +405,8 @@ function ondeSoltar(e){
   if(UI.thread && UI.rtab==='thread' && UI.painel && e.target.closest && e.target.closest('#right')) return 'thread';
   return chatAberto() ? 'main' : (UI.thread && UI.rtab==='thread' ? 'thread' : null);
 }
-function temArquivos(e){ return e.dataTransfer && [...(e.dataTransfer.types||[])].includes('Files'); }
+// arquivos de fora; arrastar uma pessoa dentro do Fio (equipe.js) não conta
+function temArquivos(e){ const ty=[...((e.dataTransfer&&e.dataTransfer.types)||[])]; return !ARR.p && ty.includes('Files') && !ty.includes('text/x-fio-pessoa'); }
 function mostrarSolta(onde){
   ['main','thread'].forEach(o=>{ const s=$('#solta-'+o); if(s) s.classList.toggle('on', o===onde); const b=$('#cbox-'+o); if(b) b.classList.toggle('arrastando', o===onde); });
 }
@@ -397,5 +438,5 @@ $('#btn-refresh').onclick=()=>{ send({action:'refresh'}); send({action:'recentes
 $('#brand').innerHTML=LOGO+'<span>Fio</span>';
 $('#btn-ajustes').innerHTML=ICON.gear;
 setInterval(()=>{ if(!D) return; renderStatus(); renderSide(); renderTop();
-  if(!UI.sel || UI.sel.startsWith('lista:') || UI.sel==='dia') if(!$('#menu').classList.contains('on')) renderMain(); }, 30000);
+  if(!UI.sel || UI.sel.startsWith('lista:') || UI.sel.startsWith('p:') || UI.sel==='dia') if(!$('#menu').classList.contains('on')) renderMain(); }, 30000);
 send({action:'pronto'});

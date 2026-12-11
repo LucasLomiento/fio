@@ -19,7 +19,7 @@ function renderTop(){
 // ======================================================================
 function casa(txt){ return !UI.q || String(txt||'').toLowerCase().includes(UI.q); }
 function iconeConversa(r){
-  if(r.tipo==='dm') return r.avatar ? `<span class="ci"><img src="${esc(r.avatar)}" alt="" onerror="this.parentNode.textContent='${esc(iniciais(r.label))}'"></span>` : `<span class="ci">${esc(iniciais(r.label))}</span>`;
+  if(r.tipo==='dm') return r.avatar ? `<span class="ci"><img src="${esc(r.avatar)}" alt="" draggable="false" onerror="this.parentNode.textContent='${esc(iniciais(r.label))}'"></span>` : `<span class="ci">${esc(iniciais(r.label))}</span>`;
   if(r.tipo==='grupo') return `<span class="ci">${ICON.users}</span>`;
   if(r.tipo==='privado') return `<span class="ci">${ICON.lock}</span>`;
   return `<span class="ci">${ICON.hash}</span>`;
@@ -31,7 +31,9 @@ function itemConversa(r, pend){
   const marcas = (seg?`<span class="marca" title="O Claude acompanha esta conversa">${ICON.spark}</span>`:'')+
     (pend?`<span class="tag" title="Alguém espera sua resposta aqui">●</span>`:'');
   const fim = r.mentions ? `<span class="badge">${r.mentions}</span>` : '';
-  return `<div class="conv${sel}${r.unread?' unread':''}" data-abrir="${esc(r.id)}" title="${esc(r.label)}">${iconeConversa(r)}<span class="nm">${esc(nomeCurto(r))}</span>${marcas}${fim}</div>`;
+  // mensagem direta: dá para arrastar a pessoa para "Minha equipe" (modo líder)
+  const arr = r.tipo==='dm' && liderOn() ? attrPessoa(uidDaDM(r), nomeCurto(r), r.avatar) : '';
+  return `<div class="conv${sel}${r.unread?' unread':''}" data-abrir="${esc(r.id)}" title="${esc(r.label)}" ${arr}>${iconeConversa(r)}<span class="nm">${esc(nomeCurto(r))}</span>${marcas}${fim}</div>`;
 }
 function itemSeguida(c){
   const ch=c.channel||c.k.split(':')[0], th=c.thread_ts||null;
@@ -61,6 +63,7 @@ function lista(id, itens, lim){
   return itens.slice(0,lim).join('')+`<div class="more" data-todas="${esc(id)}">Mostrar todas (${itens.length})</div>`;
 }
 function renderSide(){
+  if(arrastando('side', [])) return;
   const L=$('#list'); const st=L.scrollTop;
   const prec=precisaItens(), proms=promessasItens(), outros=outrosItens(), tar=tarefasAbertas(), adi=adiadosTodos();
   const quente=prec.some(i=>calor(i.desde,i.n)==='fervendo');
@@ -79,6 +82,8 @@ function renderSide(){
   // favoritos do Fio
   const fav=(D.favoritos||[]).map(id=>porId[id]).filter(Boolean).filter(r=>casa(r.label));
   if(fav.length) h+=secao('fav','Favoritos',null,fav.map(r=>itemConversa(r,pendCh.has(r.id))).join(''),'',`<span style="color:var(--warn)">★</span>`);
+  // modo líder: a sua equipe (e onde se soltam as pessoas arrastadas)
+  h+=secaoEquipe();
   // acompanhando com o Claude
   const segs=seguidas().sort((a,b)=>ultimaAtividade(b)-ultimaAtividade(a)).filter(c=>casa(c.name+' '+(c.titulo||'')+' '+((c.analise||{}).titulo||'')));
   const addBtn=`<button class="add" data-act="pal" title="Escolher uma conversa para o Claude acompanhar">${ICON.plus}</button>`;
