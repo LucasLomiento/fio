@@ -411,6 +411,13 @@
   }
 
   // Quem é a pessoa agora: status do Slack ("Em reunião"), se está online, e-mail (para achar a agenda dela).
+  // A DM com alguém (a mesma que o Slack abre ao clicar na pessoa): só devolve o id, não escreve nada
+  async function dmCom(uid) {
+    const r = await api("conversations.open", { users: uid, return_im: true });
+    if (!r.ok) return { ok: false, error: r.error };
+    return { ok: true, channel: (r.channel || {}).id };
+  }
+
   async function pessoa(uid) {
     const r = await api("users.info", { user: uid });
     if (!r.ok) return { ok: false, error: r.error };
@@ -852,7 +859,7 @@
 
   const API = {
     v: V, me, history, threadOf, mentions, channelName, drainPending, names,
-    recentes, post, pessoas, meusTextos, textosDe, anterior, ler, ultimas, pessoa,
+    recentes, post, pessoas, meusTextos, textosDe, anterior, ler, ultimas, pessoa, dmCom,
     buscar, agendar, agendadas, desagendar,
     chat, reagir, editar, apagar, marcarLida, imagem, upPedir, upConcluir, upParte, upSubir,
     secoes, usuarios, emojis,

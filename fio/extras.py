@@ -127,6 +127,14 @@ class ExtrasMixin:
             self.store.save()
         return mudou
 
+    def abrir_dm(self, uid: str) -> dict:
+        """A DM com alguém que ainda não aparece nas recentes (só pega o id da conversa)."""
+        try:
+            r = self._call(f"window.__FIO.dmCom({json.dumps(uid)})", timeout=20) or {}
+        except Exception as e:
+            r = {"ok": False, "error": str(e)[:120]}
+        return {"acao": "abrir_dm", "uid": uid, **r}
+
 
 def nova_pronta(titulo: str, texto: str) -> dict:
     return {"id": uuid.uuid4().hex[:8], "titulo": (titulo or texto or "")[:60].strip(), "texto": (texto or "")[:4000]}

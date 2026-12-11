@@ -107,6 +107,10 @@ class FioApp(Gtk.Application):
             self._copiar(msg.get("texto", ""))
         elif a == "abrir":
             self._abrir(msg.get("url", ""))
+        elif a == "abrir_dm":
+            if self.bridge:
+                uid = msg.get("id", "")
+                _bg(lambda: GLib.idle_add(self._resultado, self.bridge.abrir_dm(uid)))
         elif a == "abrir_slack":
             self._abrir_slack()
         elif a == "abrir_conversa":

@@ -621,6 +621,10 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/users.info":
             uid = form.get("user", "")
             return {"ok": True, "user": usuario(uid)} if uid in USERS else {"ok": False, "error": "user_not_found"}
+        if path == "/api/conversations.open":
+            uid = form.get("users", "")
+            dm = next((c for c in CHANNELS.values() if c.get("is_im") and c.get("user") == uid), None)
+            return {"ok": True, "channel": {"id": dm["id"] if dm else "D0" + uid[2:]}} if uid else {"ok": False, "error": "invalid_arguments"}
         if path == "/api/users.getPresence":
             uid = form.get("user", "") or "U0ME001"
             if uid not in USERS:

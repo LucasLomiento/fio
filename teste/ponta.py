@@ -236,6 +236,9 @@ def rodar() -> int:
     ok("lembrete: sem resposta fica avisado", bool((cb.get(f"C0GERAL:{t1}") or {}).get("avisado")))
     ok("lembrete: respondida some", f"C0GERAL:{t2}" not in cb)
 
+    r = b.abrir_dm("U0RUI01")
+    ok("abrir a DM com alguém da equipe", r.get("ok") and r.get("channel") == "D0RUI01", str(r))
+
     print(f"\n{len(falhas)} falha(s)" if falhas else "\ntudo certo")
     return 1 if falhas else 0
 
