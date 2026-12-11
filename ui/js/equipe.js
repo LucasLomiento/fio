@@ -7,6 +7,10 @@ function liderOn(){ return !!(D && cfg().modo_lider); }
 function equipe(){ return (D && D.equipe) || []; }
 function naEquipe(uid){ return equipe().some(p=>p.id===uid); }
 function dadosDe(uid){ return ((D && D.equipe_dados) || {})[uid] || null; }
+// "a Bia" / "da Bia" / "dela": o Fio não sabe o gênero; nome terminado em "a" leva o artigo, os outros ficam sem ("Rui")
+function ehA(pn){ return /a$/i.test(semAcento(String(pn||'').trim())); }
+function aNome(pn){ return (ehA(pn)?'a ':'')+pn; }
+function daNome(pn){ return (ehA(pn)?'da ':'de ')+pn; }
 function infoPessoa(uid){
   const p=pessoaPorId(uid) || {id:uid, nome:uid, avatar:null};
   const i=(dadosDe(uid)||{}).info||{};
@@ -211,7 +215,7 @@ function renderPessoa(M, uid){
   let x=`<div class="head">${avatar(i.avatar,i.nome,'lg')}<div class="tx"><h1>${esc(i.nome)}</h1><div class="sub">${sub}</div></div><div class="acts">
       <button class="btn sm" data-dm="${esc(uid)}" title="Abrir a conversa direta com ${esc(pn)}">${ICON.thread} Mensagem direta</button>
       ${oc==='resumindo'?`<button class="btn sm" disabled><span class="spin"></span> Resumindo</button>`
-        :`<button class="btn sm" data-resumo-pessoa="${esc(uid)}" title="O Claude lê a semana de ${esc(pn)} nos canais que você vê e resume (usa o limite do seu plano)">${ICON.spark} Resumo da semana</button>`}
+        :`<button class="btn sm" data-resumo-pessoa="${esc(uid)}" title="O Claude lê a semana ${esc(daNome(pn))} nos canais que você vê e resume (usa a sua assinatura do Claude)">${ICON.spark} Resumo da semana</button>`}
     </div></div><div class="home pessoa">${avisoConexao()}`;
   // status do Slack: emoji, texto e até quando
   if(i.status || i.emoji){
@@ -223,7 +227,7 @@ function renderPessoa(M, uid){
   if(!d) x+=`<div class="busy-line"><span class="spin"></span>O Fio está lendo os canais em que vocês dois estão. Leva alguns minutos.</div>`;
   // resumo da semana (Claude por clique)
   const rs=d&&d.resumo;
-  if(oc==='resumindo') x+=`<div class="sec-t">Resumo da semana</div><div class="busy-line"><span class="spin"></span>O Claude está lendo a semana de ${esc(pn)}…</div>`;
+  if(oc==='resumindo') x+=`<div class="sec-t">Resumo da semana</div><div class="busy-line"><span class="spin"></span>O Claude está lendo a semana ${esc(daNome(pn))}…</div>`;
   else if(rs && (rs.texto||rs.erro)) x+=`<div class="sec-t">Resumo da semana <span class="n">${rs.t?haQuanto(rs.t):''}</span></div>`+
     (rs.erro?`<div class="vazio err">${esc(rs.erro)}</div>`:`<div class="body pres">${fmtSlack(rs.texto)}</div>`);
   // agenda
@@ -232,22 +236,22 @@ function renderPessoa(M, uid){
   x+= reun.length ? reun.map(r=>{ const now=agora(), fim=r.fim_iso?new Date(r.fim_iso).getTime()/1000:r.t+1800;
       const ja=r.t && now>=r.t && now<fim, passou=now>=fim;
       return `<div class="meet${ja?' now':''}${passou?' past':''}"><span class="h">${esc(r.inicio||hhmm(r.t))}</span><span class="tx">${esc(r.titulo)}</span>${ja?'<span class="tag">agora</span>':''}</div>`; }).join('')
-    : `<div class="vazio">Nada na agenda de ${esc(pn)} hoje. Para ver as reuniões aqui, assine a agenda de ${esc(pn)} no Thunderbird.</div>`;
+    : `<div class="vazio">Nada na agenda ${esc(daNome(pn))} hoje. Para ver a agenda ${esc(daNome(pn))} aqui, adicione o calendário ${ehA(pn)?'dela':esc(daNome(pn))} no Thunderbird.</div>`;
   // entregas
   const ent=entregasDe(uid);
   x+=`<div class="sec-t">Entregas <span class="n">${ent.length||''}</span></div>`;
-  if(!ent.length) x+=`<div class="vazio">Nenhuma entrega aberta. Quando alguém pede algo a ${esc(pn)} numa conversa que o Claude acompanha, a entrega aparece aqui com o prazo.</div>`;
+  if(!ent.length) x+=`<div class="vazio">Nenhuma entrega aberta. Quando alguém pede algo para ${esc(aNome(pn))} numa conversa que o Claude acompanha, a entrega aparece aqui com o prazo.</div>`;
   let g='';
   for(const t of ent){ if(t.pi.grupo!==g){ g=t.pi.grupo; x+=`<div class="tgrp">${g}</div>`; } x+=linhaEntrega(t); }
   // o que ela prometeu, quem espera dela, de quem ela espera
   const {proms, esperam, espera}=varreduraDe(uid);
   x+=`<div class="sec-t">Prometeu <span class="n">${proms.length||''}</span></div>`;
   x+= proms.length ? proms.slice().sort((a,b)=>prazoInfo(a.prazo).ord-prazoInfo(b.prazo).ord).map(linhaPromDela).join('')
-    : `<div class="vazio">Nada prometido com prazo${d?'':' até agora'}. Quando ${esc(pn)} escreve algo como “te mando até as 17h”, aparece aqui.</div>`;
-  x+=`<div class="sec-t">Esperam resposta de ${esc(pn)} <span class="n">${esperam.length||''}</span></div>`;
-  x+= esperam.length ? esperam.map(linhaEsperamDela).join('') : `<div class="vazio">Ninguém esperando resposta de ${esc(pn)} nos canais que você vê.</div>`;
-  x+=`<div class="sec-t">${esc(pn)} espera resposta <span class="n">${espera.length||''}</span></div>`;
-  x+= espera.length ? espera.map(e=>linhaEsperaDela(e,pn)).join('') : `<div class="vazio">Nenhuma pergunta de ${esc(pn)} sem resposta.</div>`;
+    : `<div class="vazio">Nada prometido com prazo${d?'':' até agora'}. Quando ${esc(aNome(pn))} escreve algo como “te mando até as 17h”, aparece aqui.</div>`;
+  x+=`<div class="sec-t">Pedem para ${esc(aNome(pn))} <span class="n">${esperam.length||''}</span></div>`;
+  x+= esperam.length ? esperam.map(linhaEsperamDela).join('') : `<div class="vazio">Ninguém esperando resposta ${esc(daNome(pn))} nos canais que você vê.</div>`;
+  x+=`<div class="sec-t">${esc(pn)} está esperando <span class="n">${espera.length||''}</span></div>`;
+  x+= espera.length ? espera.map(e=>linhaEsperaDela(e,pn)).join('') : `<div class="vazio">Nenhuma pergunta ${esc(daNome(pn))} sem resposta.</div>`;
   // concluídas nos últimos 7 dias
   const feitas=concluidasDe(uid);
   if(feitas.length) x+=`<div class="sec-t">Concluídas nos últimos 7 dias <span class="n">${feitas.length}</span></div>`+feitas.slice(0,8).map(linhaConcluida).join('');
@@ -256,7 +260,7 @@ function renderPessoa(M, uid){
   const linhaUlt=[u&&u.ts?`Última mensagem ${haQuanto(u.ts)}${u.label?' em '+esc(label(u.label)):''}`:'', d&&d.msgs_hoje!=null?d.msgs_hoje+(d.msgs_hoje===1?' mensagem hoje':' mensagens hoje'):'',
     d&&d.atualizado?'atualizado '+haQuanto(d.atualizado):''].filter(Boolean).join(' · ');
   x+=`<div class="pfim">${linhaUlt?`<div>${linhaUlt}</div>`:''}
-    <div>O Fio só vê os canais e grupos em que você está. Conversas de ${esc(pn)} com outras pessoas fora deles não aparecem aqui.</div>
+    <div>O Fio só vê os canais e grupos em que você está. Conversas ${esc(daNome(pn))} com outras pessoas fora deles não aparecem aqui.</div>
     <div class="row">${membro?(armado('tirar:'+uid)?`<button class="btn sm ghost" data-tirar="${esc(uid)}" style="color:var(--warn)">${ICON.x} Clique de novo para tirar</button>`
       :`<button class="btn sm ghost" data-tirar="${esc(uid)}" title="${esc(pn)} sai da sua equipe no Fio. Ninguém é avisado.">${ICON.x} Tirar da equipe</button>`)
       :`<button class="btn sm" data-pequipe="${esc(uid)}">${ICON.plus} Pôr na equipe</button>`}</div></div>`;

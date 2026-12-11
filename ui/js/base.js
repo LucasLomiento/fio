@@ -35,8 +35,20 @@ function toast(t, acoes, ms){
   const el=$('#toast');
   el.innerHTML=`<span class="t">${esc(t)}</span>`+(acoes||[]).map((a,i)=>`<button class="btn sm ${i?'ghost':''}" data-ti="${i}">${esc(a.t)}</button>`).join('');
   el._acoes=acoes||[];
+  lugarToast(el);
   el.classList.add('on'); clearTimeout(toast._t);
   toast._t=setTimeout(()=>el.classList.remove('on'), ms || (acoes&&acoes.length?7000:2200));
+}
+
+// com uma conversa aberta, o aviso fica logo acima da caixa de escrever, no meio da conversa (não cobre o Enviar)
+function lugarToast(el){
+  const M=$('#main'), cx=typeof chatAberto==='function' && chatAberto() && $('#comp-main');
+  if(cx && M){
+    // medidas da tela (já com o zoom do "Tamanho do texto"); o aviso também está dentro do zoom
+    const z=parseFloat(document.body.style.zoom)||1, r=cx.getBoundingClientRect(), m=M.getBoundingClientRect();
+    el.style.bottom=Math.max(0, innerHeight-r.top)/z + 4 + 'px';
+    el.style.left=(m.left+m.width/2)/z + 'px';
+  } else { el.style.bottom=''; el.style.left=''; }
 }
 
 const ICON = {
@@ -100,7 +112,7 @@ function rel(ts){
   if(d < 50) return 'agora';
   if(d < 3600) return Math.round(d/60)+' min';
   const dt=new Date(ts*1000), ont=new Date(); ont.setDate(ont.getDate()-1);
-  if(dt.toDateString()===new Date().toDateString()) return Math.round(d/3600)+' h';
+  if(dt.toDateString()===new Date().toDateString()) return Math.round(d/3600)+'h';
   if(dt.toDateString()===ont.toDateString()) return 'ontem';
   if(d < 6*86400) return DIAS[dt.getDay()];
   return dt.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
@@ -236,7 +248,9 @@ function espera(desde){
   const d=agora()-desde;
   if(d<60) return 'agora';
   if(d<3600) return 'há '+Math.max(1,Math.round(d/60))+' min';
-  if(d<86400){ const h=Math.floor(d/3600), m=Math.round((d%3600)/60); return 'há '+h+' h'+(h<3&&m>=5?' '+m:''); }
+  // "há 2h05" (até 3 horas, com os minutos); depois "há 5h"
+  if(d<86400){ let h=Math.floor(d/3600), m=Math.round((d%3600)/60); if(m===60){ h++; m=0; }
+    return 'há '+h+'h'+(h<3&&m?String(m).padStart(2,'0'):''); }
   const dias=Math.round(d/86400); return 'há '+dias+' dia'+(dias>1?'s':'');
 }
 function calor(desde, n){ const h=(agora()-desde)/3600; if(h>=24||n>=3) return 'fervendo'; if(h>=2||n>=2) return 'quente'; return ''; }
@@ -359,8 +373,9 @@ function contagem(prazo){
   const pi=prazoInfo(prazo);
   if(prazo.includes('T')){
     const t=new Date(prazo).getTime()/1000, d=t-agora();
-    if(d<0){ const h=-d/3600; return {txt:'atrasada '+(h<1?Math.max(1,Math.round(-d/60))+' min':h<48?Math.round(h)+' h':Math.round(h/24)+' dias'), cls:'fervendo'}; }
-    if(pi.grupo==='Hoje'){ const h=Math.floor(d/3600), m=Math.round((d%3600)/60); return {txt:'vence em '+(h?h+' h'+(m?' '+m:''):Math.max(1,m)+' min')+' · '+hhmm(t), cls:d<7200?'fervendo':'quente'}; }
+    if(d<0){ const h=-d/3600; return {txt:'atrasada '+(h<1?Math.max(1,Math.round(-d/60))+' min':h<48?Math.round(h)+'h':Math.round(h/24)+' dias'), cls:'fervendo'}; }
+    // hoje: "hoje às 16:00"; na última hora, quanto falta
+    if(pi.grupo==='Hoje') return {txt:d<3600?'em '+Math.max(1,Math.round(d/60))+' min · '+hhmm(t):'hoje às '+hhmm(t), cls:d<7200?'fervendo':'quente'};
   }
   if(pi.cls==='late') return {txt:'atrasada · '+pi.txt.replace(/^atrasada · /,''), cls:'fervendo'};
   return {txt:pi.txt, cls:pi.cls==='today'?'quente':''};

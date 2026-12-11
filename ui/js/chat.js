@@ -87,16 +87,23 @@ function pintarCabecalho(ch){
   const r=conversa(ch) || {label:nomeConversa(ch), tipo:tipoDe(nomeConversa(ch))};
   const c=CH[ch]||{}, so=c.sobre||{};
   const fav=(D.favoritos||[]).includes(ch);
-  const seg=(D.seguidas||{})[ch];
+  const seg=(D.seguidas||{})[ch], segTh=seg?[]:threadsSeguidas(ch);
   const av = r.tipo==='dm' ? avatar(r.avatar||(so.pessoa&&so.pessoa.avatar), r.label, 'lg') : avatar(null, r.label, 'lg', r.tipo);
   const tema=(so.tema||so.descricao||'').replace(/\n+/g,' ');
   const sub=[so.dm?'mensagem direta':r.tipo==='grupo'?'conversa em grupo':'', tema?fmtSlack(tema):'', so.membros&&!so.dm?so.membros+' pessoas':''].filter(Boolean).join(' · ');
   el.innerHTML=`${av}<div class="tx"><h1>${esc(r.label)}</h1><div class="sub">${sub||'&nbsp;'}</div></div><div class="acts">
     ${seg?`<button class="btn sm" data-rtab="claude" title="O Claude acompanha esta conversa: veja o resumo e as tarefas no painel">${ICON.spark} Acompanhando</button>`
-         :`<button class="btn sm" data-seguir="${esc(ch)}" title="O Claude lê as novidades, resume e separa suas tarefas">${ICON.spark} Acompanhar com o Claude</button>`}
+      : segTh.length===1 ? `<button class="btn sm" data-thread="${esc(segTh[0].thread_ts)}" title="O Claude acompanha uma thread desta conversa: clique para abrir">${ICON.spark} Acompanhando uma thread</button>`
+      : segTh.length ? `<button class="btn sm" data-x="threads-seg" data-ch="${esc(ch)}" title="O Claude acompanha ${segTh.length} threads desta conversa: escolha qual abrir">${ICON.spark} Acompanhando ${segTh.length} threads</button>`
+      :`<button class="btn sm" data-seguir="${esc(ch)}" title="O Claude lê as novidades, resume e separa suas tarefas">${ICON.spark} Acompanhar com o Claude</button>`}
     <button class="btn ghost sm" data-fav="${esc(ch)}" title="${fav?'Tirar dos favoritos':'Fixar nos favoritos do Fio'}">${fav?`<span style="color:var(--warn);display:flex">${ICON.starOn}</span>`:ICON.star}</button>
     <button class="btn ghost sm" data-noslack="${esc(ch)}" title="Abrir esta conversa no app do Slack">${ICON.ext} Slack</button></div>`;
 }
+// threads desta conversa que o Claude acompanha (a mais recente primeiro)
+function threadsSeguidas(ch){
+  return seguidas().filter(c=>c.thread_ts && (c.channel||c.k.split(':')[0])===ch).sort((a,b)=>ultimaAtividade(b)-ultimaAtividade(a));
+}
+function tituloThread(c){ return (c.analise&&c.analise.titulo)||c.titulo||'thread'; }
 function pintarAviso(ch){
   const el=$('#cav'); if(!el) return;
   if(!D.slack_ok){
@@ -113,7 +120,7 @@ function pintarAviso(ch){
     <div class="b">${i.alvo.thread?'Numa thread: ':''}${esc(i.texto).slice(0,160)}</div></div>
     <div class="acts">${naThread?`<button class="btn sm" data-thread="${esc(i.alvo.thread)}">${ICON.thread} Abrir a thread</button>`:''}
       <button class="btn sm" data-av="escrever">${ICON.spark} Escrever pra mim</button>
-      <button class="btn sm ghost" data-av="resolvido" title="Já respondi ou não precisa de resposta">Resolvido</button>
+      <button class="btn sm ghost" data-av="resolvido" title="Já respondi ou não precisa de resposta">${ICON.check} Já resolvi</button>
       <button class="btn sm ghost" data-av="adiar">${ICON.clock} Adiar</button></div></div>`;
 }
 
@@ -321,6 +328,8 @@ function menuMensagem(alvo, el){
 // ======================================================================
 // caixa de escrever (a do centro e a da thread)
 // ======================================================================
+// "Enviar mais tarde" com espaço; "Mais tarde" na caixa estreita (o CSS escolhe)
+const ROT_TARDE='<span class="rot-l">Enviar mais tarde</span><span class="rot-c">Mais tarde</span>';
 function composerHTML(onde){
   return `<div class="composer" id="comp-${onde}">
     <div class="agds" id="agd-${onde}"></div>
@@ -331,8 +340,8 @@ function composerHTML(onde){
         <button class="fb" data-fer="anexar" data-onde="${onde}" title="Anexar arquivos (ou arraste para cá)">${ICON.clip}</button>
         <button class="fb" data-fer="emoji" data-onde="${onde}" title="Emoji">${ICON.smile}</button>
         <button class="fb" data-fer="mencao" data-onde="${onde}" title="Mencionar alguém">${ICON.at}</button>
-        <button class="fb" data-x="prontas" data-onde="${onde}" title="Respostas prontas: textos que você manda sempre">${ICON.pronta}${onde==='main'?'<span>Prontas</span>':''}</button>
-        ${onde==='main'?`<span class="div"></span>
+        <button class="fb" data-x="prontas" data-onde="${onde}" title="Respostas prontas: textos que você manda sempre">${ICON.pronta}<span>Prontas</span></button>
+        ${onde==='main'?`<span class="div fmt"></span>
         <button class="fb" data-fer="b" data-onde="${onde}" title="Negrito"><b>B</b></button>
         <button class="fb" data-fer="i" data-onde="${onde}" title="Itálico"><i>I</i></button>
         <button class="fb" data-fer="s" data-onde="${onde}" title="Riscado"><s>S</s></button>
@@ -341,7 +350,7 @@ function composerHTML(onde){
         <button class="fb" data-fer="cit" data-onde="${onde}" title="Citação">${ICON.quote}</button>`:''}
         <span class="div"></span>
         <span id="cl-${onde}" style="display:flex"></span>
-        <button class="fb tarde" data-x="mais-tarde" data-onde="${onde}" title="Enviar mais tarde: escolha quando a mensagem vai (o Slack manda na hora marcada)">${ICON.clock}${onde==='main'?'<span>Enviar mais tarde</span>':''}</button>
+        <button class="fb tarde" data-x="mais-tarde" data-onde="${onde}" title="Enviar mais tarde: escolha quando a mensagem vai (o Slack manda na hora marcada)">${ICON.clock}${ROT_TARDE}</button>
         <button class="btn primary sm enviar" id="env-${onde}" data-enviar="${onde}">${ICON.send} Enviar</button>
       </div>
     </div>
@@ -378,7 +387,7 @@ function pintarComposer(onde){
     b.innerHTML = c.enviando ? '<span class="spin"></span> Enviando' : c.armado ? `${ICON.check} Revisei, enviar` : `${ICON.send} Enviar`;
   }
   const tb=$('#comp-'+onde+' [data-x="mais-tarde"]');
-  if(tb){ tb.disabled=!!c.agendando || c.enviando; tb.innerHTML=c.agendando?'<span class="spin"></span>'+(onde==='main'?'<span>Agendando</span>':''):`${ICON.clock}${onde==='main'?'<span>Enviar mais tarde</span>':''}`; }
+  if(tb){ tb.disabled=!!c.agendando || c.enviando; tb.innerHTML=c.agendando?'<span class="spin"></span><span>Agendando</span>':`${ICON.clock}${ROT_TARDE}`; }
   pintarAgendadas(onde);
   const nota=$('#nota-'+onde);
   if(nota) nota.innerHTML = !D.slack_ok ? '<span class="err">Slack desconectado: não dá para enviar agora</span>'

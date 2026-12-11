@@ -8,8 +8,9 @@ function renderRight(){
   const tabs=[];
   if(UI.thread) tabs.push(['thread', ICON.thread+' Thread']);
   if(ch){ tabs.push(['claude', ICON.spark+' Claude']); tabs.push(['detalhes', ICON.list+' Detalhes']); }
-  const tar=tarefasAbertas().length+promessasItens().length;
-  tabs.push(['hoje', ICON.cal+' Hoje'+(tar?` <span class="n">${tar}</span>`:'')]);
+  // o número da aba Hoje: só o que vence hoje ou já atrasou
+  const tar=tarefasAbertas().filter(t=>paraHoje(t.pi.grupo)).length+promessasItens().filter(p=>paraHoje(p.pi.grupo)).length;
+  tabs.push(['hoje', ICON.cal+' Hoje'+(tar?` <span class="n" title="Vencem hoje ou estão atrasadas">${tar}</span>`:'')]);
   let tab=UI.rtab; if(!tabs.some(t=>t[0]===tab)) tab = ch ? 'claude' : 'hoje';
   $('#tabs').classList.toggle('compacta', tabs.length>=4);
   $('#tabs').innerHTML=tabs.map(([k,t])=>`<button class="tab ${tab===k?'on':''}" data-rtab="${k}">${t}</button>`).join('')+
@@ -114,7 +115,10 @@ function painelClaude(ch){
     : rs ? `<div class="rs"><h3>Resumo rápido <span class="r">${haQuanto(rs.t)}</span></h3>${rs.erro?`<p class="err">${esc(rs.erro)}</p>`:`<div class="body" style="white-space:pre-wrap">${fmtSlack(rs.texto)}</div>`}
         <div class="row" style="margin-top:8px"><button class="btn sm ghost" data-resumir="${esc(ch)}">${ICON.refresh} Resumir de novo</button></div></div>` : '';
   if(!c){
-    return `<div class="cta">
+    const segTh=th?[]:threadsSeguidas(ch);
+    const jaTh=segTh.length ? `<div class="rs"><p class="muted" style="font-size:12.5px;margin-bottom:4px">O Claude já acompanha ${segTh.length>1?segTh.length+' threads':'uma thread'} desta conversa.</p>
+      <div class="row" style="margin-left:-9px">${segTh.map(t=>`<button class="btn sm ghost" data-thread="${esc(t.thread_ts)}">${ICON.thread} ${segTh.length>1?esc(curto(tituloThread(t),36)):'Abrir a thread'}</button>`).join('')}</div></div>` : '';
+    return jaTh+`<div class="cta">
       <div class="t">${ICON.spark} Acompanhar com o Claude</div>
       <p>O Claude passa a ler as novidades desta conversa (usando o modelo mais leve) e:</p>
       <ul><li>resume o que está acontecendo</li><li>separa as suas tarefas, com prazo</li><li>avisa quando alguém espera você</li></ul>
@@ -137,7 +141,7 @@ function painelClaude(ch){
   h+=`<div class="rs"><h3>Resumo <span class="r">${a.prioridade==='alta'?'<span class="prio alta">PRIORIDADE ALTA</span> · ':''}${haQuanto(c.lido_claude_em||c.atualizado)}</span></h3><p>${esc(a.resumo)}</p>${ritmoHTML(c, oc)}</div>`;
   if(pendente(c) && a.pergunta){
     h+=`<div class="rs"><h3>Esperam de você</h3><p class="ask">${esc(a.pergunta)}</p>
-      <div class="row"><button class="btn sm" data-claude="escrever" data-onde="${c.thread_ts&&th?'thread':'main'}">${ICON.spark} Escrever a resposta</button><button class="btn sm ghost" data-pend="${esc(chavePend(c))}">Já resolvi</button></div></div>`;
+      <div class="row"><button class="btn sm" data-claude="escrever" data-onde="${c.thread_ts&&th?'thread':'main'}">${ICON.spark} Escrever pra mim</button><button class="btn sm ghost" data-pend="${esc(chavePend(c))}">${ICON.check} Já resolvi</button></div></div>`;
   }
   if(a.assunto && a.assunto.trim()!==String(a.resumo||'').trim()) h+=`<div class="rs"><h3>Do que se trata</h3><p>${esc(a.assunto)}</p></div>`;
   const dec=a.decisoes||[];
@@ -146,7 +150,7 @@ function painelClaude(ch){
   h+=`<div class="rs"><h3>Suas tarefas aqui <span class="n">${ts.filter(t=>!feito(t.key)).length}</span></h3>`+
      (ts.length ? ts.map(t=>linhaTarefa(t,false)).join('') : `<p class="muted">Nenhuma tarefa sua nesta conversa.</p>`)+`</div>`;
   const ag=a.aguardando_de||[];
-  if(ag.length) h+=`<div class="rs"><h3>Você espera de outros <span class="n">${ag.filter(x=>!feito(chaveAg(c.k,x))).length}</span></h3>${ag.map(x=>linhaAguardo(c,x)).join('')}</div>`;
+  if(ag.length) h+=`<div class="rs"><h3>Esperando dos outros <span class="n">${ag.filter(x=>!feito(chaveAg(c.k,x))).length}</span></h3>${ag.map(x=>linhaAguardo(c,x)).join('')}</div>`;
   const fs=a.feitas||[];
   if(fs.length){
     const todas=!!UI.todas['feitas:'+c.k], lim=3;
@@ -301,5 +305,7 @@ function escolherPal(i){
   fecharPal();
   if(r.link){ send({action:'seguir',channel:r.channel,ts:r.ts,thread_ts:r.thread_ts}); toast('O Claude está lendo a conversa'); return; }
   if(!r.ja){ send({action:'seguir',channel:r.id,name:r.label}); toast('O Claude está lendo '+r.label); }
+  // a conversa abre já com o painel do Claude à vista
+  UI.rtab='claude'; if(!UI.painel){ UI.painel=true; localStorage.setItem('fio.painel','1'); }
   abrirChat(r.id);
 }

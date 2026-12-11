@@ -43,14 +43,14 @@ function linhaPrecisa(i){
   return `<div class="lin" data-item="${esc(k)}" data-it="abrir">${avatar(i.avatar,i.de,'',null,attrPessoa(i.x&&i.x.de_id,i.de,i.avatar))}
     <div class="tx"><div class="a"><b>${esc(quemEspera(i).nome)}</b> <span class="muted">· ${esc(i.onde)}${i.titulo?' › '+esc(i.titulo):''}</span></div><div class="b">${esc(i.texto)}</div></div>
     <div class="w"><span class="${cl}">${espera(i.desde)}</span>${cb?`<span class="c ${cl}">${cb}</span>`:''}</div>
-    <div class="acts"><button class="btn sm" data-it="abrir">${ICON.thread} Responder</button><button class="btn sm ghost" data-it="resolver" title="Já respondi ou não precisa de resposta">${ICON.check} Resolvido</button><button class="btn sm ghost" data-it="adiar" title="Esconder até mais tarde">${ICON.clock}</button></div></div>`;
+    <div class="acts"><button class="btn sm" data-it="abrir">${ICON.thread} Responder</button><button class="btn sm ghost" data-it="resolver" title="Já respondi ou não precisa de resposta">${ICON.check} Já resolvi</button><button class="btn sm ghost" data-it="adiar" title="Esconder até mais tarde">${ICON.clock} Adiar</button></div></div>`;
 }
 function linhaPromessa(p){
   const k=registrar('promessa', p), ct=contagem(p.prazo);
   return `<div class="lin" data-item="${esc(k)}" data-it="abrir"><div class="av"><span class="pzi ${ct.cls}"></span></div>
     <div class="tx"><div class="a">${esc(p.texto)}</div><div class="b">${p.kind==='msg'?'você disse em ':'você prometeu em '}${esc(p.onde)}${p.para?' · para '+esc(p.para):''}</div></div>
     <div class="w"><span class="${ct.cls}">${esc(ct.txt)}</span></div>
-    <div class="acts"><button class="btn sm" data-it="abrir">Ver conversa</button><button class="btn sm ghost" data-it="resolver">${ICON.check} Feito</button><button class="btn sm ghost" data-it="adiar" title="Esconder até mais tarde">${ICON.clock}</button></div></div>`;
+    <div class="acts"><button class="btn sm" data-it="abrir">Ver conversa</button><button class="btn sm ghost" data-it="resolver">${ICON.check} Feito</button><button class="btn sm ghost" data-it="adiar" title="Esconder até mais tarde">${ICON.clock} Adiar</button></div></div>`;
 }
 function linhaOutro(x){
   if(x.kind==='cobrar') return linhaCobrar(x);
@@ -58,14 +58,14 @@ function linhaOutro(x){
   return `<div class="lin" data-item="${esc(k)}" data-it="abrir">${avatar(x.avatar,x.quem||x.onde)}
     <div class="tx"><div class="a"><b>${esc(x.quem||'?')}</b> <span class="muted">· ${esc(x.onde)}</span></div><div class="b">você: ${esc(x.texto)}</div></div>
     <div class="w"><span class="${cl}">${x.kind==='ag'&&!x.temDesde?'na conversa':espera(x.desde)}</span><span class="c">sem resposta</span></div>
-    <div class="acts"><button class="btn sm" data-it="abrir">Ver conversa</button><button class="btn sm ghost" data-it="resolver">Já responderam</button><button class="btn sm ghost" data-it="adiar" title="Esconder até mais tarde">${ICON.clock}</button></div></div>`;
+    <div class="acts"><button class="btn sm" data-it="abrir">Ver conversa</button><button class="btn sm ghost" data-it="resolver">Já responderam</button><button class="btn sm ghost" data-it="adiar" title="Esconder até mais tarde">${ICON.clock} Adiar</button></div></div>`;
 }
 function linhaTarefaLista(t){
   const k=registrar('tarefa', t), cls=t.pi.cls==='late'?'fervendo':t.pi.cls==='today'?'quente':'';
   return `<div class="lin" data-item="${esc(k)}" data-it="abrir"><div class="av"><span class="pzi ${cls}" style="border-radius:50%;transform:none"></span></div>
     <div class="tx"><div class="a">${esc(t.texto)}</div><div class="b">${esc(label(t.conv))}${t.bloqueante?' · <span class="warn">bloqueante</span>':''}</div></div>
     <div class="w"><span class="${cls}">${t.pi.txt||'sem prazo'}</span></div>
-    <div class="acts"><button class="btn sm" data-it="abrir">Ver conversa</button><button class="btn sm ghost" data-it="resolver">${ICON.check} Feita</button><button class="btn sm ghost" data-it="adiar" title="Esconder até mais tarde">${ICON.clock}</button></div></div>`;
+    <div class="acts"><button class="btn sm" data-it="abrir">Ver conversa</button><button class="btn sm ghost" data-it="resolver">${ICON.check} Feita</button><button class="btn sm ghost" data-it="adiar" title="Esconder até mais tarde">${ICON.clock} Adiar</button></div></div>`;
 }
 function tituloItem(it){
   const i=it.item;
@@ -191,7 +191,7 @@ function renderInicio(M){
       <button class="btn ${tarde?'':'ghost'}" data-sel="dia" title="O que você fez hoje e o que fica para amanhã">${ICON.moon} Fechar o dia</button></div>
     ${linhaDoDia(proms, tarefas)}
     <div class="cards">
-      ${card(`<span class="dot ${precisa.length?'warn':''}"></span>`,'Esperando você', precisa.length, mais?'o mais antigo '+espera(mais.desde):'ninguém esperando você','lista:precisa')}
+      ${card(`<span class="dot ${precisa.length?'warn':''}"></span>`,'Precisa de você', precisa.length, mais?'o mais antigo '+espera(mais.desde):'ninguém esperando você','lista:precisa')}
       ${card(ICON.diamond,'Você prometeu', proms.length, atras?`<span class="fervendo">${atras} atrasada${atras>1?'s':''}</span>`:prox?esc(contagem(prox.prazo).txt):'nada prometido com prazo','lista:prometeu')}
       ${card(ICON.hourglass,'Esperando dos outros', outros.length, outros.length?'o mais antigo '+espera(outros[0].desde):'ninguém te devendo resposta','lista:outros')}
       ${card(ICON.tasks,'Tarefas', tarefas.length, hojeT.length?hojeT.length+' para hoje ou atrasadas':tarefas.length?'nenhuma para hoje':'nenhuma por enquanto','lista:tarefas')}
@@ -252,7 +252,7 @@ function renderLista(M, qual){
     itens=l.map(a=>{ const ad=D.adiados[a.key]||{}; return `<div class="lin" ${a.alvo&&a.alvo.channel?`data-abrir="${esc(a.alvo.channel)}" ${a.alvo.thread?`data-thread="${esc(a.alvo.thread)}"`:''}`:''}><div class="av">${ICON.clock}</div><div class="tx"><div class="a">${esc(a.t)}</div><div class="b">volta ${voltaQuando(ad.ate)}</div></div><div class="acts"><button class="btn sm" data-desadiar="${esc(a.key)}">Trazer de volta</button></div></div>`; }).join(''); }
   const vazio={precisa:'Ninguém está esperando resposta sua agora.', prometeu:'Nada prometido com prazo.', outros:'Ninguém te devendo resposta.',
     tarefas: seguidas().length?'Nenhuma tarefa sua nas conversas acompanhadas.':'Acompanhe uma conversa com o Claude para ele separar as suas tarefas.', adiados:'Nada adiado.'}[qual];
-  M.innerHTML=`<div class="head"><div class="av lg">${L.ic}</div><div class="tx"><h1>${L.t} <span class="muted" style="font-weight:500">${n}</span></h1><div class="sub">${esc(L.d)}</div></div>
+  M.innerHTML=`<div class="head"><div class="av lg">${L.ic}</div><div class="tx"><h1>${L.t} <span class="muted" style="font-weight:500">${n}</span></h1><div class="sub longa">${esc(L.d)}</div></div>
     <button class="btn ghost sm" data-sel="">${ICON.home} Início</button></div>
     <div class="home">${avisoConexao()}${itens || `<div class="center-msg" style="padding:60px 0"><div class="big">${esc(vazio)}</div></div>`}
     ${qual==='tarefas'&&!seguidas().length?`<div style="text-align:center"><button class="btn primary" data-act="pal">${ICON.spark} Escolher uma conversa</button></div>`:''}</div>`;
@@ -346,6 +346,11 @@ function linhaChk(estado, titulo, texto, botoes){
   const ic = estado==='ok' ? ICON.check : estado==='warn' ? '!' : estado==='err' ? ICON.x : '<span class="spin"></span>';
   return `<div class="chk"><div class="ico ${estado}">${ic}</div><div class="tx"><div class="a">${titulo}</div><div class="b">${texto}</div></div>${botoes||''}</div>`;
 }
+// "Usa a sua assinatura do Claude (plano Team), sem custo extra" (o plano vem da checagem)
+function assinaturaClaude(negrito){
+  const pl=CHK&&CHK.claude_plano ? esc(cap(String(CHK.claude_plano))) : '';
+  return 'Usa a sua assinatura do Claude'+(pl?' (plano '+(negrito?'<b>'+pl+'</b>':pl)+')':'')+', sem custo extra';
+}
 function conexoesHTML(){
   const c=CHK;
   if(!c) return linhaChk('', 'Conferindo…', 'Olhando o Slack, o Claude e a agenda deste computador.');
@@ -358,7 +363,7 @@ function conexoesHTML(){
   else h+=linhaChk('err', 'Slack', 'O Slack está fechado.', `<button class="btn sm primary" data-act="slack">Abrir o Slack pelo Fio</button>`);
   if(!c.claude) h+=linhaChk('err', 'Claude', 'O Claude Code não está instalado. Ele é usado para resumir e escrever respostas (o chat funciona sem ele).');
   else if(!c.claude_logado) h+=linhaChk('warn', 'Claude', 'O Claude Code está instalado, mas sem login.', `<button class="btn sm primary" data-act="entrar-claude">Entrar no Claude</button>`);
-  else h+=linhaChk('ok', 'Claude', `Pronto${c.claude_plano?', plano <b>'+esc(c.claude_plano)+'</b>':''}. Usa o limite do seu plano, sem chave de API.`);
+  else h+=linhaChk('ok', 'Claude', `Pronto. ${assinaturaClaude(true)}.`);
   h+=linhaChk(c.calendario?'ok':'warn', 'Agenda', c.calendario?'As reuniões de hoje aparecem na linha do dia e no painel.':'Sem agenda neste computador: a linha do dia mostra só prazos.');
   return h;
 }
@@ -385,7 +390,7 @@ function renderAjustes(M, forcar){
       </div>
       <div class="grupo"><div class="t">Avisos na área de trabalho</div>
         <div class="opt"><div class="tx"><div class="a">Mensagens e menções</div><div class="b">Quem avisa é o próprio Slack. O Fio só avisa de tarefas, para não repetir o aviso.</div></div><span class="muted" style="font-size:12.5px">pelo Slack</span></div>
-        ${opt('avisos','Avisos de tarefas','Liga ou desliga todos os avisos do Fio.', c.avisos!==false)}
+        ${opt('avisos','Avisos do Fio','Liga ou desliga todos os avisos do Fio.', c.avisos!==false)}
         ${c.avisos!==false?`${opt('avisar_tarefa','Tarefa nova para você','Quando o Claude vê, numa conversa acompanhada, que alguém te pediu algo.', c.avisar_tarefa!==false)}
         ${opt('avisar_promessa','Prazo chegando','30 minutos antes do prazo de uma tarefa ou de algo que você prometeu.', c.avisar_promessa!==false)}
         ${opt('avisar_adiado','Item adiado de volta','Na hora que você escolheu ao adiar.', c.avisar_adiado!==false)}
@@ -430,7 +435,7 @@ function pintarBV(checar=true){
       <div class="feats">
         <div class="feat"><div class="ico">${ICON.thread}</div><div class="t">Todas as conversas</div><div class="d">Canais, mensagens diretas e threads, com arquivos, reações e menções. Arraste arquivos para mandar.</div></div>
         <div class="feat"><div class="ico">${ICON.flag}</div><div class="t">Nada esquecido</div><div class="d">Quem espera você, o que você prometeu e o que você espera dos outros, com prazo.</div></div>
-        <div class="feat"><div class="ico">${ICON.spark}</div><div class="t">Claude quando você pedir</div><div class="d">Resumo, tarefas e respostas prontas. Nada é enviado sem o seu clique.</div></div>
+        <div class="feat"><div class="ico">${ICON.spark}</div><div class="t">O Claude anota por você</div><div class="d">Nas conversas que você acompanha, o Claude anota tarefas, prazos e decisões. Escreve respostas no seu jeito quando você pede. Nada é enviado sem o seu clique.</div></div>
       </div>
       <div class="rodape"><button class="btn ghost pular" data-bv="pular">Já conheço, pular</button><button class="btn primary lg" data-bv="1">Começar</button></div>`;
   } else if(BV.passo===1){
@@ -456,12 +461,12 @@ function pintarBV(checar=true){
       ${recs.length?recs.map(r=>`<div class="escolha" data-bvesc="${esc(r.id)}">${avatar(r.avatar,r.label,'',r.tipo==='dm'?'':r.tipo)}<div class="tx"><div style="font-weight:600">${esc(r.label)}</div><div class="muted" style="font-size:12.5px">${r.mentions?r.mentions+' menções a você · ':''}${r.unread?'tem novidades · ':''}última mensagem ${haQuanto(r.latest)}</div></div>
         <div class="task${BV.escolhidas.has(r.id)?' done':''}" style="padding:0"><div class="ck">${BV.escolhidas.has(r.id)?ICON.check:''}</div></div></div>`).join('')
         : `<div class="vazio">${D.slack_ok?'Carregando as suas conversas…':'Conecte o Slack para escolher conversas. Dá para fazer depois, pelo botão ✦ em qualquer conversa.'}</div>`}
-      <div class="sec-d" style="margin-top:12px">Usa o limite do seu plano do Claude (o modelo mais leve). Dá para mudar a qualquer momento.</div>
+      <div class="sec-d" style="margin-top:12px">${assinaturaClaude(false)}. Dá para mudar a qualquer momento.</div>
       <div class="rodape"><button class="btn ghost pular" data-bv="2">Voltar</button><button class="btn ${BV.escolhidas.size?'primary':'ghost'} lg" data-bv="4">${BV.escolhidas.size?'Acompanhar '+BV.escolhidas.size+(BV.escolhidas.size>1?' conversas':' conversa'):'Fazer depois'}</button></div>`;
   } else {
     h=`<h1>Pronto!</h1><p class="lead">Um mapa rápido da tela. Tudo tem botão: passe o mouse sobre as coisas para ver o que fazem.</p>
       <div class="mapa">
-        <div><div class="t">${ICON.list} Lateral</div><div class="d">Início, o que precisa de você e as suas conversas, nas mesmas seções do seu Slack. Bolinha amarela: alguém espera você.</div></div>
+        <div><div class="t">${ICON.list} Lateral</div><div class="d">Início, o que precisa de você e as suas conversas, nas mesmas seções do seu Slack. Uma bolinha ● ao lado do nome: alguém espera a sua resposta ali.</div></div>
         <div><div class="t">${ICON.thread} Conversa</div><div class="d">Leia e responda. Arraste arquivos, cole imagens, use @ para mencionar. Passe o mouse numa mensagem para reagir, responder na thread, editar ou apagar.</div></div>
         <div><div class="t">${ICON.panel} Painel</div><div class="d">Thread aberta, o que o Claude sabe da conversa, detalhes e arquivos, e o seu dia.</div></div>
       </div>

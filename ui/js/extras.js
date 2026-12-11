@@ -92,6 +92,10 @@ function trechoBusca(txt, termos){
   const ini=txt.lastIndexOf(' ', pos-60);
   return '…'+txt.slice(ini>0?ini+1:pos-60, (ini>0?ini+1:pos-60)+250)+'…';
 }
+function limparFiltro(){
+  const q=$('#q'); if(q){ q.value=''; q.parentNode.classList.remove('tem'); }
+  UI.q='';
+}
 function linhaBusca(x, termos){
   // resposta numa thread: abre a thread e vai até ela; mensagem do canal: vai até ela no canal
   const th = x.thread_ts && x.thread_ts!==x.ts ? x.thread_ts : null;
@@ -315,6 +319,8 @@ function cobrar(ch, m, th, ate){
   D.cobrar=cobrancas(); D.cobrar[k]={channel:ch, ts:m.ts, thread_ts:th||null, ate, texto, onde, criado:agora()};
   toast('Combinado: se ninguém responder até '+quandoFuturo(ate).replace(/^hoje às /,'')+', o Fio avisa', [{t:'Desfazer', fn:()=>descobrar(k, true)}]);
   repintarChats();
+  // a nota "O Fio avisa…" aparece embaixo da mensagem: rola até ela ficar à vista
+  requestAnimationFrame(()=>{ for(const el of $$('.msg[data-ts="'+CSS.escape(String(m.ts))+'"] .mlemb')) el.scrollIntoView({block:'nearest'}); });
 }
 function descobrar(k, quieto){
   const x=cobrancas()[k]; if(!x) return;
@@ -358,6 +364,8 @@ function acaoExtra(a, t){
   if(a==='buscar-q'){ abrirBusca($('#q').value); return; }
   if(a==='buscar-ir'){ const b=$('#bq'); BUSCA.t=0; abrirBusca(b?b.value:BUSCA.q); return; }
   if(a==='buscar-mais'){ buscarMais(); return; }
+  if(a==='threads-seg'){ const ch=ds.ch;
+    abrirMenu(t, threadsSeguidas(ch).map(c=>({t:curto(tituloThread(c),48), ic:ICON.thread, fn:()=>abrirThread(ch, c.thread_ts)})), 'Threads que o Claude acompanha'); return; }
   if(a==='mais-tarde'){ menuMaisTarde(t, ds.onde); return; }
   if(a==='agp-dia'){ const p=AGD.picker; p.dia=+ds.dia; if(p.auto) p.hora=horaSugerida(p.dia)||'09:00'; pintarEscolha(); return; }
   if(a==='agp-voltar'){ const o=AGD.picker&&AGD.picker.onde; AGD.picker=null; $('#menu').classList.remove('largo'); const b=$('#comp-'+o+' [data-x="mais-tarde"]'); if(b) menuMaisTarde(b, o); return; }

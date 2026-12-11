@@ -212,7 +212,7 @@ document.addEventListener('click', e=>{
   }
   if(t.id==='team'){ selecionar(UI.sel==='ajustes'?null:'ajustes'); return; }
   if(ds.sel!==undefined){ selecionar(ds.sel||null); return; }
-  if(ds.abrir){ abrirChat(ds.abrir, {thread:ds.thread||null, msg:ds.msg||null}); return; }
+  if(ds.abrir){ if(t.classList.contains('bres')) limparFiltro(); abrirChat(ds.abrir, {thread:ds.thread||null, msg:ds.msg||null}); return; }
   if(ds.sec){ UI.fechadas[ds.sec]=!UI.fechadas[ds.sec]; localStorage.setItem('fio.fechadas', JSON.stringify(UI.fechadas)); renderSide(); return; }
   if(ds.todas){ UI.todas[ds.todas]=true; renderSide(); if(ds.todas.startsWith('feitas:')) renderRight(); return; }
   if(ds.pessoa!==undefined){ UI.pessoa = UI.pessoa===ds.pessoa ? null : ds.pessoa; renderMain(); return; }

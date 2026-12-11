@@ -238,7 +238,7 @@ body.arr-pessoa .zona-dica{display:flex}
 .cbox{border:1px solid var(--hair);border-radius:12px;background:transparent;transition:border-color .12s}
 .cbox:focus-within{border-color:var(--border)}
 .cbox.arrastando{border-color:var(--warn)}
-.cbox textarea{width:100%;resize:none;min-height:44px;max-height:240px;border:0;background:transparent;color:var(--fg);font:13.5px/1.5 var(--ui);padding:10px 12px 4px;outline:none;display:block}
+.cbox textarea{width:100%;resize:none;min-height:44px;max-height:240px;overflow-x:hidden;border:0;background:transparent;color:var(--fg);font:13.5px/1.5 var(--ui);padding:10px 12px 4px;outline:none;display:block}
 .cbox textarea::placeholder{color:var(--muted)}
 .cfer{display:flex;align-items:center;gap:2px;padding:4px 6px 6px}
 .cfer .fb{height:28px;min-width:28px;padding:0 6px;border:0;border-radius:7px;background:transparent;color:var(--muted);cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;font-size:12.5px;font-weight:500}
@@ -586,10 +586,27 @@ mark{background:rgba(226,222,186,.24);color:var(--fg);border-radius:3px;padding:
 .opt.prf textarea{resize:vertical;min-height:62px}
 .opt.prf .acts{padding-top:24px}
 .opt.pr .a.nb{font-weight:500;white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-/* caixa de escrever estreita: primeiro somem os nomes de "Prontas" e "Enviar mais tarde" (ficam os ícones, com a dica),
-   depois os botões de formatação menos usados; nada quebra linha nem espreme */
+/* caixa de escrever estreita: primeiro somem os botões de formatação, depois "Enviar mais tarde" vira "Mais tarde";
+   só numa caixa bem estreita (a da thread) "Prontas" e "Mais tarde" ficam só com o ícone (e a dica). Nada quebra linha nem espreme */
 .composer{container-type:inline-size}
 .cfer > *{flex:none;white-space:nowrap}
-@container (max-width: 780px){ .cfer .fb.tarde span, .cfer .fb[data-x="prontas"] span{display:none} }
-@container (max-width: 640px){ .cfer [data-fer="s"], .cfer [data-fer="code"], .cfer [data-fer="lista"], .cfer [data-fer="cit"]{display:none} }
+.cfer .fb .rot-c{display:none}
+@container (max-width: 760px){ .cfer [data-fer="s"], .cfer [data-fer="code"], .cfer [data-fer="lista"], .cfer [data-fer="cit"]{display:none} }
+@container (max-width: 640px){ .cfer [data-fer="b"], .cfer [data-fer="i"], .cfer .div.fmt, .cfer .fb .rot-l{display:none} .cfer .fb .rot-c{display:inline} }
+@container (max-width: 470px){ .cfer .fb.tarde > span:not(.spin), .cfer .fb[data-x="prontas"] > span{display:none} }
 @container (max-width: 360px){ .cfer [data-fer="mencao"], .cfer .div{display:none} }
+
+/* ---------- centro estreito (janela pequena com o painel aberto) ----------
+   os botões de cada linha descem para baixo do texto, alinhados com ele; os quatro números do Início ficam 2×2 */
+#main{container:centro / inline-size}
+.head .sub.longa{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+@container centro (max-width: 760px){
+  .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .lin{display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:11px;row-gap:7px}
+  .lin > .acts{grid-column:2 / -1;flex-wrap:wrap}
+  .lin .b{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+}
+@container centro (max-width: 940px){
+  .aviso{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;row-gap:8px}
+  .aviso > .acts{grid-column:2;flex-wrap:wrap}
+}

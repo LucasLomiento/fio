@@ -6,12 +6,15 @@ function renderTop(){
   $('#team').innerHTML = `<span class="dot ${D.slack_ok?'ok':'err'}"></span><span>${esc(D.teamName||'Slack')}</span><span class="muted">${D.slack_ok?'conectado':'desconectado'}</span>`;
   $('#team').title = D.slack_ok ? 'Slack conectado ao Fio' : 'O Slack não está conectado: clique para ver como resolver';
   const est=D.estilo, apr=(D.ocupado||{}).__estilo;
-  $('#btn-estilo').innerHTML = (apr?'<span class="spin"></span>':ICON.pen)+' Seu estilo'+(apr||(est&&est.guia)?'':' <span class="dot warn" title="ainda não aprendido"></span>');
+  $('#btn-estilo').innerHTML = (apr?'<span class="spin"></span>':ICON.pen)+' Seu jeito'+(apr||(est&&est.guia)?'':' <span class="dot warn" title="ainda não aprendido"></span>');
   $('#btn-estilo').classList.toggle('on', UI.sel==='estilo');
   $('#btn-ajustes').classList.toggle('on', UI.sel==='ajustes');
   $('#btn-painel').classList.toggle('on', UI.painel);
   $('#app').classList.toggle('sem-painel', !UI.painel);
-  document.body.style.zoom = cfg().texto==='grande' ? '1.12' : '';
+  // texto grande: zoom na página toda; a altura da janela é dividida pelo zoom para a barra de baixo não sair da tela
+  const z = cfg().texto==='grande' ? 1.12 : 1;
+  document.body.style.zoom = z===1 ? '' : String(z);
+  $('#app').style.height = z===1 ? '' : `calc(100vh / ${z})`;
 }
 
 // ======================================================================
@@ -131,8 +134,9 @@ function renderStatus(){
   const ult=D.ultimo_ciclo?rel(D.ultimo_ciclo):'';
   const apr=(D.ocupado||{}).__estilo;
   $('#status').innerHTML=`<b>Atividade</b><span class="ev">${apr?`<span>Aprendendo o seu jeito de escrever: ${esc(apr)}…</span>`:ev?`<span>${esc(ev.texto)}</span> · ${rel(ev.t)}`:'nada ainda'}</span>
-    <span class="r">${D.slack_ok?`<span><span class="dot ok"></span>Slack conectado</span>${ult?`<span>lido ${ult==='agora'?'agora':'há '+ult}</span>`:''}`
+    <span class="r">${D.slack_ok?`<span title="O Slack está conectado ao Fio"><span class="dot ok"></span>${ult?'Slack lido '+haQuanto(D.ultimo_ciclo):'Slack conectado'}</span>`
       :`<span><span class="dot err"></span>Slack desconectado</span><a data-sel="ajustes">Como conectar</a>`}
     ${pausaClaude()?`<span class="warn" title="O Claude recusou por limite do plano. Até lá, “Ler agora” ainda tenta.">Claude no limite do plano até ${hhmm(pausaClaude().ate)}</span>`
-      :`<span>Claude ${cfg().claude_auto===false?'só quando você pede':'Haiku · Sonnet ao escrever'}</span>`}</span>`;
+      :cfg().claude_auto===false?`<span title="O Claude só lê as conversas quando você clica em “Ler agora”. Mude em Ajustes.">Claude só por clique</span>`
+      :`<span title="O Claude lê sozinho as novidades das conversas que você acompanha (Haiku; Sonnet ao escrever). Mude em Ajustes.">Claude lendo sozinho</span>`}</span>`;
 }

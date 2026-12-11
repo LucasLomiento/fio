@@ -44,7 +44,7 @@ mouse explica o que cada coisa faz. Não precisa decorar atalho.
   Claude pede um segundo clique (**Revisei, enviar**). O rascunho fica guardado
   por conversa, com os anexos.
 - **Aviso no topo do chat:** quando alguém espera você naquela conversa, com
-  *Escrever pra mim*, *Resolvido* e *Adiar*.
+  *Escrever pra mim*, *Já resolvi* e *Adiar*.
 - **Painel da direita:** **Thread** (com a própria caixa de escrever e arrastar
   arquivos), **Claude** (resumo, o que esperam de você, suas tarefas, perguntar
   ao Claude; numa conversa não acompanhada: *Acompanhar* ou *Resumir agora*,
@@ -53,7 +53,7 @@ mouse explica o que cada coisa faz. Não precisa decorar atalho.
 - **Início:** a *linha do dia* (reuniões, prazos, agora e janelas livres no seu
   expediente), quatro cartões que abrem a lista inteira, *Primeiros passos*
   (some quando você termina) e as listas com botões sempre à vista:
-  **Responder**, **Resolvido** (com *Desfazer*) e **Adiar**.
+  **Responder**, **Já resolvi** (com *Desfazer*) e **Adiar**.
   - **Precisa de você:** DMs, grupos e menções em que outra pessoa falou por
     último e você não respondeu nem reagiu (até 7 dias), com *há quanto tempo*
     e *cobrou 2×*. Um "valeu!" / "ok 👍" no fim não conta.
