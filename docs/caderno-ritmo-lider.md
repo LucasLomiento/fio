@@ -104,3 +104,8 @@ Ações da janela:
 
 Se o Claude recusar por limite do plano, `D.claude_pausa = {ate, t}`: a leitura automática para
 até `ate` (o ritmo das conversas fica `{motivo:'limite', ate}`); "Ler agora" ainda tenta. Volta sozinho.
+
+## 6. Abrir a DM com alguém
+
+`{action:'abrir_dm', id:uid}` → `__resultado({acao:'abrir_dm', uid, ok, channel, error})`
+(conversations.open: pega o id da DM, não escreve nada). Com `ok`, a tela abre a conversa no Fio.

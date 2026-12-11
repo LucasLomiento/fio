@@ -243,5 +243,6 @@ seletores (`window.__FIO._alvo(el)` mostra o que ele entende de um elemento).
 | `ui/js/chat.js` | mensagens, caixa de escrever, anexos, @menção, emojis, menus |
 | `ui/js/telas.js` | início, listas, fechar o dia, seu jeito, ajustes, boas-vindas |
 | `ui/js/painel.js` | painel da direita (thread, Claude, detalhes, hoje) e a paleta |
+| `ui/js/equipe.js` | modo líder: "Minha equipe" na lateral, página da pessoa, arrastar pessoas |
 | `ui/js/eventos.js` | cliques, digitação, arrastar e soltar, respostas do app |
 | `slack/manifest.json.ref` | o caminho "app no workspace" — **não usado** (pedia aprovação do admin) |
