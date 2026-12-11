@@ -52,13 +52,29 @@ function concluidasDe(uid){
 
 // ---------- como a pessoa está: uma palavra e uma cor ----------
 function emReuniao(i){ return /reuni|meeting|\bcall\b|chamada|huddle/.test(semAcento(i.status)) || /calendar|date|headphones|telephone|phone/.test(i.emoji||''); }
+// evento da agenda dela acontecendo agora (os mesmos horários do painel Hoje)
+function reuniaoAgora(uid){
+  const now=agora();
+  return (D.reunioes||[]).filter(r=>r.pessoa===uid).find(r=>{ const t=new Date(r.inicio_iso||0).getTime()/1000, f=r.fim_iso?new Date(r.fim_iso).getTime()/1000:t+1800; return t && now>=t && now<f; }) || null;
+}
+function fimReuniao(r){ return r.fim_iso ? new Date(r.fim_iso).getTime()/1000 : new Date(r.inicio_iso).getTime()/1000+1800; }
+// o que a varredura achou dela, sem o que você já marcou como feito/resolvido
+function varreduraDe(uid){
+  const d=dadosDe(uid)||{};
+  const proms=(d.promessas||[]).filter(p=>!feito(p.key));
+  const esperam=(d.esperam||[]).filter(x=>!feito(x.key) && !feito(okKey(x))).sort((a,b)=>Number(a.desde)-Number(b.desde));
+  const espera=(d.espera||[]).filter(x=>!feito(x.key) && !feito('ok:'+x.key+':'+x.ts)).sort((a,b)=>Number(a.ts)-Number(b.ts));
+  return {proms, esperam, espera};
+}
 function statusPessoa(uid){
   const d=dadosDe(uid), ent=entregasDe(uid), i=infoPessoa(uid);
   const atr=ent.filter(t=>t.pi.cls==='late').length;
   if(atr) return {cls:'err', txt:atr+(atr>1?' atrasadas':' atrasada'), peso:3, dica:atr>1?atr+' entregas passaram do prazo':'Uma entrega passou do prazo'};
-  const trav=((d&&d.espera)||[]).filter(x=>agora()-Number(x.ts)>4*3600).length;
+  const trav=varreduraDe(uid).espera.filter(x=>agora()-Number(x.ts)>4*3600).length;
   if(trav) return {cls:'warn', txt:'travada', peso:2, dica:'Espera resposta de alguém há mais de 4 horas'};
   if(i.status && emReuniao(i)) return {cls:'muted', txt:curto(i.status,16), peso:1, dica:i.status+(i.ate>agora()?' até '+hhmm(i.ate):'')};
+  const ra=reuniaoAgora(uid);
+  if(ra) return {cls:'muted', txt:'em reunião', peso:1, dica:'Em reunião até '+hhmm(fimReuniao(ra))+': '+(ra.titulo||'')};
   if(!d) return {cls:'muted', txt:'lendo…', peso:0, dica:'O Fio está lendo os canais em que vocês dois estão'};
   return {cls:'ok', txt:'em dia', peso:0, dica:ent.length?(ent.length>1?ent.length+' entregas abertas, nenhuma atrasada':'Uma entrega aberta, no prazo'):'Nenhuma entrega atrasada'};
 }
@@ -88,9 +104,21 @@ function tirarEquipe(uid){
 function abrirDM(uid){
   const r=dmDe(uid), nome=infoPessoa(uid).nome;
   if(r){ abrirChat(r.id); return; }
+  if(!D.slack_ok){ toast('O Slack não está conectado ao Fio'); return; }
+  send({action:'abrir_dm', id:uid});
+  toast('Abrindo a conversa com '+primeiroNome(nome)+'…');
+}
+function abriuDM(r){
+  const nome=infoPessoa(r.uid).nome;
+  if(r.ok && r.channel){
+    DMNOME[r.channel]='@'+nome;
+    abrirChat(r.channel); send({action:'recentes'});
+    return;
+  }
+  // não deu para abrir aqui: abre no app do Slack
   const t=D.me && D.me.teamId;
-  if(t){ send({action:'abrir', url:`slack://user?team=${encodeURIComponent(t)}&id=${encodeURIComponent(uid)}`}); toast('Abrindo a conversa com '+primeiroNome(nome)+' no Slack'); }
-  else toast('Abra a conversa com '+nome+' no Slack: ela ainda não aparece no Fio');
+  if(t){ send({action:'abrir', url:`slack://user?team=${encodeURIComponent(t)}&id=${encodeURIComponent(r.uid)}`}); toast('Não consegui abrir aqui ('+(r.error||'erro')+'). Abrindo a conversa com '+primeiroNome(nome)+' no Slack'); }
+  else toast('Não consegui abrir a conversa com '+nome+': '+(r.error||'erro'));
 }
 
 // ---------- lateral: "Minha equipe" (também é onde se soltam as pessoas) ----------
@@ -120,7 +148,7 @@ function blocoEquipeInicio(){
     const partes=[];
     if(ent.length) partes.push(ent.length>1?ent.length+' entregas abertas':'1 entrega aberta');
     const prox=ent.find(t=>t.prazo && t.pi.cls!=='late'); if(prox) partes.push('próxima: '+prox.pi.txt);
-    const esp=(d.esperam||[]).length; if(esp) partes.push(esp>1?esp+' pedidos sem resposta':'1 pedido sem resposta');
+    const esp=varreduraDe(p.id).esperam.length; if(esp) partes.push(esp>1?esp+' pedidos sem resposta':'1 pedido sem resposta');
     if(!partes.length) partes.push(d.ultima&&d.ultima.ts ? 'última mensagem '+haQuanto(d.ultima.ts) : dadosDe(p.id) ? 'nada aberto' : 'o Fio está lendo os canais');
     return `<div class="lin" data-sel="p:${esc(p.id)}">${avatar(i.avatar,i.nome)}<div class="tx"><div class="a"><b>${esc(i.nome)}</b>${i.cargo?` <span class="muted">· ${esc(i.cargo)}</span>`:''}</div>
       <div class="b">${esc(partes.join(' · '))}</div></div><div class="w">${estHTML(st)}</div></div>`;
@@ -141,11 +169,11 @@ function linhaEntrega(t){
     <div class="acts"><button class="btn sm" data-it="abrir">Ver conversa</button><button class="btn sm ghost" data-it="resolver" title="Marcar como entregue">${ICON.check} Entregue</button></div></div>`;
 }
 function linhaPromDela(p){
-  const k=registrar('pprom', {...p, key:'pp:'+p.key, alvo:{channel:p.channel, thread:p.thread_ts||null, msg:p.ts||null}}), ct=contagem(p.prazo);
+  const k=registrar('pprom', {...p, ok:p.key, key:'pp:'+p.key, alvo:{channel:p.channel, thread:p.thread_ts||null, msg:p.ts||null}}), ct=contagem(p.prazo);
   return `<div class="lin" data-item="${esc(k)}" data-it="abrir" ${p.mensagem?`title="${esc(textoPlano(p.mensagem))}"`:''}><div class="av"><span class="pzi ${ct.cls}"></span></div>
     <div class="tx"><div class="a">${esc(p.texto)}</div><div class="b">disse em ${esc(label(p.label))}${p.ts?' · '+esc(quandoCurto(p.ts)):''}</div></div>
     <div class="w"><span class="${ct.cls}">${esc(ct.txt)}</span></div>
-    <div class="acts"><button class="btn sm" data-it="abrir">Ver conversa</button></div></div>`;
+    <div class="acts"><button class="btn sm" data-it="abrir">Ver conversa</button><button class="btn sm ghost" data-it="resolver" title="Marcar como entregue">${ICON.check} Entregue</button></div></div>`;
 }
 function linhaEsperamDela(x){
   const eu=x.de_id && x.de_id===meId();
@@ -190,6 +218,8 @@ function renderPessoa(M, uid){
     const em=i.emoji ? (emojiHTML(i.emoji.replace(/:/g,''))||'') : '';
     x+=`<div class="pst">${em}<span>${esc(i.status||'')}</span>${i.ate>agora()?`<span class="muted">até ${hhmm(i.ate)}</span>`:''}</div>`;
   }
+  const ra=reuniaoAgora(uid);
+  if(ra && !(i.status && emReuniao(i))) x+=`<div class="pst">${ICON.cal}<span>Em reunião: ${esc(ra.titulo||'')}</span><span class="muted">até ${hhmm(fimReuniao(ra))}</span></div>`;
   if(!d) x+=`<div class="busy-line"><span class="spin"></span>O Fio está lendo os canais em que vocês dois estão. Leva alguns minutos.</div>`;
   // resumo da semana (Claude por clique)
   const rs=d&&d.resumo;
@@ -210,7 +240,7 @@ function renderPessoa(M, uid){
   let g='';
   for(const t of ent){ if(t.pi.grupo!==g){ g=t.pi.grupo; x+=`<div class="tgrp">${g}</div>`; } x+=linhaEntrega(t); }
   // o que ela prometeu, quem espera dela, de quem ela espera
-  const proms=(d&&d.promessas)||[], esperam=((d&&d.esperam)||[]).slice().sort((a,b)=>Number(a.desde)-Number(b.desde)), espera=((d&&d.espera)||[]).slice().sort((a,b)=>Number(a.ts)-Number(b.ts));
+  const {proms, esperam, espera}=varreduraDe(uid);
   x+=`<div class="sec-t">Prometeu <span class="n">${proms.length||''}</span></div>`;
   x+= proms.length ? proms.slice().sort((a,b)=>prazoInfo(a.prazo).ord-prazoInfo(b.prazo).ord).map(linhaPromDela).join('')
     : `<div class="vazio">Nada prometido com prazo${d?'':' até agora'}. Quando ${esc(pn)} escreve algo como “te mando até as 17h”, aparece aqui.</div>`;

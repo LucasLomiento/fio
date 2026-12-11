@@ -41,7 +41,7 @@ function itemSeguida(c){
   const av=avatarConversa(c), a=c.analise, oc=(D.ocupado||{})[c.k];
   let st;
   if(oc) st=`<span class="state"><span class="spin"></span>${{lendo:'o Claude está lendo',escrevendo:'escrevendo',pensando:'pensando',enviando:'enviando'}[oc]||oc}</span>`;
-  else if(!a) st=c.analise_pendente?'novidades para o Claude ler':'aguardando o Claude';
+  else if(!a) st=c.ritmo&&c.ritmo.motivo==='parou'?'o Claude não conseguiu ler':c.analise_pendente?'novidades para o Claude ler':'aguardando o Claude';
   else if(pendente(c)) st=`<span class="warn">● precisa de você</span> · ${esc(a.pergunta||a.resumo||'')}`;
   else st=`<span class="ok">● em dia</span> · ${esc(a.resumo||'')}`;
   const titulo=(a&&a.titulo)||c.titulo;
@@ -78,6 +78,9 @@ function renderSide(){
     if(adi.length) h+=navItem('lista:adiados', ICON.clock, 'Adiados', adi.length);
     h+='<div class="sep"></div>';
   }
+  // buscando: primeiro, a busca em todas as mensagens
+  if(UI.q){ const qq=($('#q').value||'').trim();
+    h+=`<div class="conv busca${UI.sel==='busca'&&BUSCA.q===qq?' sel':''}" data-x="buscar-q" title="Procurar “${esc(qq)}” em todas as mensagens das suas conversas">${`<span class="ci">${ICON.search}</span>`}<span class="nm">Buscar nas mensagens: <b>“${esc(qq)}”</b></span></div><div class="sep"></div>`; }
   const rec=D.recentes||[], porId={}; rec.forEach(r=>porId[r.id]=r);
   // favoritos do Fio
   const fav=(D.favoritos||[]).map(id=>porId[id]).filter(Boolean).filter(r=>casa(r.label));
@@ -116,7 +119,7 @@ function renderSide(){
       ord.length ? lista(b.id, ord.map(r=>itemConversa(r,pendCh.has(r.id))), b.tipo==='direct_messages'?12:14)
         : `<div class="side-empty">${D.slack_ok?'Carregando…':'Conecte o Slack para ver suas conversas.'}</div>`, '', emo);
   }
-  if(UI.q && !h.includes('class="conv')) h+=`<div class="side-empty">Nada com “${esc(UI.q)}”. Tente outra parte do nome.</div>`;
+  if(UI.q && !/class="conv(?! busca)/.test(h)) h+=`<div class="side-empty">Nenhuma conversa com “${esc(UI.q)}” no nome. Clique acima para procurar nas mensagens.</div>`;
   L.innerHTML=h; L.scrollTop=st;
 }
 
@@ -130,5 +133,6 @@ function renderStatus(){
   $('#status').innerHTML=`<b>Atividade</b><span class="ev">${apr?`<span>Aprendendo o seu jeito de escrever: ${esc(apr)}…</span>`:ev?`<span>${esc(ev.texto)}</span> · ${rel(ev.t)}`:'nada ainda'}</span>
     <span class="r">${D.slack_ok?`<span><span class="dot ok"></span>Slack conectado</span>${ult?`<span>lido ${ult==='agora'?'agora':'há '+ult}</span>`:''}`
       :`<span><span class="dot err"></span>Slack desconectado</span><a data-sel="ajustes">Como conectar</a>`}
-    <span>Claude ${cfg().claude_auto===false?'só quando você pede':'Haiku · Sonnet ao escrever'}</span></span>`;
+    ${pausaClaude()?`<span class="warn" title="O Claude recusou por limite do plano. Até lá, “Ler agora” ainda tenta.">Claude no limite do plano até ${hhmm(pausaClaude().ate)}</span>`
+      :`<span>Claude ${cfg().claude_auto===false?'só quando você pede':'Haiku · Sonnet ao escrever'}</span>`}</span>`;
 }

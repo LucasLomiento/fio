@@ -6,7 +6,8 @@ let D = null;                     // último estado vindo do app (store + extras
 const CH = {};                    // chats carregados: 'C123' ou 'C123:ts' -> {mensagens, mais, sobre, carregando, erro}
 const IMG = {};                   // id do arquivo -> data URL da miniatura
 const ESC = {usuarios: [], emojis: {}, pedido: false};   // pessoas (@menção) e emojis do espaço
-const RESUMO = {};                // chave do chat -> {texto, erro, t}
+const RESUMO = {};
+const DMNOME = {};                // conversa direta aberta pelo Fio -> '@Nome' (até chegar nas recentes)                // chave do chat -> {texto, erro, t}
 const UI = {
   sel: localStorage.getItem('fio.sel') || null,   // null (início) | 'lista:x' | 'c:<canal>' | 'dia' | 'estilo' | 'ajustes'
   thread: null,                                    // {channel, ts} aberta no painel da direita
@@ -82,6 +83,7 @@ const ICON = {
   x:'<svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   slack:'<svg class="ic" viewBox="0 0 24 24"><path d="M9 3.5a1.5 1.5 0 0 0 0 3h1.5V5A1.5 1.5 0 0 0 9 3.5zM9 8H4.5a1.5 1.5 0 0 0 0 3H9a1.5 1.5 0 0 0 0-3zM20.5 9a1.5 1.5 0 0 0-3 0v1.5H19A1.5 1.5 0 0 0 20.5 9zM16 9V4.5a1.5 1.5 0 0 0-3 0V9a1.5 1.5 0 0 0 3 0zM15 20.5a1.5 1.5 0 0 0 0-3h-1.5V19a1.5 1.5 0 0 0 1.5 1.5zM15 16h4.5a1.5 1.5 0 0 0 0-3H15a1.5 1.5 0 0 0 0 3zM3.5 15a1.5 1.5 0 0 0 3 0v-1.5H5A1.5 1.5 0 0 0 3.5 15zM8 15v4.5a1.5 1.5 0 0 0 3 0V15a1.5 1.5 0 0 0-3 0z"/></svg>',
   img:'<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>',
+  pronta:'<svg class="ic" viewBox="0 0 24 24"><path d="M5 4h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10l-5 4v-4H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/><path d="M8.5 8.5h7M8.5 11.5h4.5"/></svg>',
   upload:'<svg class="ic" viewBox="0 0 24 24"><path d="M12 16V4M6 9l6-6 6 6M5 20h14"/></svg>',
 };
 
@@ -201,6 +203,9 @@ function label(n){ n=n||'?'; return /^[#@]|^grupo/.test(n)?n:(/\s/.test(n)?n:'#'
 function conversa(id){ return (D.recentes||[]).find(r=>r.id===id) || null; }
 function nomeConversa(id){
   const r=conversa(id); if(r) return r.label;
+  // mensagem direta aberta agora (ainda fora das recentes): o nome vem da própria conversa
+  const so=(CH[id]||{}).sobre; if(so && so.pessoa && so.pessoa.nome) return '@'+so.pessoa.nome;
+  if(DMNOME[id]) return DMNOME[id];
   const s=Object.values(D.seguidas||{}).find(c=>c.channel===id); if(s) return label(s.name);
   const p=((P().voce||[]).concat(P().outros||[])).find(x=>x.channel===id); if(p) return p.label||id;
   return id;
@@ -334,6 +339,8 @@ function outrosTodos(){
     const key=chaveAg(c.k,a); if(feito(key)) continue;
     const u=a.quem_id && pessoaPorId(a.quem_id);
     out.push({kind:'ag', key, ok:key, quem:a.quem, avatar:u&&u.avatar, texto:a.o_que, desde:Number(a.desde||c.atualizado||agora()), temDesde:!!a.desde, onde:label(c.name), alvo:alvoOrigem(c, a.origem)}); }
+  // "me lembre se ninguém responder" (extras.js)
+  out.push(...cobrarItens());
   return out.sort((a,b)=>a.desde-b.desde);
 }
 function outrosItens(){ return outrosTodos().filter(x=>!adiado(x.key,0)); }

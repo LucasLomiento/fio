@@ -20,6 +20,7 @@ function abrirChat(ch, opts={}){
   // ir até uma mensagem (a origem ou a prova de uma tarefa): rola até ela e destaca
   UI.irMsg = opts.msg ? {ts:String(opts.msg), onde:opts.thread?'thread':'main'} : null;
   send({action:'abrir_chat', channel:ch});
+  pedirAgendadas();
   if(opts.thread) abrirThread(ch, opts.thread, false);
   else if(UI.rtab==='hoje' || UI.rtab==='thread') UI.rtab='claude';
   avisarVivos();
@@ -141,18 +142,23 @@ function pintarMensagens(onde, irFim){
   if(c.prepend){ P.scrollTop = P.scrollHeight - alturaAntes + topoAntes; c.prepend=false; }
   else if(irFim||noFim||c.irFim){ P.scrollTop=P.scrollHeight; if(c.mensagens.length) c.irFim=false; }
   else P.scrollTop=topoAntes;
-  irParaMensagem(P, onde, c);
+  irParaMensagem(P, onde, c, ch);
   pedirImagens(P);
   if(isMain) talvezMarcarLida(ch, c);
 }
-function irParaMensagem(P, onde, c){
+function irParaMensagem(P, onde, c, ch){
   const ir=UI.irMsg; if(!ir || ir.onde!==onde || !c.mensagens.length) return;
   const el=P.querySelector(`.msg[data-ts="${CSS.escape(ir.ts)}"]`);
   if(el){
     UI.irMsg=null; UI.flash={ts:ir.ts, ate:Date.now()+2400};
     el.classList.add('flash'); el.scrollIntoView({block:'center'});
     setTimeout(()=>{ UI.flash=null; $$('.msg.flash').forEach(x=>x.classList.remove('flash')); }, 2400);
-  } else if(!c.carregando) UI.irMsg=null;   // mensagem antiga, fora do que foi carregado: fica só a conversa aberta
+  } else if(!c.carregando && !c.antigas){
+    // mensagem mais antiga do que o carregado: busca as anteriores (até 8 vezes, 400 mensagens)
+    if(onde==='main' && c.mais && Number(ir.ts)<Number(c.mensagens[0].ts) && (ir.voltas||0)<8){ ir.voltas=(ir.voltas||0)+1; carregarAntigas(ch); return; }
+    UI.irMsg=null;
+    if(ir.voltas) toast('A mensagem é antiga demais para o Fio carregar aqui', [{t:'Abrir no Slack', fn:()=>send({action:'abrir_conversa', channel:ch, ts:ir.ts})}]);
+  }
 }
 function topoChat(ch, c){
   const r=conversa(ch)||{label:nomeConversa(ch), tipo:tipoDe(nomeConversa(ch))}, so=c.sobre||{};
@@ -183,7 +189,7 @@ function msgHTML(m, ctx, cont){
   if(ed) corpo=`<div class="editbox"><div class="cbox"><textarea id="edit-${onde}" class="edt" data-onde="${onde}">${esc(UI.editando.texto)}</textarea></div>
       <div class="row"><button class="btn sm primary" data-edsalvar="${onde}">Salvar</button><button class="btn sm ghost" data-edcancelar="1">Cancelar</button><span class="muted" style="font-size:12px">Enter salva · Esc cancela</span></div></div>`;
   else corpo=(m.text?`<div class="body${soEmoji(m.text)?' so-emoji':''}">${fmtSlack(m.text)}${m.editada?'<span class="editada">(editada)</span>':''}</div>`:'')
-    +anexosHTML(m)+arquivosHTML(m)+reacoesHTML(m)+respostasHTML(m, ctx);
+    +anexosHTML(m)+arquivosHTML(m)+reacoesHTML(m)+respostasHTML(m, ctx)+marcaCobrar(ctx.ch, m);
   const who = cont ? `<span class="htm">${hhmm(m.ts)}</span>` : '';
   // quem escreveu: dá para arrastar para "Minha equipe" (modo líder)
   const arr = m.bot ? '' : attrPessoa(m.user, m.userName, m.avatar);
@@ -301,6 +307,9 @@ function menuMensagem(alvo, el){
   if(!seguidaDoChat(ch, th||m.ts) && (th || m.respostas)) itens.push({t:'Acompanhar esta thread com o Claude', ic:ICON.spark, fn:()=>{ send({action:'seguir', channel:ch, ts:m.ts, thread_ts:th||m.ts}); toast('O Claude vai ler esta thread'); }});
   if(m.eu){
     itens.push('-');
+    const cb=cobrancaDe(ch, m.ts);
+    if(cb) itens.push({t:cb.avisado||Number(cb.ate)<=agora()?'Tirar o lembrete':'Cancelar o lembrete', d:cb.avisado?'':hhmm(Number(cb.ate)), ic:ICON.clock, fn:()=>descobrar(ch+':'+m.ts)});
+    else itens.push({t:'Me lembre se ninguém responder', ic:ICON.clock, fn:()=>menuCobrar(alvo)});
     itens.push({t:'Editar mensagem', ic:ICON.pen, fn:()=>comecarEdicao(alvo)});
     itens.push({t:'Apagar mensagem', ic:ICON.trash, perigo:true, confirmar:'Clique de novo para apagar', fn:()=>{
       const c=CH[chaveCH(ch,th)]; if(c) c.mensagens=c.mensagens.filter(x=>x.ts!==m.ts); repintarOnde(onde);
@@ -314,6 +323,7 @@ function menuMensagem(alvo, el){
 // ======================================================================
 function composerHTML(onde){
   return `<div class="composer" id="comp-${onde}">
+    <div class="agds" id="agd-${onde}"></div>
     <div class="cbox" id="cbox-${onde}">
       <div class="anexos" id="anx-${onde}" style="display:none"></div>
       <textarea id="resp-${onde}" class="resp" data-onde="${onde}" rows="1" spellcheck="true"></textarea>
@@ -321,6 +331,7 @@ function composerHTML(onde){
         <button class="fb" data-fer="anexar" data-onde="${onde}" title="Anexar arquivos (ou arraste para cá)">${ICON.clip}</button>
         <button class="fb" data-fer="emoji" data-onde="${onde}" title="Emoji">${ICON.smile}</button>
         <button class="fb" data-fer="mencao" data-onde="${onde}" title="Mencionar alguém">${ICON.at}</button>
+        <button class="fb" data-x="prontas" data-onde="${onde}" title="Respostas prontas: textos que você manda sempre">${ICON.pronta}${onde==='main'?'<span>Prontas</span>':''}</button>
         ${onde==='main'?`<span class="div"></span>
         <button class="fb" data-fer="b" data-onde="${onde}" title="Negrito"><b>B</b></button>
         <button class="fb" data-fer="i" data-onde="${onde}" title="Itálico"><i>I</i></button>
@@ -330,6 +341,7 @@ function composerHTML(onde){
         <button class="fb" data-fer="cit" data-onde="${onde}" title="Citação">${ICON.quote}</button>`:''}
         <span class="div"></span>
         <span id="cl-${onde}" style="display:flex"></span>
+        <button class="fb tarde" data-x="mais-tarde" data-onde="${onde}" title="Enviar mais tarde: escolha quando a mensagem vai (o Slack manda na hora marcada)">${ICON.clock}${onde==='main'?'<span>Enviar mais tarde</span>':''}</button>
         <button class="btn primary sm enviar" id="env-${onde}" data-enviar="${onde}">${ICON.send} Enviar</button>
       </div>
     </div>
@@ -365,8 +377,12 @@ function pintarComposer(onde){
     b.className = 'btn sm enviar '+(c.armado?'confirm':'primary');
     b.innerHTML = c.enviando ? '<span class="spin"></span> Enviando' : c.armado ? `${ICON.check} Revisei, enviar` : `${ICON.send} Enviar`;
   }
+  const tb=$('#comp-'+onde+' [data-x="mais-tarde"]');
+  if(tb){ tb.disabled=!!c.agendando || c.enviando; tb.innerHTML=c.agendando?'<span class="spin"></span>'+(onde==='main'?'<span>Agendando</span>':''):`${ICON.clock}${onde==='main'?'<span>Enviar mais tarde</span>':''}`; }
+  pintarAgendadas(onde);
   const nota=$('#nota-'+onde);
   if(nota) nota.innerHTML = !D.slack_ok ? '<span class="err">Slack desconectado: não dá para enviar agora</span>'
+    : c.agendando ? `<span class="st"><span class="spin"></span>Agendando para ${esc(quandoFuturo(c.agendando.quando))}…</span>`
     : oc==='escrevendo' ? '<span class="st"><span class="spin"></span>O Claude está escrevendo a resposta…</span>'
     : c.armado ? '<span class="warn">Texto escrito pelo Claude: clique de novo para enviar</span>'
     : c.doClaude ? `<span>${ICON.spark.replace('class="ic"','class="ic" style="width:12px;height:12px"')} Escrita pelo Claude${D.estilo&&D.estilo.guia?' no seu jeito':''}. Revise antes de enviar.</span>`
@@ -548,13 +564,15 @@ function posicionarAcima(P, el){
 function fecharPop(sel){ const p=$(sel); if(p) p.classList.remove('on'); }
 function abrirMenu(el, itens, titulo){
   const M=$('#menu');
-  M._itens=itens;
+  M._itens=itens; M.classList.remove('largo'); AGD.picker=null;
+  // item: {t, ic, d (à direita), perigo, confirmar, desab, tt (dica), cls}; '-' = linha; {nota} = texto explicativo
   M.innerHTML=(titulo?`<div class="t">${esc(titulo)}</div>`:'')+itens.map((it,i)=> it==='-' ? '<div class="ln"></div>'
-    : `<button class="it${it.perigo?' perigo':''}" data-mi="${i}">${it.ic||''}<span>${esc(it.t)}</span>${it.d?`<span class="d">${esc(it.d)}</span>`:''}</button>`).join('');
+    : it.nota ? `<div class="mn">${esc(it.nota)}</div>`
+    : `<button class="it${it.perigo?' perigo':''}${it.cls?' '+it.cls:''}" data-mi="${i}"${it.desab?' disabled':''}${it.tt?` title="${esc(it.tt)}"`:''}>${it.ic||''}<span>${esc(it.t)}</span>${it.d?`<span class="d">${esc(it.d)}</span>`:''}</button>`).join('');
   M.classList.add('on'); posicionar(M, el);
 }
 function escolherMenu(i, btn){
-  const M=$('#menu'), it=(M._itens||[])[i]; if(!it) return;
+  const M=$('#menu'), it=(M._itens||[])[i]; if(!it || it.desab || it.nota) return;
   if(it.confirmar && !btn.dataset.armado){ btn.dataset.armado='1'; btn.querySelector('span').textContent=it.confirmar; return; }
   fecharPop('#menu'); it.fn && it.fn();
 }

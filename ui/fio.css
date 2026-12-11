@@ -537,3 +537,59 @@ body.arr-pessoa .zona-dica{display:flex}
 #toast.on{opacity:1;pointer-events:auto}
 #toast .t{padding:3px 6px 3px 0}
 #toast .btn{height:26px}
+
+/* ---------- extras: menus com nota, buscar nas mensagens, mais tarde, prontas, lembrete ---------- */
+.pop .mn{color:var(--muted);font-size:12px;line-height:1.45;padding:5px 9px 7px}
+.pop button.it:disabled{opacity:.45;cursor:default;background:transparent}
+.pop button.it.pr span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#menu.largo{width:330px;max-width:330px}
+.agp{padding:2px 9px 9px}
+.agp .dias{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 10px}
+.dchip{border:0;background:var(--elem);color:var(--muted);font:500 12.5px var(--ui);padding:4px 9px;border-radius:7px;cursor:pointer}
+.dchip:hover{color:var(--fg)}
+.dchip.on{background:var(--sel);color:var(--fg)}
+.agp .hora{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:12.5px}
+.agp .sel{position:relative;display:inline-flex;align-items:center}
+.agp select{-webkit-appearance:none;appearance:none;background:var(--elem);color:var(--fg);border:0;border-radius:7px;font:13px var(--ui);padding:4px 26px 4px 9px;outline:0;cursor:pointer}
+.agp select option{background:#1b1b1b;color:#fff}
+.agp .sel .ic{position:absolute;right:6px;width:14px;height:14px;color:var(--muted);pointer-events:none}
+.agp .res{font-size:12.5px;line-height:1.45;margin:0 0 10px}
+.agp .row{display:flex;gap:6px}
+.cfer .fb.tarde{margin-left:auto}
+.cfer .fb.tarde + .enviar{margin-left:4px}
+.cfer .fb:disabled{opacity:.6;cursor:default}
+.agds{display:flex;flex-direction:column;padding:0 2px 6px}
+.agds:empty{display:none}
+.agd{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);min-height:28px}
+.agd .ic{width:14px;height:14px;flex:none}
+.agd .q{color:var(--fg);white-space:nowrap;flex:none}
+.agd .tx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.agd .btn{flex:none}
+.conv.busca .nm{color:var(--muted)}
+.conv.busca .nm b{color:var(--fg);font-weight:600}
+.bbar{display:flex;gap:8px;align-items:center;margin:0 0 10px}
+.bbar .search{flex:1;margin:0;height:34px}
+.lin.bres{align-items:flex-start}
+.lin.bres .w{padding-top:2px}
+.lin .bt{font-size:13px;line-height:1.5;color:var(--fg);opacity:.88;margin-top:2px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+mark{background:rgba(226,222,186,.24);color:var(--fg);border-radius:3px;padding:0 1px}
+.bmais{padding:14px 0 4px;font-size:12.5px}
+.mlemb{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px;margin-top:3px}
+.mlemb .ic{width:13px;height:13px}
+.opt.pr{align-items:flex-start}
+.opt.pr .b{white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.opt.pr .acts,.opt.prf .acts{display:flex;gap:2px;flex:none}
+.opt.pr.ed{opacity:.5}
+.opt.prf{align-items:flex-start}
+.opt.prf input,.opt.prf textarea{display:block;width:100%;box-sizing:border-box;background:transparent;border:1px solid var(--hair);border-radius:8px;color:var(--fg);font:13px/1.45 var(--ui);padding:7px 10px;margin-top:7px;outline:0}
+.opt.prf input:focus,.opt.prf textarea:focus{border-color:var(--border)}
+.opt.prf textarea{resize:vertical;min-height:62px}
+.opt.prf .acts{padding-top:24px}
+.opt.pr .a.nb{font-weight:500;white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* caixa de escrever estreita: primeiro somem os nomes de "Prontas" e "Enviar mais tarde" (ficam os ícones, com a dica),
+   depois os botões de formatação menos usados; nada quebra linha nem espreme */
+.composer{container-type:inline-size}
+.cfer > *{flex:none;white-space:nowrap}
+@container (max-width: 780px){ .cfer .fb.tarde span, .cfer .fb[data-x="prontas"] span{display:none} }
+@container (max-width: 640px){ .cfer [data-fer="s"], .cfer [data-fer="code"], .cfer [data-fer="lista"], .cfer [data-fer="cit"]{display:none} }
+@container (max-width: 360px){ .cfer [data-fer="mencao"], .cfer .div{display:none} }

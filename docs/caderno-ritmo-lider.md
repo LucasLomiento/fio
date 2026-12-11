@@ -92,7 +92,7 @@ Ações da janela:
 - **Agendar envio** (o "Agendar mensagem" do Slack; só texto, sem anexos):
   `{action:'agendar', channel, thread_ts, texto, quando (epoch), pedido}` → `__resultado({acao:'agendar', pedido, ok, id, post_at, error})`.
   `{action:'agendadas'}` atualiza `D.agendadas = {itens:[{id, channel, post_at, text, thread_ts}], t}`;
-  `{action:'desagendar', channel, id}` → `__resultado({acao:'desagendar', ok, error})`.
+  `{action:'desagendar', channel, id}` → `__resultado({acao:'desagendar', id, channel, ok, error})`.
 - **Respostas prontas**: `D.prontas = [{id, titulo, texto}]`; `{action:'pronta_salvar', titulo, texto, id?}`,
   `{action:'pronta_apagar', id}`.
 - **Me lembre se ninguém responder**: `{action:'cobrar', channel, ts, thread_ts, ate (epoch), texto, onde}`;

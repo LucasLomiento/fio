@@ -103,6 +103,7 @@ window.__resumo = function(json){
 };
 window.__resultado = function(json){
   const r=typeof json==='string'?JSON.parse(json):json;
+  if(['agendar','desagendar','abrir_dm'].includes(r.acao)){ resultadoExtra(r); return; }
   if(r.acao==='enviar_chat'){ enviou(r); return; }
   if(['reagir','editar_msg','apagar_msg'].includes(r.acao)){
     if(!r.ok){
@@ -166,7 +167,7 @@ const SELETOR='[data-bv],[data-bvesc],[data-ti],[data-mi],[data-emoji],[data-men
   '[data-ver],[data-baixar],[data-arqslack],[data-fecharlb],[data-edsalvar],[data-edcancelar],[data-fer],[data-claude],[data-enviar],[data-rmanx],'+
   '[data-av],[data-tar],[data-lembrar],[data-pend],[data-ask],[data-parar],[data-analisar],[data-resumir],[data-estilo],[data-cfg],[data-texto],[data-exp],'+
   '[data-antigas],[data-recarregar],[data-thread],[data-url],[data-canal],[data-pi],#team,'+
-  '[data-agenda],[data-reler],[data-reabrir],[data-tirar],[data-dm],[data-resumo-pessoa],[data-pequipe]';
+  '[data-agenda],[data-reler],[data-reabrir],[data-tirar],[data-dm],[data-resumo-pessoa],[data-pequipe],[data-x]';
 // confirmação de dois cliques que sobrevive a um redesenho da tela: armado('tirar:U1') -> true por 4 s
 function armado(k){ return !!(UI.armado && UI.armado.k===k && Date.now()<UI.armado.ate); }
 function armar(k, repintar){ UI.armado={k, ate:Date.now()+4000}; repintar(); setTimeout(()=>{ if(UI.armado && UI.armado.k===k){ UI.armado=null; repintar(); } }, 4100); }
@@ -174,6 +175,7 @@ document.addEventListener('click', e=>{
   const t=e.target.closest(SELETOR); if(!t) return;
   const ds=t.dataset;
   // boas-vindas
+  if(ds.x){ acaoExtra(ds.x, t); return; }
   if(ds.bv!==undefined){ bvAcao(ds.bv); return; }
   if(ds.bvesc){ BV.escolhidas.has(ds.bvesc)?BV.escolhidas.delete(ds.bvesc):BV.escolhidas.add(ds.bvesc); pintarBV(); return; }
   // menus e popovers
@@ -273,8 +275,8 @@ document.addEventListener('click', e=>{
   if(ds.pend){ send({action:'dispensar',key:ds.pend}); D.feitos=D.feitos||{}; D.feitos[ds.pend]=agora(); render(D); return; }
   if(ds.ask){ perguntar(ds.ask); return; }
   if(ds.parar){
-    if(t.dataset.armed){ send({action:'parar',channel:ds.parar}); toast('O Claude parou de acompanhar'); }
-    else { t.dataset.armed='1'; t.innerHTML=ICON.stop+' Clique de novo para parar'; t.style.color='var(--warn)'; setTimeout(()=>{ if(t.isConnected){ delete t.dataset.armed; t.innerHTML=ICON.stop+' Parar de acompanhar'; t.style.color=''; } },3500); }
+    if(armado('parar:'+ds.parar)){ UI.armado=null; send({action:'parar',channel:ds.parar}); toast('O Claude parou de acompanhar'); }
+    else armar('parar:'+ds.parar, renderRight);
     return;
   }
   if(ds.reler){
@@ -307,8 +309,8 @@ document.addEventListener('click', e=>{
   // estilo
   if(ds.estilo==='aprender'){ send({action:'estilo_aprender'}); D.ocupado=D.ocupado||{}; D.ocupado.__estilo='começando'; if(UI.sel==='estilo') renderEstilo($('#main'),true); renderTop(); pintarBV(); return; }
   if(ds.estilo==='esquecer'){
-    if(t.dataset.armed){ send({action:'estilo_esquecer'}); }
-    else { t.dataset.armed='1'; t.textContent='Apagar mesmo?'; t.style.color='var(--warn)'; setTimeout(()=>{ if(t.isConnected){ delete t.dataset.armed; t.innerHTML=ICON.trash+' Apagar'; t.style.color=''; } },3500); }
+    if(armado('esquecer')){ UI.armado=null; send({action:'estilo_esquecer'}); }
+    else armar('esquecer', ()=>{ if(UI.sel==='estilo') renderEstilo($('#main'), true); });
     return;
   }
   // ajustes

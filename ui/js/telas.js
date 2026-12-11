@@ -19,6 +19,7 @@ function renderMain(forcar){
   if(sel==='estilo') return renderEstilo(M, forcar);
   if(sel==='ajustes') return renderAjustes(M, forcar);
   if(sel==='dia') return renderDia(M);
+  if(sel==='busca') return renderBusca(M);
   if(sel && sel.startsWith('lista:')) return renderLista(M, sel.slice(6));
   if(sel && sel.startsWith('p:')) return renderPessoa(M, sel.slice(2));
   renderInicio(M);
@@ -52,6 +53,7 @@ function linhaPromessa(p){
     <div class="acts"><button class="btn sm" data-it="abrir">Ver conversa</button><button class="btn sm ghost" data-it="resolver">${ICON.check} Feito</button><button class="btn sm ghost" data-it="adiar" title="Esconder até mais tarde">${ICON.clock}</button></div></div>`;
 }
 function linhaOutro(x){
+  if(x.kind==='cobrar') return linhaCobrar(x);
   const k=registrar('outro', x), cl=agora()-x.desde>86400?'quente':'';
   return `<div class="lin" data-item="${esc(k)}" data-it="abrir">${avatar(x.avatar,x.quem||x.onde)}
     <div class="tx"><div class="a"><b>${esc(x.quem||'?')}</b> <span class="muted">· ${esc(x.onde)}</span></div><div class="b">você: ${esc(x.texto)}</div></div>
@@ -70,6 +72,7 @@ function tituloItem(it){
   if(it.tipo==='precisa') return i.de+(i.kind==='aw'&&i.x.tipo==='dm'?'':' em '+i.onde);
   if(it.tipo==='promessa') return 'Promessa: '+i.texto;
   if(it.tipo==='tarefa') return i.texto;
+  if(it.tipo==='cobrar') return 'Lembrete: '+i.texto;
   if(it.tipo==='entrega') return (i.dono&&i.dono!=='eu'?primeiroNome(i.dono)+': ':'')+i.texto;
   return 'Esperando '+(i.quem||i.onde);
 }
@@ -77,13 +80,14 @@ function acaoItem(key, acao, el){
   const it=ITENS[key]; if(!it) return;
   const i=it.item;
   if(acao==='abrir'){ if(i.alvo&&i.alvo.channel) abrirChat(i.alvo.channel, {thread:i.alvo.thread, msg:i.alvo.msg}); return; }
-  if(acao==='resolver'){ resolver(i.ok||i.key, tituloItem(it)); return; }
+  if(acao==='resolver'){ resolver(i.ok||i.key, tituloItem(it), ['entrega','pprom'].includes(it.tipo)?'Marcado como entregue':null); return; }
+  if(acao==='descobrar'){ descobrar(i.ck); return; }
   if(acao==='adiar') menuAdiar(el, {key:i.key, titulo:tituloItem(it), n:i.n||0});
 }
-function resolver(key, titulo){
+function resolver(key, titulo, msg){
   send({action:'dispensar',key,titulo}); D.feitos=D.feitos||{}; D.feitos[key]=agora();
   const d=D.dia||(D.dia={}); (d.resolvidas||(d.resolvidas=[])).push({key,titulo,t:agora()});
-  toast('Marcado como resolvido', [{t:'Desfazer', fn:()=>desfazer(key)}]); render(D);
+  toast(msg||'Marcado como resolvido', [{t:'Desfazer', fn:()=>desfazer(key)}]); render(D);
 }
 function desfazer(key){
   send({action:'dispensar',key,desfazer:true}); if(D.feitos) delete D.feitos[key];
@@ -325,7 +329,8 @@ function renderEstilo(M, forcar){
       ${D.slack_ok?'':'<div style="margin-top:8px">Precisa do Slack conectado ao Fio.</div>'}</div>`+sobre;
   }
   const acoes = apr ? '' : e && e.guia ? `<button class="btn ghost sm" data-estilo="aprender" title="Lê de novo as suas mensagens mais recentes">${ICON.refresh} Reaprender</button>
-      <button class="btn ghost sm" data-estilo="esquecer">${ICON.trash} Apagar</button>` : '';
+      ${armado('esquecer')?`<button class="btn ghost sm" data-estilo="esquecer" style="color:var(--warn)">${ICON.trash} Clique de novo para apagar</button>`
+        :`<button class="btn ghost sm" data-estilo="esquecer" title="Apaga o que o Claude aprendeu do seu jeito de escrever">${ICON.trash} Apagar</button>`}` : '';
   const st=$('#estilo-view')?$('#estilo-view').scrollTop:0;
   M.innerHTML=`<div class="head"><div class="av lg">${ICON.pen}</div><div class="tx"><h1>Seu jeito de escrever</h1><div class="sub">${sub}</div></div>${acoes}</div>
     <div class="home" id="estilo-view">${corpo}</div>`;
@@ -359,8 +364,11 @@ function conexoesHTML(){
 }
 function sw(chave, on){ return `<button class="sw${on?' on':''}" data-cfg="${chave}" role="switch" aria-checked="${on}"></button>`; }
 function opt(chave, titulo, texto, on){ return `<div class="opt"><div class="tx"><div class="a">${titulo}</div><div class="b">${texto}</div></div>${sw(chave,on)}</div>`; }
-function renderAjustes(M){
+function renderAjustes(M, forcar){
   const c=cfg();
+  // escrevendo uma resposta pronta: a tela espera (o que você digita não some quando o Fio atualiza)
+  const ae=document.activeElement;
+  if(!forcar && ae && ae.closest && ae.closest('#main .prf')) return;
   manterRolagem(M, ()=>{
   M.innerHTML=`<div class="head"><div class="av lg">${ICON.gear}</div><div class="tx"><h1>Ajustes</h1><div class="sub">Conexões, avisos e como o Claude trabalha</div></div>
     <button class="btn ghost sm" data-sel="">${ICON.home} Início</button></div>
@@ -380,8 +388,10 @@ function renderAjustes(M){
         ${opt('avisos','Avisos de tarefas','Liga ou desliga todos os avisos do Fio.', c.avisos!==false)}
         ${c.avisos!==false?`${opt('avisar_tarefa','Tarefa nova para você','Quando o Claude vê, numa conversa acompanhada, que alguém te pediu algo.', c.avisar_tarefa!==false)}
         ${opt('avisar_promessa','Prazo chegando','30 minutos antes do prazo de uma tarefa ou de algo que você prometeu.', c.avisar_promessa!==false)}
-        ${opt('avisar_adiado','Item adiado de volta','Na hora que você escolheu ao adiar.', c.avisar_adiado!==false)}`:''}
+        ${opt('avisar_adiado','Item adiado de volta','Na hora que você escolheu ao adiar.', c.avisar_adiado!==false)}
+        ${opt('avisar_cobrar','Ninguém respondeu','Quando você pediu “Me lembre se ninguém responder” numa mensagem sua e chegou a hora sem resposta.', c.avisar_cobrar!==false)}`:''}
       </div>
+      <div class="grupo" id="aj-prontas"><div class="t">Respostas prontas</div>${prontasAjustesHTML()}</div>
       <div class="grupo"><div class="t">Aparência</div>
         <div class="opt"><div class="tx"><div class="a">Tamanho do texto</div><div class="b">Deixa tudo um pouco maior.</div></div>
           <div class="segm"><button class="${c.texto!=='grande'?'on':''}" data-texto="normal">Normal</button><button class="${c.texto==='grande'?'on':''}" data-texto="grande">Grande</button></div></div>
@@ -395,6 +405,7 @@ function renderAjustes(M){
       <div class="sec-d" style="margin-top:26px">Tudo o que o Fio guarda fica neste computador. Ele lê o Slack pela sua própria sessão e nunca envia mensagem sem você clicar em Enviar.</div>
     </div></div>`;
   });
+  if(UI.ajFoco==='prontas'){ UI.ajFoco=null; const g=$('#aj-prontas'); if(g) g.scrollIntoView({block:'start'}); }
 }
 
 // ======================================================================

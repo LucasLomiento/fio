@@ -273,7 +273,8 @@ class FioApp(Gtk.Application):
             if self.bridge and msg.get("channel") and msg.get("id"):
                 def _dz(m=msg):
                     r = self.bridge.desagendar(m["channel"], m["id"])
-                    GLib.idle_add(self._resultado, {"acao": "desagendar", **(r or {})})
+                    GLib.idle_add(self._resultado, {"acao": "desagendar", "id": m["id"], "channel": m["channel"],
+                                                    **(r or {})})
                 _bg(_dz)
         elif a == "cobrar":
             if self.bridge and msg.get("channel") and msg.get("ts") and msg.get("ate"):

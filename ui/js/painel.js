@@ -61,11 +61,24 @@ function origemTxt(t){
   return quem+(q?' · '+q:'');
 }
 // "8 mensagens novas · o Claude lê quando a conversa acalmar (no máximo às 14:32)"
+// o Claude falhou 3 vezes seguidas nesta conversa: o Fio parou de tentar sozinho
+function parou(c){ return !!(c.ritmo && c.ritmo.motivo==='parou'); }
+function parouHTML(c){
+  const r=c.ritmo||{}, n=r.n>1 ? r.n+' mensagens novas' : r.n ? '1 mensagem nova' : 'Mensagens novas', f=Number(c.falhas||3);
+  return `<div class="ritmo"><div class="l1"><b>${n}</b><button class="btn sm ghost" data-analisar="${esc(c.k)}" title="O Claude tenta ler de novo agora">${ICON.spark} Ler agora</button></div>
+    <div class="l2">O Claude não conseguiu ler esta conversa ${f} vezes; o Fio parou de tentar sozinho. Clique em Ler agora para tentar de novo.</div></div>`;
+}
 function ritmoHTML(c, oc){
-  const r=c.ritmo; if(!r || !r.n || oc || c.analise_pendente) return '';
+  const r=c.ritmo, pausa=pausaClaude();
+  if(oc) return '';
+  if(parou(c)) return parouHTML(c);
+  if(c.analise_pendente) return '';
+  // limite do plano sem mensagem nova: só a frase, no mesmo lugar
+  if(!r || !r.n) return pausa ? `<div class="ritmo"><div class="l2">${frasePausa(Number(pausa.ate))}</div></div>` : '';
   const n=r.n>1 ? r.n+' mensagens novas' : '1 mensagem nova';
   const ate=Number(r.ate||0);
-  const quando = r.motivo==='falhou' ? 'o Claude tenta de novo em instantes'
+  if(r.motivo==='limite' || pausa) return `<div class="ritmo"><div class="l1"><b>${n}</b><button class="btn sm ghost" data-analisar="${esc(c.k)}" title="O Claude tenta ler agora (pode recusar de novo até o limite voltar)">${ICON.spark} Ler agora</button></div><div class="l2">${frasePausa(Number((pausa&&pausa.ate)||ate))}</div></div>`;
+  const quando = r.motivo==='falhou' ? (ate && ate>agora()+60 ? 'o Claude não conseguiu ler; tenta de novo às '+hhmm(ate) : 'o Claude tenta de novo em instantes')
     : ate && ate<=agora()+30 ? 'o Claude lê em instantes'
     : 'o Claude lê quando a conversa acalmar'+(ate?` (no máximo às ${hhmm(ate)})`:'');
   return `<div class="ritmo"><div class="l1"><b>${n}</b><button class="btn sm ghost" data-analisar="${esc(c.k)}" title="O Claude lê as mensagens novas agora, sem esperar">${ICON.spark} Ler agora</button></div><div class="l2">${cap(quando)}.</div></div>`;
@@ -114,11 +127,12 @@ function painelClaude(ch){
   if(c.thread_ts && !th) h+=`<div class="rs"><p class="muted" style="font-size:12.5px">O Claude acompanha uma thread desta conversa. <a class="lk" data-thread="${esc(c.thread_ts)}">Abrir a thread</a></p></div>`;
   if(!a){
     h+=`<div class="rs">${oc?'<div class="busy-line"><span class="spin"></span>O Claude está lendo a conversa…</div>'
+      : parou(c) ? parouHTML(c)
       : c.analise_pendente?`<p>Tem mensagens novas que o Claude ainda não leu.</p><button class="btn sm primary" data-analisar="${esc(c.k)}">${ICON.spark} Ler agora</button>`
       : ritmoHTML(c, oc) || '<div class="busy-line">Esperando o Claude ler a conversa…</div>'}</div>`;
     return h+pararHTML(c);
   }
-  if(c.analise_pendente && !oc) h+=`<div class="aviso" style="margin:12px 0 0"><div class="tx"><div class="a">Mensagens novas</div><div class="b">O Claude ainda não leu.</div></div><button class="btn sm" data-analisar="${esc(c.k)}">${ICON.spark} Ler agora</button></div>`;
+  if(c.analise_pendente && !oc && !parou(c)) h+=`<div class="aviso" style="margin:12px 0 0"><div class="tx"><div class="a">Mensagens novas</div><div class="b">O Claude ainda não leu.</div></div><button class="btn sm" data-analisar="${esc(c.k)}">${ICON.spark} Ler agora</button></div>`;
   if(oc==='lendo') h+=`<div class="busy-line" style="padding-top:12px"><span class="spin"></span>Lendo as novidades…</div>`;
   h+=`<div class="rs"><h3>Resumo <span class="r">${a.prioridade==='alta'?'<span class="prio alta">PRIORIDADE ALTA</span> · ':''}${haQuanto(c.lido_claude_em||c.atualizado)}</span></h3><p>${esc(a.resumo)}</p>${ritmoHTML(c, oc)}</div>`;
   if(pendente(c) && a.pergunta){
@@ -158,7 +172,9 @@ function pararHTML(c){
   const arm=armado('reler:'+c.k);
   const reler = !c.analise ? '' : arm ? `<button class="btn sm ghost" data-reler="${esc(c.k)}" style="color:var(--warn)">${ICON.refresh} Clique de novo para reler</button>`
     : `<button class="btn sm ghost" data-reler="${esc(c.k)}" title="O Claude lê de novo as últimas mensagens e refaz o resumo, o assunto e as decisões. As tarefas continuam como estão.">${ICON.refresh} Reler do zero</button>`;
-  return `<div class="rs"><div class="row" style="margin-left:-9px">${reler}<button class="btn sm ghost" data-parar="${esc(c.k)}">${ICON.stop} Parar de acompanhar</button></div>
+  const parar = armado('parar:'+c.k) ? `<button class="btn sm ghost" data-parar="${esc(c.k)}" style="color:var(--warn)">${ICON.stop} Clique de novo para parar</button>`
+    : `<button class="btn sm ghost" data-parar="${esc(c.k)}" title="O Claude deixa de ler esta conversa. O resumo e as tarefas somem do Fio.">${ICON.stop} Parar de acompanhar</button>`;
+  return `<div class="rs"><div class="row" style="margin-left:-9px">${reler}${parar}</div>
     ${arm?'<p class="nota">Refaz o resumo, o assunto e as decisões lendo as últimas mensagens de novo. As tarefas continuam.</p>':''}</div>`;
 }
 

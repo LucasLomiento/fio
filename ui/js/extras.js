@@ -1,0 +1,387 @@
+"use strict";
+// ======================================================================
+// extras sem Claude: buscar nas mensagens, enviar mais tarde, respostas prontas,
+// "me lembre se ninguém responder" e o aviso de limite do plano
+// (contrato em docs/caderno-ritmo-lider.md, partes 4 e 5)
+// ======================================================================
+
+// ---------- tempo ----------
+function emHora(d, h, m=0){ const x=new Date(d); x.setHours(h,m,0,0); return Math.round(x.getTime()/1000); }
+// "sex, 12/12"
+function diaCurto(d){ d=d instanceof Date?d:new Date(d*1000); return DIAS[d.getDay()].slice(0,3)+', '+d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'}); }
+// "hoje às 15:30", "amanhã às 09:00", "segunda às 09:00", "22/12 às 09:00"
+function quandoFuturo(ts){
+  const d=new Date(ts*1000), hoje=new Date(); hoje.setHours(0,0,0,0);
+  const dias=Math.round((new Date(d).setHours(0,0,0,0)-hoje.getTime())/86400000);
+  const dia = dias===0 ? 'hoje' : dias===1 ? 'amanhã' : dias>1 && dias<7 ? DIAS[d.getDay()] : d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
+  return dia+' às '+hhmm(ts);
+}
+// as escolhas rápidas: daqui a 1 hora, amanhã às 9:00 e segunda às 9:00
+function opcoesMaisTarde(){
+  const d=new Date(), h1=Math.round(agora()/60)*60+3600;
+  const ops=[{t:'Daqui a 1 hora', d:'às '+hhmm(h1), quando:h1}];
+  const am=new Date(d); am.setDate(d.getDate()+1);
+  ops.push({t:'Amanhã às 9:00', d:diaCurto(am), quando:emHora(am,9)});
+  const seg=new Date(d); seg.setDate(d.getDate()+((8-d.getDay())%7||7));
+  if(seg.toDateString()!==am.toDateString()) ops.push({t:'Segunda às 9:00', d:diaCurto(seg), quando:emHora(seg,9)});
+  return ops;
+}
+// o menu reaberto no mesmo lugar (para os passos de um mesmo menu)
+function abrirMenuAqui(itens, titulo){
+  const M=$('#menu'), x=M.style.left, y=M.style.top;
+  abrirMenu(document.body, itens, titulo);
+  M.style.left=x; M.style.top=y;
+  const r=M.getBoundingClientRect(); if(r.bottom>innerHeight-8) M.style.top=Math.max(8, innerHeight-8-r.height)+'px';
+}
+
+// ======================================================================
+// a) buscar em todas as mensagens
+// ======================================================================
+const BUSCA = {q:'', pagina:0, paginas:0, total:0, itens:[], carregando:false, erro:null, t:0};
+function abrirBusca(q){
+  q=String(q||'').trim();
+  if(!q){ toast('Escreva o que procurar'); return; }
+  const mesma = q===BUSCA.q && !BUSCA.erro && (BUSCA.carregando || Date.now()-BUSCA.t<5*60000);
+  if(!mesma){
+    Object.assign(BUSCA, {q, pagina:0, paginas:0, total:0, itens:[], carregando:true, erro:null, t:Date.now()});
+    send({action:'buscar', q, pagina:1});
+  }
+  const b=$('#bq'); if(b && b.value.trim()!==q) b.value=q;
+  if(UI.sel==='busca'){ renderMain(true); renderSide(); } else selecionar('busca');
+}
+function buscarMais(){
+  if(BUSCA.carregando || BUSCA.pagina>=BUSCA.paginas) return;
+  BUSCA.carregando=true; send({action:'buscar', q:BUSCA.q, pagina:BUSCA.pagina+1}); pintarBusca();
+}
+window.__busca = function(json){
+  const r=typeof json==='string'?JSON.parse(json):json;
+  if(!r || r.q!==BUSCA.q) return;
+  BUSCA.carregando=false;
+  if(!r.ok){ BUSCA.erro=r.error||'erro'; }
+  else {
+    BUSCA.erro=null;
+    const vistos=new Set(BUSCA.itens.map(x=>x.channel+':'+x.ts));
+    const novos=(r.itens||[]).filter(x=>!vistos.has(x.channel+':'+x.ts));
+    BUSCA.itens = (r.pagina||1)>1 ? BUSCA.itens.concat(novos) : (r.itens||[]);
+    BUSCA.pagina=r.pagina||1; BUSCA.paginas=r.paginas||1; BUSCA.total=r.total||BUSCA.itens.length;
+  }
+  if(UI.sel==='busca') pintarBusca();
+};
+// as palavras da busca (sem os filtros do Slack, como in:#canal e from:@pessoa)
+function termosBusca(q){
+  return String(q||'').split(/\s+/).filter(p=>p && !/^[a-z]+:/i.test(p)).map(p=>p.replace(/["*]/g,'')).filter(p=>p.length>1);
+}
+// o texto com as palavras buscadas realçadas (sem acento e sem diferença de maiúsculas)
+function realce(txt, termos){
+  txt=String(txt||'');
+  if(!termos.length) return esc(txt);
+  const base=semAcento(txt);
+  if(base.length!==txt.length) return esc(txt);
+  const re=new RegExp(termos.map(t=>semAcento(t).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|'),'g');
+  let h='', i=0, m;
+  while((m=re.exec(base))){ if(!m[0]){ re.lastIndex++; continue; } h+=esc(txt.slice(i,m.index))+'<mark>'+esc(txt.slice(m.index,m.index+m[0].length))+'</mark>'; i=m.index+m[0].length; }
+  return h+esc(txt.slice(i));
+}
+// recorte do texto em volta da primeira palavra achada (mensagens longas)
+function trechoBusca(txt, termos){
+  txt=textoPlano(txt);
+  if(txt.length<=260) return txt;
+  const base=semAcento(txt);
+  const pos=Math.min(...termos.map(t=>base.indexOf(semAcento(t))).filter(p=>p>=0), Infinity);
+  if(!isFinite(pos) || pos<160) return txt.slice(0,259)+'…';
+  const ini=txt.lastIndexOf(' ', pos-60);
+  return '…'+txt.slice(ini>0?ini+1:pos-60, (ini>0?ini+1:pos-60)+250)+'…';
+}
+function linhaBusca(x, termos){
+  // resposta numa thread: abre a thread e vai até ela; mensagem do canal: vai até ela no canal
+  const th = x.thread_ts && x.thread_ts!==x.ts ? x.thread_ts : null;
+  const onde = x.tipo==='dm' ? 'mensagem direta' : label(x.label);
+  const eu = x.user && x.user===meId();
+  return `<div class="lin bres" ${attrAlvo({channel:x.channel, thread:th, msg:x.ts})} title="Abrir a conversa nesta mensagem">
+    ${avatar(x.avatar, x.userName, '', null, eu?'':attrPessoa(x.user, x.userName, x.avatar))}
+    <div class="tx"><div class="a"><b>${esc(eu?'Você':x.userName||'Alguém')}</b> <span class="muted">· ${esc(onde)}${th?' · numa thread':''}</span></div>
+      <div class="bt">${realce(trechoBusca(x.text, termos), termos)}</div></div>
+    <div class="w"><span>${esc(quandoCurto(x.ts))}</span></div></div>`;
+}
+function renderBusca(M){
+  // a caixa de busca da tela fica (não perde o que você está digitando quando o Fio atualiza)
+  if(!$('#bres') || M.dataset.tela!=='busca'){
+    M.dataset.tela='busca';
+    M.innerHTML=`<div class="head"><div class="av lg">${ICON.search}</div><div class="tx"><h1>Buscar nas mensagens</h1>
+        <div class="sub">Em todas as conversas que você vê no Slack, das mais novas para as mais antigas</div></div>
+        <button class="btn ghost sm" data-sel="">${ICON.home} Início</button></div>
+      <div class="home" id="bview"><div class="bbar"><label class="search">${ICON.search}<input id="bq" autocomplete="off" placeholder="O que você procura?"></label>
+        <button class="btn sm primary" data-x="buscar-ir">Buscar</button></div><div id="bres"></div></div>`;
+    $('#bq').value=BUSCA.q;
+  }
+  pintarBusca();
+}
+function pintarBusca(){
+  const R=$('#bres'); if(!R) return;
+  const q=BUSCA.q, termos=termosBusca(q);
+  let h='';
+  if(!q) h=`<div class="vazio">Escreva uma palavra e clique em Buscar.</div>`;
+  else if(BUSCA.erro && !BUSCA.itens.length) h=`<div class="center-msg" style="padding:50px 0"><div class="big">Não consegui buscar</div>
+      <div>${BUSCA.erro==='o Slack não está conectado'?'O Slack não está conectado ao Fio.':'O Slack respondeu: '+esc(BUSCA.erro)}</div>
+      <div style="margin-top:12px"><button class="btn" data-x="buscar-ir">${ICON.refresh} Tentar de novo</button></div></div>`;
+  else if(BUSCA.carregando && !BUSCA.itens.length) h=`<div class="busy-line"><span class="spin"></span>Procurando “${esc(q)}” no Slack…</div>`;
+  else if(!BUSCA.itens.length) h=`<div class="center-msg" style="padding:50px 0"><div class="big">Nada encontrado para “${esc(q)}”</div>
+      <div>Tente outra palavra, uma parte só, ou menos palavras. O Fio procura nas conversas em que você está.</div></div>`;
+  else {
+    const n=BUSCA.total||BUSCA.itens.length;
+    h=`<div class="sec-t">${n>1?n+' mensagens':'1 mensagem'} com “${esc(q)}”${n>BUSCA.itens.length?` <span class="n">mostrando ${BUSCA.itens.length}</span>`:''}</div>`;
+    let dia='';
+    for(const x of BUSCA.itens){ const d=diaRotulo(x.ts); if(d!==dia){ dia=d; h+=`<div class="tgrp">${esc(d)}</div>`; } h+=linhaBusca(x, termos); }
+    if(BUSCA.pagina<BUSCA.paginas) h+=`<div class="bmais">${BUSCA.carregando?'<span class="busy-line" style="padding:0"><span class="spin"></span>Buscando mais…</span>'
+      :`<button class="btn sm" data-x="buscar-mais">Mostrar mais resultados</button>`}</div>`;
+    else if(BUSCA.itens.length>8) h+=`<div class="bmais muted">Fim dos resultados.</div>`;
+  }
+  R.innerHTML=h;
+}
+
+// ======================================================================
+// b) enviar mais tarde (o "Agendar mensagem" do Slack; só texto)
+// ======================================================================
+const AGD = {pedido:0, cancelando:null, picker:null};
+function pedirAgendadas(){ if(Date.now()-AGD.pedido>30000){ AGD.pedido=Date.now(); send({action:'agendadas'}); } }
+function agendadasDe(ch, th){
+  const it=((D.agendadas||{}).itens)||[];
+  return it.filter(x=>x.channel===ch && (x.thread_ts||null)===(th||null) && Number(x.post_at)>agora()-60).sort((a,b)=>a.post_at-b.post_at);
+}
+function pintarAgendadas(onde){
+  const c=UI.comp[onde], el=$('#agd-'+onde); if(!c||!el) return;
+  const it=agendadasDe(c.ch, c.th);
+  el.innerHTML=it.slice(0,3).map(x=>{ const arm=armado('desag:'+x.id);
+    return `<div class="agd">${ICON.clock}<span class="q">Vai ${esc(quandoFuturo(Number(x.post_at)))}</span><span class="tx" title="${esc(textoPlano(x.text))}">${esc(textoPlano(x.text))}</span>
+      <button class="btn sm ghost" data-x="desagendar" data-id="${esc(x.id)}" data-ch="${esc(x.channel)}"${arm?' style="color:var(--warn)"':''} title="A mensagem não vai mais">${arm?'Clique de novo para cancelar':'Cancelar'}</button></div>`; }).join('')
+    + (it.length>3 ? `<div class="agd muted">${ICON.clock}<span class="q">e mais ${it.length-3} agendada${it.length>4?'s':''} aqui</span></div>` : '');
+}
+function menuMaisTarde(el, onde){
+  const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta) return;
+  if(!D.slack_ok){ toast('O Slack não está conectado ao Fio'); return; }
+  if(c.arquivos.length){
+    abrirMenu(el, [{nota:'Mensagem agendada vai só com texto. Tire os arquivos da caixa (no ×) para agendar, ou envie agora.'}], 'Enviar mais tarde');
+    return;
+  }
+  if(!ta.value.trim()){ toast('Escreva a mensagem na caixa primeiro'); focarComposer(onde); return; }
+  const itens=opcoesMaisTarde().map(o=>({t:o.t, d:o.d, ic:ICON.clock, fn:()=>agendarEnvio(onde, o.quando)}));
+  itens.push({t:'Escolher dia e hora…', ic:ICON.cal, fn:()=>abrirEscolha(onde)});
+  if(c.doClaude) itens.push('-', {nota:'Texto escrito pelo Claude: revise antes de agendar.'});
+  abrirMenu(el, itens, 'Enviar mais tarde');
+}
+// escolher dia e hora: os próximos dias em botões e a hora numa lista
+// hora sugerida: hoje, a próxima meia hora (com folga); outro dia, 9:00
+function horaSugerida(dia){
+  if(dia) return '09:00';
+  const d=new Date(), m=Math.ceil((d.getHours()*60+d.getMinutes()+20)/30)*30;
+  return m>=24*60 ? null : String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+}
+function abrirEscolha(onde){
+  const r=$('#menu').getBoundingClientRect(), h=horaSugerida(0);
+  AGD.picker={onde, dia:h?0:1, hora:h||'09:00', auto:true, direita:r.right};
+  pintarEscolha(true);
+}
+function quandoEscolha(){
+  const p=AGD.picker; const d=new Date(); d.setDate(d.getDate()+p.dia);
+  const [h,m]=p.hora.split(':').map(Number); return emHora(d,h,m);
+}
+function pintarEscolha(reposicionar){
+  const p=AGD.picker, M=$('#menu'); if(!p) return;
+  const dias=[]; for(let i=0;i<10;i++){ const d=new Date(); d.setDate(d.getDate()+i);
+    dias.push(`<button class="dchip${p.dia===i?' on':''}" data-x="agp-dia" data-dia="${i}">${i===0?'Hoje':i===1?'Amanhã':DIAS[d.getDay()].slice(0,3)+' '+d.getDate()}</button>`); }
+  const horas=[]; for(let h=0;h<24;h++) for(const m of [0,30]){ const v=String(h).padStart(2,'0')+':'+(m?'30':'00'); horas.push(`<option${v===p.hora?' selected':''}>${v}</option>`); }
+  const q=quandoEscolha(), cedo=q<agora()+120, c=UI.comp[p.onde];
+  const onde=c ? (c.th?'na thread de '+nomeConversa(c.ch):'em '+nomeConversa(c.ch)) : '';
+  M._itens=[];
+  M.innerHTML=`<div class="t">Escolher dia e hora</div><div class="agp">
+    <div class="dias">${dias.join('')}</div>
+    <div class="hora"><span class="muted">Às</span><span class="sel"><select id="agp-h">${horas.join('')}</select>${ICON.chev}</span></div>
+    <div class="res">${cedo?'<span class="warn">Escolha um horário daqui a alguns minutos, pelo menos.</span>':`Vai ${esc(quandoFuturo(q))}${q-agora()>6*86400?'':' ('+esc(diaCurto(new Date(q*1000)))+')'} ${esc(onde)}.`}</div>
+    <div class="row"><button class="btn sm primary" data-x="agp-ok"${cedo?' disabled':''}>${ICON.clock} Agendar</button><button class="btn sm ghost" data-x="agp-voltar">Voltar</button></div></div>`;
+  M.classList.add('on','largo');
+  if(reposicionar){
+    if(p.direita) M.style.left=Math.max(8, Math.min(innerWidth-8, p.direita)-M.offsetWidth)+'px';
+    const r=M.getBoundingClientRect(); M.style.top=Math.max(8, Math.min(r.top, innerHeight-8-r.height))+'px';
+  }
+}
+function agendarEnvio(onde, quando){
+  const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta) return;
+  const txt=ta.value.trim();
+  if(!txt){ toast('Escreva a mensagem na caixa primeiro'); return; }
+  if(c.arquivos.length){ toast('Mensagem agendada vai só com texto: tire os arquivos para agendar'); return; }
+  const pedido='ag'+Date.now();
+  c.agendando={pedido, quando, texto:txt};
+  send({action:'agendar', channel:c.ch, thread_ts:c.th, texto:converterMencoes(txt, c.mencoes), quando, pedido});
+  pintarComposer(onde);
+}
+function agendou(r){
+  const c=Object.values(COMP).find(x=>x.agendando && x.agendando.pedido===r.pedido); if(!c) return;
+  const onde=Object.keys(UI.comp).find(o=>UI.comp[o]===c), ag=c.agendando; c.agendando=null;
+  if(r.ok){
+    const ta=onde&&$('#resp-'+onde); if(ta && ta.value.trim()===ag.texto){ ta.value=''; autoAltura(ta); }
+    c.mencoes={}; c.servidor='';
+    if(D.rascunhos) delete D.rascunhos[chaveRasc(c.ch,c.th)];
+    send({action:'rascunho_chat', channel:c.ch, thread_ts:c.th, texto:''});
+    const post=Number(r.post_at||ag.quando);
+    D.agendadas=D.agendadas||{}; D.agendadas.itens=(D.agendadas.itens||[]).filter(x=>x.id!==r.id).concat([{id:r.id, channel:c.ch, post_at:post, text:ag.texto, thread_ts:c.th||null}]);
+    toast('Agendada: vai '+quandoFuturo(post)+(c.th?' na thread':' em '+nomeConversa(c.ch)), r.id?[{t:'Cancelar', fn:()=>desagendar(c.ch, r.id)}]:[]);
+  } else toast('Não foi agendada: '+(r.error||'erro')+'. O texto continua na caixa.');
+  if(onde) pintarComposer(onde);
+}
+function desagendar(ch, id){
+  const x=(((D.agendadas||{}).itens)||[]).find(i=>i.id===id);
+  AGD.cancelando={ch, id, texto:x?textoPlano(x.text):''};
+  send({action:'desagendar', channel:ch, id});
+}
+function desagendou(r){
+  const a=AGD.cancelando; AGD.cancelando=null;
+  if(r.ok){
+    if(a && D.agendadas) D.agendadas.itens=(D.agendadas.itens||[]).filter(x=>x.id!==a.id);
+    const onde=a && Object.keys(UI.comp).find(o=>UI.comp[o] && UI.comp[o].ch===a.ch);
+    toast('Cancelada: a mensagem não vai mais', a&&a.texto&&onde?[{t:'Pôr o texto na caixa', fn:()=>inserir(onde, a.texto)}]:[]);
+  } else toast('Não consegui cancelar: '+(r.error||'erro'));
+  ['main','thread'].forEach(pintarAgendadas);
+}
+
+// ======================================================================
+// c) respostas prontas
+// ======================================================================
+function prontas(){ return (D && D.prontas) || []; }
+// sem nome dado por você, o nome é o começo do texto: mostra com reticências, sem cortar no meio da palavra
+function nomeAuto(p){ const t=String(p.texto||'').replace(/\s+/g,' ').trim(), n=String(p.titulo||'').trim(); return !n || (t.startsWith(n) && n.length<t.length) || n===t; }
+function tituloPronta(p){ return nomeAuto(p) ? curto(String(p.texto||'').replace(/\s+/g,' ').trim().replace(/^(.{1,52})\s.*$/,'$1…'),56) : p.titulo; }
+function menuProntas(el, onde){
+  const ta=$('#resp-'+onde), txt=ta?ta.value.trim():'';
+  const ps=prontas();
+  const itens=ps.slice(0,10).map(p=>({t:tituloPronta(p), tt:p.texto, cls:'pr', fn:()=>inserir(onde, p.texto)}));
+  if(!ps.length) itens.push({nota:'Nenhuma ainda. São textos que você manda sempre: escreva um na caixa e salve aqui.'});
+  if(ps.length>10) itens.push({nota:`E mais ${ps.length-10} em Ajustes.`});
+  itens.push('-');
+  itens.push(txt ? {t:'Salvar o texto da caixa como resposta pronta', ic:ICON.plus, fn:()=>salvarPronta('', txt)}
+    : {t:'Salvar o texto da caixa como resposta pronta', ic:ICON.plus, desab:true, tt:'Escreva o texto na caixa primeiro'});
+  itens.push({t:'Organizar em Ajustes', ic:ICON.gear, fn:()=>{ UI.ajFoco='prontas'; selecionar('ajustes'); }});
+  abrirMenu(el, itens, 'Respostas prontas');
+}
+function salvarPronta(titulo, texto, id){
+  texto=String(texto||'').trim(); if(!texto){ toast('Escreva o texto da resposta'); return false; }
+  const item={id:id||'novo'+Date.now(), titulo:(titulo||'').trim()||curto(texto.replace(/\s+/g,' '),60), texto};
+  send({action:'pronta_salvar', titulo:(titulo||'').trim(), texto, ...(id?{id}:{})});
+  D.prontas=prontas().filter(p=>p.id!==id).concat([item]);
+  toast(id?'Resposta pronta salva':'Salva nas respostas prontas: está no botão “Prontas” da caixa de escrever');
+  return true;
+}
+function apagarPronta(id){
+  const p=prontas().find(x=>x.id===id); if(!p) return;
+  send({action:'pronta_apagar', id});
+  D.prontas=prontas().filter(x=>x.id!==id);
+  toast('Resposta pronta apagada', [{t:'Desfazer', fn:()=>{ send({action:'pronta_salvar', id:p.id, titulo:p.titulo, texto:p.texto}); D.prontas=prontas().concat([p]); if(UI.sel==='ajustes') renderAjustes($('#main'), true); }}]);
+  if(UI.sel==='ajustes') renderAjustes($('#main'), true);
+}
+// o bloco de Ajustes: a lista e o formulário (o que você digita fica guardado se a tela redesenhar)
+const PRF = {id:null, t:'', x:''};
+function prontasAjustesHTML(){
+  const ps=prontas();
+  let h = ps.length ? ps.map(p=>`<div class="opt pr${PRF.id===p.id?' ed':''}"><div class="tx">${nomeAuto(p)?`<div class="a nb">${esc(p.texto)}</div>`:`<div class="a">${esc(p.titulo)}</div><div class="b">${esc(p.texto)}</div>`}</div>
+      <div class="acts"><button class="btn sm ghost" data-x="pr-editar" data-id="${esc(p.id)}">${ICON.pen} Editar</button>${armado('prap:'+p.id)
+        ?`<button class="btn sm ghost" data-x="pr-apagar" data-id="${esc(p.id)}" style="color:var(--warn)">Clique de novo para apagar</button>`
+        :`<button class="btn sm ghost" data-x="pr-apagar" data-id="${esc(p.id)}">${ICON.trash} Apagar</button>`}</div></div>`).join('')
+    : `<div class="opt"><div class="tx"><div class="b">Textos que você manda sempre, como “Bom dia! Já estou vendo isso” ou “Pode me mandar o link?”. Ficam no botão <b>Prontas</b> da caixa de escrever: um clique põe o texto na caixa.</div></div></div>`;
+  h+=`<div class="opt prf"><div class="tx"><div class="a">${PRF.id?'Editar resposta pronta':'Nova resposta pronta'}</div>
+      <input id="pr-t" placeholder="Nome curto (opcional), ex.: Bom dia" autocomplete="off" value="${esc(PRF.t)}">
+      <textarea id="pr-x" placeholder="O texto que vai para a caixa de escrever" rows="3">${esc(PRF.x)}</textarea></div>
+    <div class="acts"><button class="btn sm primary" data-x="pr-salvar">${ICON.check} Salvar</button>${PRF.id||PRF.t||PRF.x?`<button class="btn sm ghost" data-x="pr-limpar">${PRF.id?'Cancelar':'Limpar'}</button>`:''}</div></div>`;
+  return h;
+}
+
+// ======================================================================
+// d) "me lembre se ninguém responder" (nas suas mensagens)
+// ======================================================================
+function cobrancas(){ return (D && D.cobrar) || {}; }
+function repintarChats(){ render(D); if(chatAberto()) pintarMensagens('main'); if(UI.thread) pintarMensagens('thread'); }
+function cobrancaDe(ch, ts){ return cobrancas()[ch+':'+ts] || null; }
+function opcoesCobrar(){
+  const d=new Date(), am=new Date(d); am.setDate(d.getDate()+1);
+  const h1=Math.round(agora()/60)*60+3600, h3=h1+7200;
+  return [{t:'Daqui a 1 hora', d:'às '+hhmm(h1), ate:h1}, {t:'Daqui a 3 horas', d:'às '+hhmm(h3), ate:h3}, {t:'Amanhã às 9:00', d:diaCurto(am), ate:emHora(am,9)}];
+}
+function menuCobrar(alvo){
+  const {m, ch, th}=alvo;
+  abrirMenuAqui([...opcoesCobrar().map(o=>({t:o.t, d:o.d, ic:ICON.clock, fn:()=>cobrar(ch, m, th, o.ate)})),
+    '-', {nota:'Se ninguém responder até lá, o Fio avisa. Se responderem antes, o lembrete some sozinho.'}], 'Me lembre se ninguém responder');
+}
+function cobrar(ch, m, th, ate){
+  const k=ch+':'+m.ts, onde=(th?'thread em ':'')+nomeConversa(ch), texto=curto(textoPlano(m.text),200);
+  send({action:'cobrar', channel:ch, ts:m.ts, thread_ts:th||null, ate, texto, onde});
+  D.cobrar=cobrancas(); D.cobrar[k]={channel:ch, ts:m.ts, thread_ts:th||null, ate, texto, onde, criado:agora()};
+  toast('Combinado: se ninguém responder até '+quandoFuturo(ate).replace(/^hoje às /,'')+', o Fio avisa', [{t:'Desfazer', fn:()=>descobrar(k, true)}]);
+  repintarChats();
+}
+function descobrar(k, quieto){
+  const x=cobrancas()[k]; if(!x) return;
+  send({action:'descobrar', key:k});
+  delete D.cobrar[k];
+  if(!quieto) toast(x.avisado?'Tirado da lista':'Lembrete cancelado', [{t:'Desfazer', fn:()=>{
+    send({action:'cobrar', channel:x.channel, ts:x.ts, thread_ts:x.thread_ts||null, ate:x.ate, texto:x.texto, onde:x.onde});
+    D.cobrar=cobrancas(); D.cobrar[k]=x; repintarChats(); }}]);
+  repintarChats();
+}
+// os lembretes entram em "Esperando dos outros"
+function cobrarItens(){
+  return Object.entries(cobrancas()).map(([k,x])=>({kind:'cobrar', key:'cb:'+k, ck:k, quem:'', texto:x.texto||'', desde:Number(x.ts), ate:Number(x.ate||0),
+    avisado:x.avisado||null, onde:x.onde||nomeConversa(x.channel), alvo:{channel:x.channel, thread:x.thread_ts||null, msg:x.ts}}));
+}
+function linhaCobrar(x){
+  const k=registrar('cobrar', x), venceu=!!x.avisado || x.ate<=agora();
+  return `<div class="lin" data-item="${esc(k)}" data-it="abrir"><div class="av">${ICON.clock}</div>
+    <div class="tx"><div class="a"><b>${venceu?'Ninguém respondeu':'Lembrete se ninguém responder'}</b> <span class="muted">· ${esc(x.onde)}</span></div><div class="b">você: ${esc(x.texto)}</div></div>
+    <div class="w">${venceu?`<span class="quente">${esc(espera(x.desde))}</span><span class="c">sem resposta</span>`:`<span>${esc(quandoFuturo(x.ate))}</span><span class="c">o Fio confere</span>`}</div>
+    <div class="acts"><button class="btn sm" data-it="abrir">Ver conversa</button><button class="btn sm ghost" data-it="descobrar">${venceu?ICON.check+' Tirar da lista':'Cancelar lembrete'}</button></div></div>`;
+}
+// na mensagem: um sinal discreto de que há um lembrete
+function marcaCobrar(ch, m){
+  const x=m.eu && cobrancaDe(ch, m.ts); if(!x) return '';
+  const venceu=!!x.avisado || Number(x.ate)<=agora();
+  return `<div class="mlemb">${ICON.clock}${venceu?'Ninguém respondeu ainda':'O Fio avisa '+esc(quandoFuturo(Number(x.ate)))+' se ninguém responder'}</div>`;
+}
+
+// ======================================================================
+// e) limite do plano do Claude
+// ======================================================================
+function pausaClaude(){ const p=D && D.claude_pausa; return p && Number(p.ate)>agora() ? p : null; }
+function frasePausa(ate){ return `O Claude chegou no limite do plano; volta a ler sozinho às ${hhmm(ate)}.`; }
+
+// ======================================================================
+// cliques (data-x) e o que chega da ponte
+// ======================================================================
+function acaoExtra(a, t){
+  const ds=t.dataset;
+  if(a==='buscar-q'){ abrirBusca($('#q').value); return; }
+  if(a==='buscar-ir'){ const b=$('#bq'); BUSCA.t=0; abrirBusca(b?b.value:BUSCA.q); return; }
+  if(a==='buscar-mais'){ buscarMais(); return; }
+  if(a==='mais-tarde'){ menuMaisTarde(t, ds.onde); return; }
+  if(a==='agp-dia'){ const p=AGD.picker; p.dia=+ds.dia; if(p.auto) p.hora=horaSugerida(p.dia)||'09:00'; pintarEscolha(); return; }
+  if(a==='agp-voltar'){ const o=AGD.picker&&AGD.picker.onde; AGD.picker=null; $('#menu').classList.remove('largo'); const b=$('#comp-'+o+' [data-x="mais-tarde"]'); if(b) menuMaisTarde(b, o); return; }
+  if(a==='agp-ok'){ const p=AGD.picker; if(!p) return; const q=quandoEscolha(); AGD.picker=null; fecharPop('#menu'); $('#menu').classList.remove('largo'); agendarEnvio(p.onde, q); return; }
+  if(a==='desagendar'){ const id=ds.id; if(armado('desag:'+id)){ UI.armado=null; desagendar(ds.ch, id); } else armar('desag:'+id, ()=>['main','thread'].forEach(pintarAgendadas)); return; }
+  if(a==='prontas'){ menuProntas(t, ds.onde); return; }
+  if(a==='pr-editar'){ const p=prontas().find(x=>x.id===ds.id); if(!p) return; Object.assign(PRF, {id:p.id, t:nomeAuto(p)?'':p.titulo||'', x:p.texto}); renderAjustes($('#main'), true);
+    const x=$('#pr-x'); if(x){ x.focus(); x.scrollIntoView({block:'center'}); } return; }
+  if(a==='pr-apagar'){ const id=ds.id; if(armado('prap:'+id)){ UI.armado=null; apagarPronta(id); } else armar('prap:'+id, ()=>renderAjustes($('#main'), true)); return; }
+  if(a==='pr-limpar'){ Object.assign(PRF, {id:null, t:'', x:''}); renderAjustes($('#main'), true); return; }
+  if(a==='pr-salvar'){ const tt=$('#pr-t'), xx=$('#pr-x'); if(salvarPronta(tt?tt.value:'', xx?xx.value:'', PRF.id)){ Object.assign(PRF, {id:null, t:'', x:''}); renderAjustes($('#main'), true); } return; }
+}
+document.addEventListener('input', e=>{
+  const t=e.target;
+  if(t.id==='pr-t') PRF.t=t.value;
+  if(t.id==='pr-x') PRF.x=t.value;
+});
+document.addEventListener('change', e=>{ if(e.target.id==='agp-h' && AGD.picker){ AGD.picker.hora=e.target.value; AGD.picker.auto=false; pintarEscolha(); } });
+document.addEventListener('keydown', e=>{
+  // Enter na caixa de busca faz a busca (o botão "Buscar" faz o mesmo)
+  if(e.key==='Enter' && !e.isComposing && (e.target.id==='bq' || e.target.id==='q')){ e.preventDefault(); abrirBusca(e.target.value); }
+});
+function resultadoExtra(r){
+  if(r.acao==='agendar'){ agendou(r); return; }
+  if(r.acao==='desagendar'){ desagendou(r); return; }
+  if(r.acao==='abrir_dm'){ abriuDM(r); return; }
+}
