@@ -241,6 +241,51 @@ def rodar() -> int:
     ok("lembrete: sem resposta fica avisado", bool((cb.get(f"C0GERAL:{t1}") or {}).get("avisado")))
     ok("lembrete: respondida some", f"C0GERAL:{t2}" not in cb)
 
+    # 9) conversa com mensagens longas: o primeiro pedido passa de 128 KiB e vai pela entrada padrão
+    tam = os.path.join(DIR, "tamanhos.txt")
+    os.environ["FAKE_CLAUDE_TAMANHO"] = tam
+    b.pedir_seguir("C0GERAL")
+    fim = time.time() + 60
+    while time.time() < fim and not (seg.get("C0GERAL") or {}).get("caderno"):
+        b.ciclo()
+        time.sleep(1)
+    longa = "relatório do cliente com muitos detalhes sobre a migração e os prazos combinados. " * 12
+    for i in range(140):
+        injetar("C0GERAL", "U0ANA01" if i % 2 else "U0BIA01", f"parte {i + 1}: {longa}")
+    cg = seg["C0GERAL"]
+    b.ciclo()
+    fim = time.time() + 60
+    while time.time() < fim and cg.get("pendentes"):
+        time.sleep(1)
+        b.ciclo()
+    maior = max((int(x) for x in open(tam).read().split()), default=0) if os.path.exists(tam) else 0
+    ok("pedido grande ao Claude (mais de 128 KiB) funciona", not cg.get("pendentes") and not cg.get("falhas")
+       and maior > 131072, f"{maior // 1024} KiB, falhas {cg.get('falhas')}")
+    del os.environ["FAKE_CLAUDE_TAMANHO"]
+
+    # 10) o Claude falha sempre: espera cada vez mais e para depois de 3 (não fica gastando)
+    os.environ["FAKE_CLAUDE_ERRO"] = "1"
+    cg = seg["C0GERAL"]
+    base = len(chamadas())
+    injetar("C0GERAL", "U0RUI01", "e a pauta de sexta, alguém fechou?")
+    fim = time.time() + 90
+    while time.time() < fim and (cg.get("ritmo") or {}).get("motivo") != "parou":
+        b.ciclo()
+        time.sleep(1)
+    feitas = len(chamadas()) - base
+    for _ in range(10):
+        b.ciclo()
+        time.sleep(1)
+    ok("falha sempre: para depois de 3 tentativas", (cg.get("ritmo") or {}).get("motivo") == "parou" and feitas == 3
+       and len(chamadas()) - base == 3, f"{feitas} → {len(chamadas()) - base} tentativas, {cg.get('ritmo')}")
+    ok("e fica esperando o clique", bool(cg.get("analise_pendente")))
+    del os.environ["FAKE_CLAUDE_ERRO"]
+    b.analisar_agora("C0GERAL")
+    fim = time.time() + 30
+    while time.time() < fim and cg.get("falhas"):
+        time.sleep(0.5)
+    ok("o clique em Ler agora volta ao normal", not cg.get("falhas") and not cg.get("ritmo"), str(cg.get("ritmo")))
+
     r = b.abrir_dm("U0RUI01")
     ok("abrir a DM com alguém da equipe", r.get("ok") and r.get("channel") == "D0RUI01", str(r))
 

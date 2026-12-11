@@ -39,6 +39,13 @@ if os.environ.get("FAKE_CLAUDE_LOG"):
         f.write(json.dumps({"t": time.time(), "modelo": modelo, "tipo": tipo,
                             "conversa": (prompt.strip().splitlines() or [""])[0]}, ensure_ascii=False) + "\n")
 time.sleep(float(os.environ.get("FAKE_CLAUDE_ESPERA", "1.2")))
+if os.environ.get("FAKE_CLAUDE_ERRO"):
+    # falha comum (não é limite): o Fio tem que esperar cada vez mais e depois parar
+    print("Error: something went wrong", file=sys.stderr)
+    sys.exit(1)
+if os.environ.get("FAKE_CLAUDE_TAMANHO"):
+    with open(os.environ["FAKE_CLAUDE_TAMANHO"], "a") as f:
+        f.write(f"{len(prompt.encode('utf-8'))}\n")
 if os.environ.get("FAKE_CLAUDE_LIMITE"):
     # imita o Claude Code quando o plano chega no limite
     print(json.dumps({"type": "result", "is_error": True,
