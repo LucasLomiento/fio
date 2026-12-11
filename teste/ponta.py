@@ -19,7 +19,10 @@ import time
 import urllib.request
 
 AQUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FAKE, PORT, TELA = 8801, 9301, ":169"
+# portas próprias (outro teste pode estar usando as do fotos.sh); PONTA_FAKE/PONTA_PORT/PONTA_TELA mudam
+FAKE = int(os.environ.get("PONTA_FAKE", "8801"))
+PORT = int(os.environ.get("PONTA_PORT", "9301"))
+TELA = os.environ.get("PONTA_TELA", ":169")
 DIR = tempfile.mkdtemp(prefix="fio-ponta-")
 LOG = os.path.join(DIR, "claude.log")
 ESCALA = 0.02   # calma 3,6 s · espaço 12 s · teto 24 s · urgente 1,2 s
@@ -128,6 +131,19 @@ def rodar() -> int:
         b.ciclo()
     depois = len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base
     ok("uma leitura para a rajada inteira", depois == 1, f"{depois} leituras")
+
+    # 4b) o Fio ficou fechado e a conversa andou 45 mensagens: nenhuma fica de fora, e é uma leitura só
+    base = len([x for x in chamadas() if x.get("tipo") == "caderno"])
+    for i in range(45):
+        injetar("C0AURO1", "U0ANA01" if i % 3 else "U0RUI01", f"enquanto você estava fora, mensagem {i + 1}")
+    b.ciclo()
+    pend = len(cp.get("pendentes") or [])
+    ok("depois de muito tempo fechado, traz todas as mensagens", pend >= 45, f"{pend} pendentes")
+    fim = time.time() + 45
+    while time.time() < fim and cp.get("pendentes"):
+        time.sleep(1)
+        b.ciclo()
+    ok("e lê tudo numa leitura", len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base == 1)
 
     # 5) quem tinha a tarefa diz que fez: o Claude conclui com a mensagem que prova; dá para desfazer
     abertas = [t for t in cp["caderno"]["tarefas"] if t["status"] == "aberta"]

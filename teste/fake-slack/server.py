@@ -501,7 +501,12 @@ class H(BaseHTTPRequestHandler):
             latest = float(form.get("latest", 0) or 0) or 9e12
             msgs = [x for x in HISTORY.get(ch, []) if oldest < float(x["ts"]) < latest]
             msgs = sorted(msgs, key=lambda x: float(x["ts"]), reverse=True)
-            return {"ok": True, "messages": msgs, "has_more": False}
+            # igual ao Slack: as mais novas primeiro, "limit" por página, cursor para as anteriores
+            lim = max(1, int(form.get("limit", 100) or 100))
+            cur = int(form.get("cursor") or 0)
+            pagina, mais = msgs[cur:cur + lim], cur + lim < len(msgs)
+            return {"ok": True, "messages": pagina, "has_more": mais,
+                    "response_metadata": {"next_cursor": str(cur + lim) if mais else ""}}
         if path == "/api/conversations.replies":
             ch, ts = form.get("channel", ""), form.get("ts", "")
             for (tch, pts), reps in THREADS.items():

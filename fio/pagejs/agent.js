@@ -147,7 +147,21 @@
     } else {
       const r = await api("conversations.history", { channel, limit: 30 });
       if (!r.ok) return { ok: false, error: r.error, channel };
-      const roots = (r.messages || []).filter(useful);
+      let roots = (r.messages || []).filter(useful);
+      // a conversa andou mais de 30 mensagens desde a última vez (o Fio ficou fechado): busca o meio
+      const brutas = r.messages || [];
+      const maisVelha = brutas.length ? Math.min(...brutas.map((x) => parseFloat(x.ts))) : 0;
+      if (old && r.has_more && maisVelha > old) {
+        let cursor = null;
+        for (let n = 0; n < 3; n++) {
+          const r2 = await api("conversations.history", {
+            channel, limit: 200, oldest: tsSlack(String(old)), latest: tsSlack(String(maisVelha)), cursor });
+          if (!r2.ok) break;
+          roots = roots.concat((r2.messages || []).filter(useful));
+          cursor = r2.has_more && r2.response_metadata && r2.response_metadata.next_cursor;
+          if (!cursor) break;
+        }
+      }
       msgs = roots.filter((x) => parseFloat(x.ts) > old);
       // threads com resposta nova; na primeira leitura, só as 5 mais recentes
       let threads = roots.filter((x) => x.reply_count > 0 && parseFloat(x.latest_reply || 0) > old);
@@ -163,7 +177,7 @@
     const seen = new Set();
     msgs = msgs.filter((x) => !seen.has(x.ts) && seen.add(x.ts))
       .sort((a, b) => parseFloat(a.ts) - parseFloat(b.ts))
-      .slice(-60);
+      .slice(old ? -150 : -60);
     const cfg = meCache || (meCache = readConfig());
     const out = await fmt(channel, msgs);
     out.forEach((m, i) => { m.mencionaMe = (msgs[i].text || "").includes("<@" + cfg.userId + ">"); });
