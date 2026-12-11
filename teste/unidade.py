@@ -436,6 +436,16 @@ def visao_so_as_minhas_abertas():
 
 
 @teste
+def texto_releitura_sem_assunto():
+    # o assunto citava "Caio pediu à Lara para configurar o QA" e o Claude achava que a tarefa já existia
+    cad = caderno(tarefa(1, "Entregar a migração", dono="Caio Moreira Lima", tipo="outros"),
+                  assunto="Caio pediu à Lara para configurar o QA da Nimbus.")
+    certo("Do que se trata" in C.texto(cad, K, {}, ME_NOME), "leitura comum mostra o assunto")
+    t = C.texto(cad, K, {}, ME_NOME, sem_assunto=True)
+    certo("Do que se trata" not in t and "T1 · Caio Moreira Lima · Entregar a migração" in t, t)
+
+
+@teste
 def visao_outros_abertas_de_outras_pessoas():
     v = C.visao(_cad_visao(), K, ME, {})
     igual([x["id"] for x in v["outros"]], [3], "a da Bia (nome antigo 'equipe'); a feita e as suas ficam fora")

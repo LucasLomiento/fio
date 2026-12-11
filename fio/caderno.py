@@ -105,10 +105,12 @@ _DESC = {"pediram": "pediram a ele", "prometi": "ele prometeu", "minha": "dele",
          "outros": "de outra pessoa", "equipe": "de outra pessoa"}
 
 
-def texto(cad: dict, k: str, feitos: dict, me_nome: str, zero: bool = False) -> str:
-    """O caderno como o Claude lê. zero=True: sem assunto e decisões (vão ser refeitos)."""
+def texto(cad: dict, k: str, feitos: dict, me_nome: str, zero: bool = False, sem_assunto: bool = False) -> str:
+    """O caderno como o Claude lê. zero=True: sem assunto e decisões (vão ser refeitos).
+    sem_assunto=True (releitura da conversa inteira): o assunto citava pedidos que não estavam nas tarefas,
+    e o Claude achava que já estavam anotados."""
     linhas = []
-    if cad.get("assunto") and not zero:
+    if cad.get("assunto") and not zero and not sem_assunto:
         linhas.append("Do que se trata: " + cad["assunto"])
     if cad.get("decisoes") and not zero:
         linhas.append("Decisões:")

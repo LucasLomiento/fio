@@ -346,8 +346,9 @@ def ler_conversa(me_nome: str, canal: str, caderno_txt: str, contexto_txt: str, 
         " Você mantém o CADERNO de uma conversa do Slack: do que se trata, decisões e tarefas numeradas (T1, T2…)."
         " Leia as mensagens NOVAS e devolva SÓ o que mudou. "
         + quem +
-        " tarefas_novas: só o que ainda não está no caderno (aberto ou feito), nem com outras palavras; msg = o número"
-        " (#) da mensagem de onde saiu. tarefas_concluidas: só quando uma mensagem mostra que foi feita ou cancelada"
+        " tarefas_novas: só o que ainda não está nas listas de tarefas do caderno (abertas ou feitas), nem com outras"
+        " palavras; o que só aparece em 'Do que se trata', nas decisões ou no resumo NÃO está anotado e entra como"
+        " tarefa; msg = o número (#) da mensagem de onde saiu. tarefas_concluidas: só quando uma mensagem mostra que foi feita ou cancelada"
         " ('subi', 'feito', 'pode esquecer'); msg = o número dessa mensagem; na dúvida, não conclua."
         " tarefas_alteradas: prazo, responsável ou texto que mudou (null no que não mudou)."
         " decisoes_novas: o que foi combinado, curto. Prazos: converta 'quinta 17h', 'amanhã' para ISO absoluto a partir"

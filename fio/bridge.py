@@ -843,7 +843,8 @@ class Bridge(ChatMixin, ExtrasMixin):
         if not self._marcado(k):
             self._marcar(k, "lendo")
         try:
-            delta = claude.ler_conversa(me_nome, self._rotulo(c), caderno.texto(cad, k, feitos, me_nome, zero=(modo == "zero")),
+            delta = claude.ler_conversa(me_nome, self._rotulo(c), caderno.texto(cad, k, feitos, me_nome, zero=(modo == "zero"),
+                                                                  sem_assunto=(modo == "rever")),
                                         ctx_txt, novas_txt, equipe, primeira=(modo != "novas"))
         finally:
             if self.ocupado.get(k) == "lendo":
