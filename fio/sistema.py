@@ -177,10 +177,13 @@ def abrir(alvo: str) -> None:
     if not alvo:
         return
     if WINDOWS:
-        try:
-            os.startfile(alvo)   # noqa: S606 — link ou arquivo que o próprio Fio montou
-        except Exception:
-            pass
+        # só links da web e arquivos que existem: o os.startfile executa o que receber, e um "link" vindo de uma
+        # mensagem não pode virar um programa rodando
+        if alvo.lower().startswith(("http://", "https://", "mailto:", "slack://")) or os.path.exists(alvo):
+            try:
+                os.startfile(alvo)   # noqa: S606
+            except Exception:
+                pass
         return
     try:
         subprocess.Popen(["xdg-open", alvo], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -193,9 +196,44 @@ def abrir(alvo: str) -> None:
             pass
 
 
+def mostrar_na_pasta(caminho: str) -> None:
+    """Abre a pasta do arquivo; no Windows, com o arquivo já selecionado no Explorador."""
+    if WINDOWS and os.path.exists(caminho):
+        try:
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(caminho)])
+            return
+        except Exception:
+            pass
+    abrir(os.path.dirname(caminho))
+
+
+def _downloads_windows() -> str | None:
+    """A pasta Downloads de verdade (a pessoa pode ter mudado de lugar: outro disco, o OneDrive)."""
+    try:
+        import ctypes
+        import uuid
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
+                        ("Data4", ctypes.c_ubyte * 8)]
+
+        u = uuid.UUID("{374DE290-123F-4565-9164-39C4925E467B}")   # FOLDERID_Downloads
+        g = GUID(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+        ptr = ctypes.c_wchar_p()
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(ptr)) != 0:
+            return None
+        try:
+            return ptr.value
+        finally:
+            ctypes.windll.ole32.CoTaskMemFree(ptr)
+    except Exception:
+        return None
+
+
 def pasta_downloads() -> str:
     if WINDOWS:
-        p = os.path.join(os.path.expanduser("~"), "Downloads")
+        p = _downloads_windows() or os.path.join(os.path.expanduser("~"), "Downloads")
     else:
         p = ""
         try:

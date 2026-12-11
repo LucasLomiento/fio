@@ -418,11 +418,15 @@ class Nucleo:
         _bg(_ir)
 
     def _abrir_baixado(self, caminho, pasta=False):
-        base = os.path.realpath(pasta_downloads())
+        # só o que o Fio baixou para a pasta Downloads (no Windows, maiúsculas e minúsculas tanto faz)
+        base = os.path.normcase(os.path.realpath(pasta_downloads()))
         alvo = os.path.realpath(caminho or "")
-        if not alvo.startswith(base + os.sep):   # só o que o Fio baixou para a pasta Downloads
+        if not os.path.normcase(alvo).startswith(base + os.sep):
             return
-        self._abrir(os.path.dirname(alvo) if pasta else alvo)
+        if pasta:
+            sistema.mostrar_na_pasta(alvo)
+        else:
+            self._abrir(alvo)
 
     def _js(self, nome, dados):
         if self._pronto:
