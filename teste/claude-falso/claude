@@ -1,8 +1,15 @@
 #!/usr/bin/env python3
 """Um `claude` de mentira para os testes do Fio: respostas de roteiro, sem gastar o limite do plano.
-Entra na frente no PATH (teste/fotos.sh e teste/rodar.sh); o Fio de verdade usa o `claude` real."""
+Entra na frente no PATH (teste/fotos.sh e teste/rodar.sh); o Fio de verdade usa o `claude` real.
+
+FAKE_CLAUDE_LOG=/arquivo.jsonl   uma linha JSON por chamada: {t, modelo, tipo, conversa}
+                                 (tipo: caderno | estilo | analise | pessoa | texto)
+FAKE_CLAUDE_ESPERA=0.2           segundos "pensando" antes de responder (padrão 1.2)
+"""
 import datetime as dt
 import json
+import os
+import re
 import sys
 import time
 
@@ -12,13 +19,290 @@ if a[:2] == ["auth", "status"]:
     sys.exit(0)
 schema = json.loads(a[a.index("--json-schema") + 1]) if "--json-schema" in a else None
 system = a[a.index("--system-prompt") + 1] if "--system-prompt" in a else ""
-prompt = a[-1]
-time.sleep(1.2)
+modelo = a[a.index("--model") + 1] if "--model" in a else None
+prompt = a[-1] if a else ""
+props = (schema or {}).get("properties", {})
+if schema and "guia" in props:
+    tipo = "estilo"
+elif schema and "tarefas_novas" in props:
+    tipo = "caderno"
+elif schema:
+    tipo = "analise"
+elif prompt.lstrip().startswith("Pessoa:"):
+    tipo = "pessoa"
+else:
+    tipo = "texto"
+if os.environ.get("FAKE_CLAUDE_LOG"):
+    with open(os.environ["FAKE_CLAUDE_LOG"], "a", encoding="utf-8") as f:
+        f.write(json.dumps({"t": time.time(), "modelo": modelo, "tipo": tipo,
+                            "conversa": (prompt.strip().splitlines() or [""])[0]}, ensure_ascii=False) + "\n")
+time.sleep(float(os.environ.get("FAKE_CLAUDE_ESPERA", "1.2")))
 hoje = dt.date.today()
 def quando(d, h):
     return dt.datetime.combine(hoje + dt.timedelta(days=d), dt.time(h)).isoformat(timespec="minutes")
 
-if schema and "guia" in schema.get("properties", {}):
+
+def responder(out):
+    print(json.dumps({"type": "result", "result": "", "structured_output": out}, ensure_ascii=False))
+    sys.exit(0)
+
+
+# ---------------------------------------------------------------------------
+# caderno: lê o caderno + as mensagens numeradas e devolve só o que mudou
+# ---------------------------------------------------------------------------
+_VAZIAS = set("a o as os um uma de da do das dos e em no na nos nas para pra pro por com que se ao à "
+              "me te eu ele ela isso".split())
+_FEITO = re.compile(r"\b(?:feit[oa]s?|subi|rodei|pront[oa]s?|enviei|mandei)\b", re.I)
+_PEDE = re.compile(r"\b(?:consegue|conseguem|pode|podem|poderia|podia|voc[êe]|vc)\b", re.I)
+_INFINITIVO = {"manda": "mandar", "revisa": "revisar", "olha": "olhar", "roda": "rodar", "passa": "passar",
+               "sobe": "subir", "faz": "fazer", "vê": "ver", "ve": "ver", "confere": "conferir", "testa": "testar",
+               "envia": "enviar", "fecha": "fechar", "ajusta": "ajustar", "corrige": "corrigir", "responde": "responder"}
+
+
+def palavras(t):
+    """Como o caderno compara textos, mas guardando números e siglas curtas (PR #12, db/23)."""
+    return {w for w in re.findall(r"\w+", (t or "").lower()) if len(w) > 1 and w not in _VAZIAS}
+
+
+def ler_prompt(p):
+    """Separa o prompt do caderno: conversa, caderno (tarefas abertas/feitas), equipe e mensagens."""
+    r = {"conversa": "", "caderno": [], "equipe": [], "eu": "", "ctx": [], "novas": []}
+    secao, ult = None, None
+    for ln in p.splitlines():
+        s = ln.strip()
+        if not r["conversa"] and s.startswith("Conversa:"):
+            r["conversa"] = s[len("Conversa:"):].strip().rstrip(".")
+            continue
+        if s.startswith("CADERNO:"):
+            secao, ult = "caderno", None
+            if s[len("CADERNO:"):].strip():
+                r["caderno"].append(s[len("CADERNO:"):].strip())
+            continue
+        mq = re.match(r"Pessoas da equipe(?: de (.+?))?:\s*(.*)$", s)
+        if mq:
+            r["eu"] = (mq.group(1) or "").strip()
+            r["equipe"] = [x.strip().rstrip(".") for x in mq.group(2).split(",") if x.strip().rstrip(".")]
+            secao, ult = None, None
+            continue
+        if s.startswith("Mensagens já lidas"):
+            secao, ult = "ctx", None
+            continue
+        if s.startswith("Mensagens NOVAS"):
+            secao, ult = "novas", None
+            continue
+        mm = re.match(r"#(\d+)\s+(↳\s*)?\[([^\]]*)\]\s*(↳\s*)?(.+?):\s?(.*)$", s)
+        if mm and secao in ("ctx", "novas"):
+            ult = {"n": int(mm.group(1)), "de": mm.group(5).strip(), "texto": mm.group(6),
+                   "thread": bool(mm.group(2) or mm.group(4))}
+            r[secao].append(ult)
+        elif secao in ("ctx", "novas") and not s:
+            ult = None                        # linha em branco: acabou a mensagem
+        elif secao in ("ctx", "novas") and ult is not None:
+            ult["texto"] += "\n" + s          # mensagem com mais de uma linha
+        elif secao == "caderno" and s:
+            r["caderno"].append(s)
+    if not r["eu"]:
+        ms = re.search(r"assistente pessoal de (.+?) no Slack", system)
+        r["eu"] = ms.group(1).strip() if ms else "Lucas Lomiento"
+    # tarefas do caderno
+    r["abertas"], r["feitas"], parte = [], [], None
+    for s in r["caderno"]:
+        if s.startswith("Tarefas abertas"):
+            parte = "abertas"
+            continue
+        if s.startswith("Tarefas já feitas"):
+            parte = "feitas"
+            continue
+        if s.startswith("Decisões") or s.startswith("Do que se trata"):
+            parte = None
+            continue
+        mt = re.match(r"T(\d+)\s*·\s*(.+?)\s*·\s*(.+)$", s)
+        if mt and parte:
+            txt = mt.group(3).strip()
+            if txt.endswith(")") and " (" in txt:
+                txt = txt[:txt.rindex(" (")]
+            r[parte].append({"id": int(mt.group(1)), "dono": mt.group(2).strip(), "texto": txt})
+    texto_cad = "\n".join(r["caderno"])
+    r["vazio"] = not r["caderno"] or "(vazio" in texto_cad
+    r["zero"] = not r["vazio"] and "Do que se trata" not in texto_cad and "Decisões:" not in texto_cad
+    return r
+
+
+def primeiro(nome):
+    return (nome or "").strip().lstrip("@").split(" ")[0].lower()
+
+
+def melhor(texto, msgs):
+    """O número da mensagem que mais combina com o texto (empate: a mais nova); sem nada: a última."""
+    if not msgs:
+        return None
+    w = palavras(texto)
+    pontos = [(len(w & palavras(x["texto"])), x["n"]) for x in msgs]
+    pts, n = max(pontos)
+    return n if pts else msgs[-1]["n"]
+
+
+def parecida(a_, b_):
+    """Mesma tarefa com outras palavras (PR #12 e PR #14 não são a mesma)."""
+    wa, wb = palavras(a_), palavras(b_)
+    return bool(wa and wb) and len(wa & wb) / len(wa | wb) >= 0.5
+
+
+def pede_a_mim(texto, eu):
+    """Pedido para você: te marcou, ou pede algo sem marcar outra pessoa ("consegue…", "você…")."""
+    marcados = [x.lower() for x in re.findall(r"@([A-ZÀ-Ý][\wÀ-ÿ]+)", texto)] + re.findall(r"<@(\w+)>", texto)
+    if primeiro(eu) in marcados or "U0ME001" in marcados:
+        return True
+    if marcados:
+        return False          # está falando com outra pessoa
+    return bool(_PEDE.search(texto)) or primeiro(eu) in texto.lower()
+
+
+def prazo_do(texto):
+    t = (texto or "").lower()
+    mh = re.search(r"(?<![\d/#])(\d{1,2})\s*h\b", t)
+    h = int(mh.group(1)) if mh and int(mh.group(1)) <= 23 else None
+    if "amanhã" in t or "amanha" in t:
+        return quando(1, h or 12)
+    if re.search(r"\b(?:hoje|hj)\b", t) or h is not None:
+        return quando(0, h or 18)
+    return None
+
+
+def pedido_em_tarefa(texto, de):
+    """'@Lucas consegue revisar o PR #14 hoje?' -> 'Revisar o PR #14 hoje'."""
+    t = re.sub(r"<@\w+>|@[A-ZÀ-Ý][\wÀ-ÿ]+(?: [A-ZÀ-Ý][\wÀ-ÿ]+)?", " ", texto or "")
+    m = re.search(r"\b(?:consegue|conseguem|pode|podem|poderia|podia|voc[êe]|vc)\b\s+(.+?)(?:[?.!\n]|$)", t, re.I)
+    resto = (m.group(1) if m else "").strip()
+    resto = re.sub(r"^(?:me|te|nos|consegue|pode)\s+", "", resto, flags=re.I).strip()
+    pal = resto.split()
+    if len(pal) < 2:
+        return f"Responder {de.split(' ')[0]}: {(texto or '').strip()[:80]}"
+    pal[0] = _INFINITIVO.get(pal[0].lower(), pal[0].lower())
+    return " ".join(pal)[:1].upper() + " ".join(pal)[1:]
+
+
+def caderno():
+    r = ler_prompt(prompt)
+    todas = r["ctx"] + r["novas"]
+    conv = r["conversa"].lower()
+    eu = r["eu"]
+    # tarefa da equipe: a Bia está na equipe E aparece na conversa (escreveu ou foi citada)
+    bia = next((x for x in r["equipe"] if primeiro(x) == "bia"), None)
+    if bia and not any(primeiro(x["de"]) == "bia" or re.search(r"\bbia\b", x["texto"], re.I) for x in todas):
+        bia = None
+    if "aurora" in conv or ("sales" not in conv and "aurora" in prompt.lower()):
+        base = {"titulo": "Migração do GitBook da Aurora",
+                "resumo": "A migração trava na sexta. Rui pediu que você revise a seção de onboarding até quinta 17h (bloqueia o deploy) e a Ana quer o link quando terminar.",
+                "me_envolve": True, "pendente_resposta": True,
+                "pergunta": "Rui: consegue revisar a seção de onboarding até quinta 17h?", "prioridade": "alta",
+                "assunto": "Migração do GitBook da Aurora: o deploy é na sexta às 10h e a revisão do onboarding bloqueia o deploy."}
+        minhas = [{"texto": "Revisar a seção de onboarding", "dono": "eu", "tipo": "pediram", "prazo": quando(1, 17),
+                   "bloqueante": True, "para": "Rui Campos"},
+                  {"texto": "Mandar o link da revisão para a Ana", "dono": "eu", "tipo": "pediram", "prazo": None,
+                   "bloqueante": False, "para": "Ana Prado"}]
+        pedi = {"texto": "Revisar o PR #12", "dono": "Rui Campos", "tipo": "pedi", "prazo": None,
+                "bloqueante": False, "para": None}
+        dela = {"texto": "Recolocar os diagramas que sumiram na importação", "tipo": "equipe", "prazo": quando(0, 18),
+                "bloqueante": True, "para": "Rui Campos"}
+        decisoes = ["Deploy da migração na sexta às 10h", "A revisão do onboarding é bloqueante para o deploy"]
+    elif "sales" in conv or "db/23" in prompt.lower():
+        base = {"titulo": "Fase 8 do dashboard",
+                "resumo": "A Bia subiu a fase 8; falta rodar o db/23 antes das 18h para a página de budget abrir.",
+                "me_envolve": True, "pendente_resposta": True,
+                "pergunta": "Bia: você consegue rodar o db/23 hoje, antes das 18h?", "prioridade": "alta",
+                "assunto": "Fase 8 do dashboard de vendas: falta rodar o db/23 para a página de budget abrir."}
+        minhas = [{"texto": "Rodar o db/23", "dono": "eu", "tipo": "pediram", "prazo": quando(0, 18),
+                   "bloqueante": True, "para": "Bia Nunes"}]
+        pedi = {"texto": "Rodar o db/23 se eu não conseguir até as 18h", "dono": "Rui Campos", "tipo": "pedi",
+                "prazo": quando(0, 18), "bloqueante": False, "para": None}
+        dela = {"texto": "Validar a página de budget depois do db/23", "tipo": "equipe", "prazo": quando(0, 18),
+                "bloqueante": False, "para": None}
+        decisoes = ["Fase 8 do dashboard publicada; falta rodar o db/23", "O Rui roda o db/23 se você não puder"]
+    else:
+        base = {"titulo": "Orçamento do GitBook",
+                "resumo": "A Ana pediu o orçamento do GitBook até amanhã e mandou a planilha do cliente.",
+                "me_envolve": True, "pendente_resposta": False, "pergunta": None, "prioridade": "media",
+                "assunto": "Orçamento do GitBook pedido pela Ana, com a planilha que o cliente mandou."}
+        minhas = [{"texto": "Mandar o orçamento do GitBook para a Ana", "dono": "eu", "tipo": "prometi",
+                   "prazo": quando(1, 12), "bloqueante": False, "para": "Ana Prado"}]
+        pedi = {"texto": "Confirmar o escopo do orçamento com o cliente", "dono": "Ana Prado", "tipo": "pedi",
+                "prazo": None, "bloqueante": False, "para": None}
+        dela = {"texto": "Mandar o relatório de horas de novembro para o Rui", "tipo": "equipe",
+                "prazo": quando(1, 17), "bloqueante": False, "para": "Rui Campos"}
+        decisoes = ["Orçamento do GitBook vai para a Ana até amanhã", "A planilha do cliente é a base do orçamento"]
+
+    out = {**base, "tarefas_novas": [], "tarefas_concluidas": [], "tarefas_alteradas": [], "decisoes_novas": []}
+    if r["vazio"] or r["zero"]:
+        out["decisoes_novas"] = [{"texto": d, "msg": melhor(d, todas)} for d in decisoes]
+    if r["vazio"]:
+        novas = minhas + [pedi] + ([{**dela, "dono": bia}] if bia else [])
+        out["tarefas_novas"] = [{**t, "msg": melhor(t["texto"], todas)} for t in novas]
+        responder(out)
+    if r["zero"]:
+        responder(out)        # "Reler do zero": refaz assunto e decisões; as tarefas ficam como estão
+
+    # leituras seguintes: só o que as mensagens novas mudaram
+    extra = []
+    abertas = list(r["abertas"])
+    usadas = set()
+    for x in r["novas"]:
+        if not _FEITO.search(x["texto"]):
+            continue
+        usadas.add(x["n"])
+        def nota(t):
+            s = len(palavras(t["texto"]) & palavras(x["texto"]))
+            dono = eu if t["dono"] == "eu" else t["dono"]
+            return s + (0.5 if primeiro(dono) == primeiro(x["de"]) else 0)
+        cands = sorted(((nota(t), -t["id"], t) for t in abertas), key=lambda c: c[:2], reverse=True)
+        if cands and cands[0][0] > 0:
+            t = cands[0][2]
+            abertas.remove(t)
+            out["tarefas_concluidas"].append({"id": t["id"], "msg": x["n"]})
+            extra.append(f"{x['de'].split(' ')[0]} avisou que já fez: {t['texto'].lower()}.")
+    ja = [t["texto"] for t in r["abertas"] + r["feitas"]]
+    for x in r["novas"]:
+        if x["n"] in usadas or primeiro(x["de"]) == primeiro(eu) or not pede_a_mim(x["texto"], eu):
+            continue
+        txt = pedido_em_tarefa(x["texto"], x["de"])
+        if any(parecida(txt, j) for j in ja):
+            continue
+        out["tarefas_novas"].append({"texto": txt, "dono": "eu", "tipo": "pediram", "prazo": prazo_do(x["texto"]),
+                                     "bloqueante": False, "para": x["de"], "msg": x["n"]})
+        out.update(pendente_resposta=True, pergunta=f"{x['de'].split(' ')[0]}: {x['texto'].strip()[:140]}",
+                   prioridade="alta", me_envolve=True)
+        extra.append(f"{x['de'].split(' ')[0]} pediu: {txt[:1].lower() + txt[1:]}.")
+        break
+    if extra:
+        out["resumo"] = base["resumo"] + " " + " ".join(extra)
+    responder(out)
+
+
+# ---------------------------------------------------------------------------
+# resumo de uma pessoa da equipe (modo líder), texto livre
+# ---------------------------------------------------------------------------
+def pessoa():
+    nome = prompt.strip().splitlines()[0][len("Pessoa:"):].strip()
+    nome = re.split(r"[.(—\n]", nome)[0].strip() or "?"
+    p = primeiro(nome)
+    if p == "bia":
+        return ("- Prometeu mandar o relatório de horas de novembro para o Rui amanhã até as 17h\n"
+                "- Esperam dela: o Rui pediu para ver os diagramas que sumiram na importação e ela ainda não respondeu\n"
+                "- Ela espera do Rui: se a meta de dezembro já inclui os dois contratos novos\n"
+                "- Entregou na semana: o hotfix do login no staging e a fase 8 do dashboard\n"
+                "- Agora: em reunião (status do Slack)")
+    if p == "rui":
+        return ("- Atualizou as metas de dezembro na planilha de forecast\n"
+                "- Esperam dele: a Bia perguntou se a meta de dezembro já inclui os dois contratos novos\n"
+                "- Ele espera da Bia os diagramas que sumiram na importação\n"
+                "- Cobrou de você o acesso ao staging para subir o hotfix\n"
+                "- Marcou a planning de amanhã às 10h")
+    return (f"- {nome}: nenhuma promessa com prazo nas conversas que você vê\n"
+            f"- Ninguém está esperando por {nome.split(' ')[0]} agora\n"
+            "- Semana tranquila no Slack")
+
+
+if schema and "guia" in props:
     out = {"guia": "Escreve curto e direto, quase sempre em minúsculas, sem ponto final.\n"
                    "Quebra a resposta em duas linhas quando dá um prazo (\"consigo sim\" / \"te mando até 17h blz?\").\n"
                    "Usa \"blz\", \"show\", \"tmj\", \"sem stress\" e 👍 / 🙏 com a equipe; com cliente, em inglês, fica mais formal.",
@@ -26,6 +310,8 @@ if schema and "guia" in schema.get("properties", {}):
            "exemplos": [1, 2, 3]}
     print(json.dumps({"type": "result", "result": "", "structured_output": out}))
     sys.exit(0)
+elif tipo == "caderno":
+    caderno()
 elif schema:
     p = prompt.lower()
     if "aurora" in p:
@@ -49,7 +335,9 @@ elif schema:
     sys.exit(0)
 else:
     s = system.lower() + prompt.lower()
-    if "resuma" in prompt.lower():
+    if tipo == "pessoa":
+        texto = pessoa()
+    elif "resuma" in prompt.lower():
         texto = "- Migração do GitBook da Aurora trava na sexta\n- Rui quer a revisão do onboarding até quinta 17h (bloqueia o deploy)\n- O PR #12 do importador já foi aprovado\n- Esperam de você: a revisão e o link para a Ana"
     elif "inglês" in s or "english" in s:
         texto = "sure! I'll review the onboarding section by Thursday 5pm and send you the link 👍"

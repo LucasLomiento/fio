@@ -159,7 +159,9 @@ class Store:
             c["last_ts"] = max(float(c.get("last_ts") or 0), float(last_ts))
             if novas:
                 tem = set(c.get("pendentes") or [])
-                c["pendentes"] = (list(c.get("pendentes") or []) + [m["ts"] for m in novas if m["ts"] not in tem])[-400:]
+                guardadas = {m["ts"] for m in c.get("mensagens") or []}
+                c["pendentes"] = [t for t in list(c.get("pendentes") or []) + [m["ts"] for m in novas if m["ts"] not in tem]
+                                  if t in guardadas]
                 c["novas"] = len(c["pendentes"])
 
     def atualizar_conversa(self, k: str, last_ts: float, analise: dict | None, novas: int):

@@ -70,11 +70,55 @@ mouse explica o que cada coisa faz. Não precisa decorar atalho.
 - **Sem o Slack conectado:** um aviso com *Abrir o Slack pelo Fio* aparece no
   início e no chat; nada se perde, o envio só volta quando reconectar.
 
-O Claude Haiku lê cada novidade das conversas **acompanhadas** (rápido e barato);
-as perguntas, as respostas e as reescritas usam o Sonnet, e só quando você clica
-(`FIO_MODELO`, `FIO_MODELO_CHAT`). *Precisa de você*, *Você prometeu* e *Esperando
-dos outros* não usam o Claude: saem da busca do Slack e de leituras curtas das
-conversas (no máximo 8 a cada ~2 min, com cache).
+## Quando o Claude lê (e quanto gasta)
+
+O Claude Haiku (o modelo mais leve) lê as conversas **acompanhadas**; perguntas,
+respostas, reescritas e resumos de pessoa usam o Sonnet, e só quando você clica
+(`FIO_MODELO`, `FIO_MODELO_CHAT`).
+
+- **Ritmo:** o Fio olha o Slack a cada ~20 s com uma consulta só e traz as
+  mensagens novas sem gastar Claude. O Claude só lê uma conversa quando ela
+  **acalma** (3 min sem mensagem e já passaram 10 min desde a última leitura);
+  numa DM ou quando te marcam, basta 1 min de calma; se a conversa não acalma,
+  ele lê assim mesmo depois de 20 min. Só mensagens suas não disparam leitura.
+  O painel do Claude mostra quantas mensagens estão esperando e até quando.
+- **Caderno da conversa:** em vez de reler tudo, o Claude recebe o caderno (do
+  que se trata, decisões e tarefas numeradas, com quem faz, prazo e a mensagem
+  de onde saiu), umas 8 mensagens já lidas e as novas, e devolve só o que
+  mudou. O tamanho de cada leitura não cresce com a idade da conversa. Uma
+  tarefa só sai da lista quando você marca ou quando o Claude aponta a
+  mensagem que mostra que foi feita (*Concluídas pelo Claude*, com *Desfazer*).
+  *Reler do zero* refaz o resumo e as decisões quando algo parecer errado.
+- *Precisa de você*, *Você prometeu*, *Esperando dos outros* e o modo líder não
+  usam o Claude: saem da busca do Slack e de leituras curtas das conversas.
+- Em *Ajustes* dá para o Claude só ler quando você clicar em *Ler agora*.
+
+## Modo líder
+
+Para quem lidera uma equipe (ligue em *Ajustes*). A lateral ganha **Minha
+equipe**: arraste uma pessoa para lá (do nome numa mensagem ou da lista de
+mensagens diretas) ou use o **+**. Para cada pessoa, sem gastar Claude:
+
+- o status do Slack agora (em reunião, almoço) e se está online;
+- as **entregas** dela: tarefas que o Claude registrou nas conversas
+  acompanhadas, por prazo (atrasadas, hoje, amanhã, semana);
+- o que ela **prometeu** com prazo, o que **pedem a ela** sem resposta e o que
+  **ela espera** de alguém (onde está travada);
+- a agenda de hoje, se a agenda dela estiver no seu Thunderbird (o Fio liga o
+  calendário à pessoa pelo e-mail ou pelo nome); no painel *Hoje*, filtros
+  *Eu · Equipe · pessoa*;
+- **Resumo da semana** (Claude, só por clique).
+
+O Fio só vê o que você vê no Slack: os canais em que você está, nunca as
+mensagens diretas dela com outras pessoas.
+
+## Extras
+
+- **Buscar em todas as mensagens** do Slack sem sair do Fio.
+- **Agendar envio** (o mesmo "agendar mensagem" do Slack; só texto).
+- **Respostas prontas**: guarde um texto e use com um clique.
+- **Me lembre se ninguém responder**: numa mensagem sua, escolha quando; se
+  ninguém tiver respondido até lá, o Fio avisa.
 
 ## Como funciona
 
@@ -100,8 +144,8 @@ Por essa porta o Fio:
    threads dele, porque no Slack quase tudo acontece em thread;
 2. aceita o **link** de uma mensagem (⋯ → Copiar link) colado na busca de
    *Acompanhar*;
-3. a cada ~20 s, lê as novidades das conversas acompanhadas **pela sua própria
-   sessão autenticada** e manda o texto para o Claude resumir.
+3. a cada ~20 s, olha as novidades das conversas acompanhadas **pela sua própria
+   sessão autenticada** e, no ritmo descrito acima, manda o texto para o Claude.
 
 O **token do Slack nunca sai da página** — o Fio recebe só o texto das
 mensagens, que é o que o Claude precisa ler. As reuniões vêm do mesmo lugar que
@@ -168,7 +212,10 @@ seletores (`window.__FIO._alvo(el)` mostra o que ele entende de um elemento).
 | `fio/pagejs/agent.js` | roda dentro do Slack: botão, menu, leitura pela sessão |
 | `fio/bridge.py` | a ponte: lê o Slack, chama o Claude, guarda e avisa |
 | `fio/pendencias.py` | quem espera você, promessas e prazos no texto, esperando dos outros (sem Claude) |
-| `fio/claude.py` | `claude -p` com JSON Schema (resumo, tarefas, resposta) |
+| `fio/claude.py` | `claude -p` com JSON Schema (caderno, resposta, resumos) |
+| `fio/caderno.py` | o caderno de cada conversa: aplica o que o Claude devolve, tarefas com número |
+| `fio/extras.py` | busca, agendar envio, respostas prontas, "me lembre se ninguém responder" |
+| `docs/caderno-ritmo-lider.md` | o contrato entre a ponte e a janela (ritmo, caderno, modo líder, extras) |
 | `fio/calendario.py` | reuniões de hoje (via o script do relógio do Omarchy) |
 | `fio/store.py` | estado em `~/.local/share/fio/state.json` |
 | `fio/tema.py` | cores e fontes lidas do Zed (a cara do Crew) |

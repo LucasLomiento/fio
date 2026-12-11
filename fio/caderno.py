@@ -31,13 +31,31 @@ _VAZIAS = set("a o as os um uma de da do das dos e em no na nos nas para pra pro
 
 
 def palavras(texto: str) -> set:
-    return {w for w in re.findall(r"\w+", (texto or "").lower()) if len(w) > 2 and w not in _VAZIAS}
+    # siglas e números contam ("PR #12", "db/23"): são o que diferencia uma tarefa da outra
+    return {w for w in re.findall(r"\w+", (texto or "").lower())
+            if w not in _VAZIAS and (len(w) > 1 or w.isdigit())}
 
 
 def parecidas(a: set, b: set) -> bool:
+    """Mesma tarefa com outras palavras? Números diferentes ("PR #12" e "PR #14") nunca são a mesma."""
     if not a or not b:
         return False
-    return len(a & b) / min(len(a), len(b)) >= 0.6
+    na, nb = {w for w in a if w.isdigit()}, {w for w in b if w.isdigit()}
+    if na and nb and na != nb:
+        return False
+    comuns = len(a & b)
+    menor = min(len(a), len(b))
+    return comuns >= min(2, menor) and comuns / menor >= 0.6
+
+
+def _tipo_para(dono: str, tipo: str) -> str:
+    """O tipo combina com quem faz: suas tarefas são pediram/prometi/minha; de outra pessoa, pedi/equipe."""
+    tipo = tipo or "minha"
+    if dono == "eu":
+        return tipo if tipo in TIPOS_MEUS else ("pediram" if tipo == "pedi" else "minha")
+    if tipo in TIPOS_MEUS:
+        return "pedi" if tipo == "pediram" else "equipe"
+    return tipo if tipo in ("pedi", "equipe") else "equipe"
 
 
 def novo() -> dict:
@@ -136,7 +154,7 @@ def resolver_dono(nome: str, nomes: dict, me_id: Optional[str], me_nome: str) ->
     if nl in nomes:
         return nomes[nl][0], nomes[nl][1]
     primeiro = nl.split()[0]
-    cands = {v for kk, v in nomes.items() if kk.split()[0] == primeiro}
+    cands = {v for kk, v in nomes.items() if kk.strip() and kk.split()[0] == primeiro}
     if len(cands) == 1:
         nm, uid = next(iter(cands))
         return nm, uid
@@ -184,6 +202,8 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
         m = msg(x.get("msg"))
         if not t or t.get("status") != "aberta" or not m or m.get("ts") in (t.get("nao_por") or []):
             continue
+        if (t.get("origem") or {}).get("ts") and float(m["ts"]) < float(t["origem"]["ts"]):
+            continue   # uma mensagem de antes do pedido não prova que foi feito
         t["status"], t["feita_em"], t["prova"] = "feita", agora, _origem(m)
         res["concluidas"].append(t)
 
@@ -196,21 +216,27 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
         if x.get("prazo"):
             t["prazo"] = x["prazo"]
         if (x.get("dono") or "").strip():
+            antes = t.get("dono")
             t["dono"], t["dono_id"] = resolver_dono(x["dono"], nomes, me_id, me_nome)
+            if t["dono"] != antes:
+                # mudou de mão: "pedi" que virou seu é "pediram"; o que era seu e passou para alguém é "pedi"/"equipe"
+                t["tipo"] = _tipo_para(t["dono"], t.get("tipo"))
 
     # novas: sem repetir o que já está no caderno (aberto, ou feito há pouco), mesmo com outras palavras
     recentes = [t for t in tarefas if t.get("status") == "aberta" or agora - (t.get("feita_em") or 0) < 14 * 86400]
     for x in delta.get("tarefas_novas") or []:
         txt = (x.get("texto") or "").strip()
         w = palavras(txt)
-        if not w:
-            continue
+        if not any(len(p) > 2 for p in w):
+            continue   # "ok", "isso": não é tarefa
         dono, dono_id = resolver_dono(x.get("dono") or "eu", nomes, me_id, me_nome)
         tipo = x.get("tipo") or "minha"
         if dono == "eu" and tipo not in TIPOS_MEUS:
             tipo = "minha"
         if dono != "eu" and tipo in TIPOS_MEUS:
             tipo = "equipe"
+        if tipo not in TIPOS_MEUS + ("pedi", "equipe"):
+            tipo = _tipo_para(dono, tipo)
         if any(parecidas(w, palavras(t["texto"])) and (t.get("dono_id") or t.get("dono")) == (dono_id or dono)
                for t in recentes):
             continue

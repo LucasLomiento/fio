@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Teste de ponta a ponta da ponte (sem a janela): ritmo, caderno e modo líder.
+
+Sobe o Slack de mentira + Chromium sem tela (via teste/fotos.sh, em portas próprias), usa o
+Claude de mentira (não gasta o plano) e roda os ciclos da ponte de verdade, com os tempos do
+ritmo encurtados (FIO_RITMO_ESCALA). Confere quantas vezes o Claude foi chamado e o que ficou
+guardado.
+
+    python3 teste/ponta.py            # sai com 0 se tudo passou
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+AQUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FAKE, PORT, TELA = 8801, 9301, ":169"
+DIR = tempfile.mkdtemp(prefix="fio-ponta-")
+LOG = os.path.join(DIR, "claude.log")
+ESCALA = 0.02   # calma 3,6 s · espaço 12 s · teto 24 s · urgente 1,2 s
+
+os.environ.update({
+    "PATH": os.path.join(AQUI, "teste", "claude-falso") + os.pathsep + os.environ["PATH"],
+    "FIO_SEM_AVISO": "1", "FIO_SLACK_PORT": str(PORT), "XDG_DATA_HOME": os.path.join(DIR, "data"),
+    "FIO_RITMO_ESCALA": str(ESCALA), "FAKE_CLAUDE_LOG": LOG, "FIO_CADENCIA": "2",
+})
+sys.path.insert(0, AQUI)
+
+AMB = dict(os.environ, FOTOS=os.path.join(DIR, "fotos"), FAKE=str(FAKE), PORT=str(PORT), TELA=TELA,
+           APPID="io.writechoice.fio.ponta")
+falhas: list[str] = []
+
+
+def ok(nome: str, cond: bool, extra: str = ""):
+    print(("ok    " if cond else "FALHOU") + f"  {nome}" + (f"  ({extra})" if extra else ""))
+    if not cond:
+        falhas.append(nome)
+
+
+def chamadas() -> list[dict]:
+    try:
+        with open(LOG, encoding="utf-8") as f:
+            return [json.loads(x) for x in f if x.strip()]
+    except OSError:
+        return []
+
+
+def injetar(channel: str, user: str, text: str, thread_ts: str | None = None) -> str:
+    body = json.dumps({"channel": channel, "user": user, "text": text, "thread_ts": thread_ts}).encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{FAKE}/_injetar", data=body,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=5) as r:
+        return json.loads(r.read()).get("ts")
+
+
+def main() -> int:
+    subprocess.run([os.path.join(AQUI, "teste", "fotos.sh"), "preparar"], env=AMB, check=True,
+                   stdout=subprocess.DEVNULL)
+    try:
+        return rodar()
+    finally:
+        subprocess.run([os.path.join(AQUI, "teste", "fotos.sh"), "parar"], env=AMB)
+
+
+def rodar() -> int:
+    from fio.bridge import Bridge
+    from fio.store import Store
+
+    store = Store()
+    b = Bridge(store, on_change=lambda: None)
+    b.emit = lambda *a: None
+
+    # 1) as 3 conversas marcadas no Slack falso entram e o Claude monta o caderno de cada uma
+    for _ in range(3):
+        b.ciclo()
+    seg = store.data["seguidas"]
+    ok("3 conversas acompanhadas", len(seg) == 3, ", ".join(seg))
+    cads = [c for c in seg.values() if c.get("caderno")]
+    ok("cada conversa tem caderno", len(cads) == 3)
+    leituras = [x for x in chamadas() if x.get("tipo") == "caderno"]
+    ok("uma leitura do Claude por conversa", len(leituras) == 3, f"{len(leituras)} leituras")
+    tarefas = [t for c in seg.values() for t in (c.get("analise") or {}).get("tarefas") or []]
+    ok("tarefas com número fixo", bool(tarefas) and all(isinstance(t.get("id"), int) for t in tarefas),
+       f"{len(tarefas)} tarefas")
+    ok("tarefas com a mensagem de origem", any(t.get("origem") for t in tarefas))
+
+    # 2) ciclos sem novidade: o Claude não é chamado
+    antes = len(chamadas())
+    for _ in range(3):
+        b.ciclo()
+    ok("sem novidade, sem Claude", len(chamadas()) == antes)
+
+    # 3) uma mensagem nova: espera a conversa acalmar e o espaço entre leituras, e lê UMA vez
+    k = next(k for k in seg if k.startswith("C0SALES"))
+    th_sales = seg[k].get("thread_ts")   # o Slack falso marca a thread da "fase 8"
+    injetar("C0SALES", "U0RUI01", "pessoal, a reunião de amanhã mudou para as 10h", th_sales)
+    b.ciclo()
+    c = seg[k]
+    ok("mensagem nova fica pendente", len(c.get("pendentes") or []) >= 1, str(c.get("pendentes")))
+    ok("não lê na hora (conversa acabou de mexer)", len([x for x in chamadas() if x.get("tipo") == "caderno"]) == 3,
+       str((c.get("ritmo") or {}).get("motivo")))
+    fim = time.time() + 40
+    while time.time() < fim and c.get("pendentes"):
+        time.sleep(1)
+        b.ciclo()
+    ok("leu depois de acalmar", not c.get("pendentes"))
+    ok("só uma leitura a mais", len([x for x in chamadas() if x.get("tipo") == "caderno"]) == 4)
+
+    # 4) rajada de mensagens: nenhuma leitura durante a rajada, uma só depois
+    kp = next(k for k in seg if k.startswith("C0AURO1"))
+    cp = seg[kp]
+    base = len([x for x in chamadas() if x.get("tipo") == "caderno"])
+    for i in range(8):
+        injetar("C0AURO1", "U0ANA01" if i % 2 else "U0RUI01", f"discussão rápida, ponto {i + 1}")
+        b.ciclo()
+        time.sleep(0.3)
+    durante = len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base
+    ok("nenhuma leitura no meio da rajada", durante == 0, f"{durante} leituras")
+    fim = time.time() + 45
+    while time.time() < fim and cp.get("pendentes"):
+        time.sleep(1)
+        b.ciclo()
+    depois = len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base
+    ok("uma leitura para a rajada inteira", depois == 1, f"{depois} leituras")
+
+    # 5) quem tinha a tarefa diz que fez: o Claude conclui com a mensagem que prova; dá para desfazer
+    abertas = [t for t in cp["caderno"]["tarefas"] if t["status"] == "aberta"]
+    alvo = next((t for t in abertas if t.get("dono_id") == "U0RUI01" or t.get("dono") == "Rui Campos"), None)
+    if alvo:
+        ts = injetar("C0AURO1", "U0RUI01", f"feito: {alvo['texto'].lower()}, pode conferir")
+        fim = time.time() + 45
+        b.ciclo()
+        while time.time() < fim and cp.get("pendentes"):
+            time.sleep(1)
+            b.ciclo()
+        t = next(x for x in cp["caderno"]["tarefas"] if x["id"] == alvo["id"])
+        ok("tarefa concluída com a mensagem que prova", t["status"] == "feita" and (t.get("prova") or {}).get("ts") == ts,
+           f"{t['texto']}: {t.get('status')}")
+        if t["status"] == "feita":
+            b.reabrir_tarefa(kp, t["id"])
+            ok("desfazer reabre a tarefa", t["status"] == "aberta" and ts in (t.get("nao_por") or []))
+            ok("visão atualizada ao desfazer", any(x.get("o_que") == t["texto"] or x.get("texto") == t["texto"]
+                                                   for x in (cp["analise"].get("aguardando_de") or [])
+                                                   + (cp["analise"].get("tarefas") or [])))
+    else:
+        ok("havia uma tarefa do Rui para concluir", False, str([(t["texto"], t.get("dono")) for t in abertas]))
+
+    # 6) leitura automática desligada: só marca, não chama o Claude
+    store.set_config({"claude_auto": False})
+    base = len(chamadas())
+    injetar("C0SALES", "U0BIA01", "alguém viu o deploy de hoje?", th_sales)
+    fim = time.time() + 30
+    while time.time() < fim and not c.get("analise_pendente"):
+        time.sleep(1)
+        b.ciclo()
+    ok("sem leitura automática: fica esperando o clique", bool(c.get("analise_pendente")) and len(chamadas()) == base)
+    store.set_config({"claude_auto": True})
+
+    # 7) modo líder: dados da Bia sem Claude, e o resumo por clique
+    store.set_config({"modo_lider": True})
+    store.equipe_add("U0BIA01", "Bia Nunes", None)
+    base = len(chamadas())
+    b._atualizar_equipe()
+    d = (store.data.get("equipe_dados") or {}).get("U0BIA01") or {}
+    ok("modo líder: status da pessoa", bool((d.get("info") or {}).get("status")), (d.get("info") or {}).get("status", ""))
+    ok("modo líder: promessas dela", len(d.get("promessas") or []) >= 1, str(len(d.get("promessas") or [])))
+    ok("modo líder: esperam dela", len(d.get("esperam") or []) >= 1, str(len(d.get("esperam") or [])))
+    ok("modo líder: ela espera de alguém", len(d.get("espera") or []) >= 1, str(len(d.get("espera") or [])))
+    ok("modo líder: sem Claude", len(chamadas()) == base)
+    b.resumo_pessoa("U0BIA01")
+    d = store.data["equipe_dados"]["U0BIA01"]
+    ok("resumo da semana por clique", bool((d.get("resumo") or {}).get("texto")))
+    snap = store.snapshot()
+    ok("cache da varredura fica fora da janela", "equipe_cache" not in snap)
+
+    print(f"\n{len(falhas)} falha(s)" if falhas else "\ntudo certo")
+    return 1 if falhas else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

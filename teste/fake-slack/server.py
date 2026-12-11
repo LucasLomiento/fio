@@ -6,9 +6,19 @@ Serve uma página que imita a estrutura do cliente web do Slack (o
 e responde às chamadas `/api/*` que o leitor do Fio usa, com dados de roteiro.
 
 Rodar:  python3 server.py [porta]   (padrão 8777)
+
+Para os testes:
+  POST /_injetar  {"channel": "C0SALES", "user": "U0RUI01", "text": "...", "thread_ts": null}
+                  alguém escreve AGORA (na thread, se thread_ts); devolve {ok, ts}. O client.counts
+                  passa a mostrar a conversa como não lida (e com menção, se marcar você ou for DM).
+  GET  /_enviadas o que o Fio mandou (mensagens, reações, edições, agendadas que saíram).
 """
+import itertools
 import json
+import math
+import re
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs
@@ -23,6 +33,31 @@ USERS = {
     "U0RUI01": {"id": "U0RUI01", "name": "rui", "real_name": "Rui Campos"},
     "U0BIA01": {"id": "U0BIA01", "name": "bia", "real_name": "Bia Nunes"},
 }
+# perfil do Slack (users.info / users.list): e-mail, cargo e status ("Em reunião" até tal hora)
+PERFIS = {
+    "U0ME001": {"display_name": "lucas", "email": "lucas@exemplo.com", "title": "Desenvolvedor"},
+    "U0ANA01": {"display_name": "ana", "email": "ana@exemplo.com", "title": "Gerente de projetos",
+                "status_text": "Almoço", "status_emoji": ":fork_and_knife:"},
+    "U0RUI01": {"display_name": "rui", "email": "rui@exemplo.com", "title": "Engenheiro de software"},
+    "U0BIA01": {"display_name": "bia", "email": "bia@exemplo.com", "title": "Analista de dados",
+                "status_text": "Em reunião", "status_emoji": ":calendar:", "status_expiration": "1h"},
+}
+PRESENCA = {"U0ME001": "active", "U0ANA01": "active", "U0RUI01": "away", "U0BIA01": "active"}
+
+
+def usuario(uid):
+    """O usuário como o Slack devolve em users.info: perfil completo, fuso e status."""
+    u = USERS[uid]
+    pf = PERFIS.get(uid, {})
+    ate = 0
+    if pf.get("status_expiration") == "1h":
+        # "até daqui a ~1 h", contado da subida do servidor e empurrado de hora em hora (nunca vence no teste)
+        ate = int(NOW + 3600 * (int((time.time() - NOW) // 3600) + 1))
+    perfil = {"real_name": u["real_name"], "display_name": pf.get("display_name", u["name"]),
+              "email": pf.get("email"), "title": pf.get("title", ""), "status_text": pf.get("status_text", ""),
+              "status_emoji": pf.get("status_emoji", ""), "status_expiration": ate, "image_72": None}
+    return {**u, "profile": perfil, "deleted": False, "is_bot": False, "tz": "America/Sao_Paulo",
+            "tz_label": "Horário de Brasília", "tz_offset": -10800}
 CHANNELS = {
     "C0AURO1": {"id": "C0AURO1", "name": "proj-aurora", "is_member": True},
     "C0SALES": {"id": "C0SALES", "name": "sales-system", "is_member": True},
@@ -214,7 +249,43 @@ _msg_com("D0ANA01", -150, "U0ANA01", "segue a planilha do orçamento que o clien
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx")])
 for ch in HISTORY:
     HISTORY[ch].sort(key=lambda x: float(x["ts"]))
-USERS["U0ANA01"]["profile"] = {"display_name": "ana"}
+
+
+# ---- modo líder: o dia da Bia e do Rui, nos canais que você também vê --------------------------
+def _com_thread(ch, off, user, text, respostas=()):
+    """Uma mensagem no canal e a thread dela (respostas: [(off, user, text)])."""
+    pai = m(off, user, text, ch)
+    HISTORY.setdefault(ch, []).append(pai)
+    if respostas:
+        reps = [m(o, u, t, ch, thread=off) for o, u, t in respostas]
+        THREADS[(ch, pai["ts"])] = reps
+        pai.update(thread_ts=pai["ts"], reply_count=len(reps), latest_reply=reps[-1]["ts"])
+    return pai
+
+
+# o Rui pediu à Bia numa thread e ela não respondeu depois (esperam dela)
+_com_thread("C0AURO1", -6 * 3600, "U0BIA01", "Terminei a importação das páginas de referência da API no GitBook.", [
+    (-5 * 3600, "U0RUI01", "<@U0BIA01> os diagramas sumiram em umas 4 páginas da importação, consegue ver isso hoje? "
+                           "sem eles o cliente não aprova"),
+])
+# a Bia perguntou ao Rui numa thread, há mais de 1 h, e ninguém respondeu (ela espera dele)
+_com_thread("C0SALES", -4 * 3600, "U0RUI01", "Atualizei as metas de dezembro na planilha de forecast.", [
+    (-3.5 * 3600, "U0BIA01", "<@U0RUI01> a meta de dezembro já inclui os dois contratos novos?"),
+])
+# a Bia promete com prazo, nas palavras dela
+_com_thread("C0GERAL", -3 * 3600, "U0RUI01",
+            "<@U0BIA01> consegue me passar o relatório de horas de novembro? preciso pra fechar a fatura", [
+    (-2.8 * 3600, "U0BIA01", "consigo sim, te mando o relatório de horas amanhã até as 17h"),
+])
+# um pedido de ontem que a Bia já entregou ("subi o hotfix, pode testar")
+_com_thread("C0GERAL", -29 * 3600, "U0RUI01",
+            "<@U0BIA01> o login do staging tá dando erro 500 depois do deploy, consegue subir um hotfix?", [
+    (-28.5 * 3600, "U0BIA01", "deixa comigo"),
+    (-26 * 3600, "U0BIA01", "subi o hotfix, pode testar"),
+    (-25.5 * 3600, "U0RUI01", "testei aqui, funcionou 👍"),
+])
+for ch in HISTORY:
+    HISTORY[ch].sort(key=lambda x: float(x["ts"]))
 EMOJIS = {"partyparrot": f"http://127.0.0.1:{PORT}/files/parrot.png", "shipit": "alias:rocket"}
 SECOES = [
     {"channel_section_id": "S0PROJ", "name": "Projetos", "type": "standard", "emoji": "rocket",
@@ -245,6 +316,123 @@ def achar_msg(ch, ts):
 
 
 ENVIADAS = []  # o que o Fio mandou (o teste confere)
+NAO_LIDAS = set()      # conversas com mensagem injetada que você ainda não marcou como lida
+MENCOES_EXTRA = {}     # menções a você injetadas, por conversa (somam no client.counts)
+AGENDADAS = []         # chat.scheduleMessage: [{id, channel, post_at, text, thread_ts, date_created}]
+_SEQ_AGENDADA = itertools.count(1)
+TRAVA = threading.Lock()   # o servidor atende em paralelo; os dados são mexidos um pedido por vez
+
+
+def na_thread(ch, pts, x):
+    """Põe a resposta x na thread (pts) e atualiza o pai como o Slack (reply_count/latest_reply).
+    Thread nova (pai sem respostas) também vale. Devolve False se o pai não existe."""
+    pai = next((p for p in HISTORY.get(ch, []) if p["ts"] == pts), None)
+    if pai is None:
+        return False
+    reps = THREADS.setdefault((ch, pts), [])
+    reps.append(x)
+    pai.update(thread_ts=pts, reply_count=len(reps), latest_reply=x["ts"])
+    return True
+
+
+def ts_novo(ch):
+    """Agora, mas sempre depois da última mensagem da conversa (o ts é a chave da mensagem)."""
+    todas = HISTORY.get(ch, []) + [x for (c, _), r in THREADS.items() if c == ch for x in r]
+    t = max([time.time()] + [float(x["ts"]) + 0.00001 for x in todas])
+    return t - NOW
+
+
+def entregar_agendadas():
+    """Manda as mensagens agendadas cuja hora chegou (como você, na conversa/thread delas)."""
+    agora = time.time()
+    for a in [a for a in AGENDADAS if a["post_at"] <= agora]:
+        AGENDADAS.remove(a)
+        ch, th = a["channel"], a.get("thread_ts")
+        x = m(ts_novo(ch), "U0ME001", a["text"], ch)
+        if th:
+            x["thread_ts"] = th
+            na_thread(ch, th, x)
+        else:
+            HISTORY.setdefault(ch, []).append(x)
+        ENVIADAS.append({"channel": ch, "thread_ts": th, "text": a["text"], "agendada": a["id"]})
+
+
+def injetar(dados):
+    """POST /_injetar {channel, user, text, thread_ts?}: alguém escreve agora (testes do ritmo)."""
+    ch, u, txt, th = dados.get("channel"), dados.get("user"), dados.get("text"), dados.get("thread_ts")
+    if ch not in CHANNELS:
+        return {"ok": False, "error": "channel_not_found"}
+    if u not in USERS:
+        return {"ok": False, "error": "user_not_found"}
+    if not isinstance(txt, str) or not txt:
+        return {"ok": False, "error": "no_text"}
+    x = m(ts_novo(ch), u, txt, ch)
+    if th:
+        th = f"{float(th):.6f}"
+        x["thread_ts"] = th
+        if not na_thread(ch, th, x):
+            return {"ok": False, "error": "thread_not_found"}
+    else:
+        HISTORY.setdefault(ch, []).append(x)
+    if u != "U0ME001":
+        NAO_LIDAS.add(ch)
+        if "<@U0ME001>" in txt or ch.startswith("D"):
+            MENCOES_EXTRA[ch] = MENCOES_EXTRA.get(ch, 0) + 1
+    return {"ok": True, "ts": x["ts"], "channel": ch, "thread_ts": th or None}
+
+
+def buscar(form):
+    """search.messages como o Slack: `from:<@U…>` (de qualquer pessoa; `from:me` = você), `<@U…>` (quem foi
+    marcado), palavras soltas (no texto) e `in:`/`after:`… ignorados. Sem nada disso: as menções a você.
+    Mais nova primeiro, com paginação (count/page) e o canal descrito por canal_busca()."""
+    q = form.get("query", "") or ""
+    de = None
+    mf = re.search(r"\bfrom:\s*(\S+)", q)
+    if mf:
+        alvo = mf.group(1)
+        mu = re.match(r"<@([A-Z0-9]+)(?:\|[^>]*)?>", alvo)
+        if mu:
+            de = mu.group(1)
+        elif alvo.lower() in ("me", "@me"):
+            de = "U0ME001"
+        else:
+            nome = alvo.lstrip("@").lower()
+            de = next((u["id"] for u in USERS.values()
+                       if nome in (u["name"], u["real_name"].lower(), u["real_name"].split()[0].lower())), "?")
+        q = q.replace(mf.group(0), " ")
+    marcados = re.findall(r"<@([A-Z0-9]+)(?:\|[^>]*)?>", q)
+    q = re.sub(r"<@[A-Z0-9]+(?:\|[^>]*)?>", " ", q)
+    termos = [t.lower() for t in q.split() if ":" not in t]
+    if not de and not marcados and not termos:
+        marcados = ["U0ME001"]     # como antes: a busca sem filtro devolve as suas menções
+    todas = [(ch, x) for ch, msgs in HISTORY.items() for x in msgs] + \
+            [(ch, x) for (ch, _), reps in THREADS.items() for x in reps]
+    achadas = []
+    for ch, x in todas:
+        if x.get("subtype") in ("channel_join", "channel_leave"):
+            continue
+        txt = x.get("text") or ""
+        if de and x.get("user") != de:
+            continue
+        if any(f"<@{u}>" not in txt for u in marcados):
+            continue
+        if any(t not in txt.lower() for t in termos):
+            continue
+        pl = f"http://127.0.0.1:{PORT}/archives/{ch}/p{x['ts'].replace('.', '')}"
+        if x.get("thread_ts") and x["thread_ts"] != x["ts"]:
+            pl += f"?thread_ts={x['thread_ts']}&cid={ch}"
+        achadas.append({**x, "channel": canal_busca(ch), "permalink": pl})
+    achadas.sort(key=lambda x: float(x["ts"]), reverse=form.get("sort_dir", "desc") != "asc")
+    try:
+        count = max(1, min(100, int(form.get("count") or 20)))
+        page = max(1, int(form.get("page") or 1))
+    except ValueError:
+        count, page = 20, 1
+    total = len(achadas)
+    pages = max(1, math.ceil(total / count))
+    return {"ok": True, "query": form.get("query", ""),
+            "messages": {"matches": achadas[(page - 1) * count:page * count], "total": total,
+                         "paging": {"count": count, "total": total, "page": page, "pages": pages}}}
 
 
 class H(BaseHTTPRequestHandler):
@@ -272,7 +460,9 @@ class H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(dados)))
             self.end_headers(); self.wfile.write(dados); return
         if self.path == "/" or self.path.startswith("/ssb") or self.path.startswith("/client"):
-            self._send(PAGE, "text/html; charset=utf-8")
+            with TRAVA:
+                html = pagina()
+            self._send(html, "text/html; charset=utf-8")
         else:
             self.send_response(404)
             self.end_headers()
@@ -286,11 +476,22 @@ class H(BaseHTTPRequestHandler):
                 SUBIDOS[fid]["bytes"] = dados
             return self._send("OK - " + str(len(dados)), "text/plain")
         raw = self.rfile.read(n).decode()
+        if self.path.split("?")[0] == "/_injetar":
+            try:
+                dados = json.loads(raw or "{}")
+            except ValueError:
+                return self._send({"ok": False, "error": "invalid_json"})
+            with TRAVA:
+                res = injetar(dados if isinstance(dados, dict) else {})
+            return self._send(res)
         form = {k: v[0] for k, v in parse_qs(raw).items()}
         path = self.path.split("?")[0]
-        self._send(self.api(path, form))
+        with TRAVA:
+            res = self.api(path, form)
+        self._send(res)
 
     def api(self, path, form):
+        entregar_agendadas()
         if path == "/api/conversations.history":
             ch = form.get("channel", "")
             o = str(form.get("oldest", "") or "")
@@ -318,8 +519,8 @@ class H(BaseHTTPRequestHandler):
             def ult(ch):
                 todas = HISTORY.get(ch, []) + [x for (c, _), r in THREADS.items() if c == ch for x in r]
                 return max((x["ts"] for x in todas), key=float) if todas else "0"
-            lista = [{"id": ch, "latest": ult(ch), "has_unreads": ch in ("C0SALES", "D0ANA01"),
-                      "mention_count": 1 if ch == "D0ANA01" else 0} for ch in CHANNELS]
+            lista = [{"id": ch, "latest": ult(ch), "has_unreads": ch in ("C0SALES", "D0ANA01") or ch in NAO_LIDAS,
+                      "mention_count": (1 if ch == "D0ANA01" else 0) + MENCOES_EXTRA.get(ch, 0)} for ch in CHANNELS]
             return {"ok": True, "channels": [x for x in lista if x["id"][0] == "C"],
                     "ims": [x for x in lista if x["id"][0] == "D"],
                     "mpims": [x for x in lista if x["id"][0] == "G"], "threads": {}}
@@ -331,12 +532,7 @@ class H(BaseHTTPRequestHandler):
                   thread=(float(th) - NOW) if th else None)
             if th:
                 x["thread_ts"] = th
-            if th:
-                for (tch, pts), reps in THREADS.items():
-                    if tch == ch and pts == th:
-                        reps.append(x)
-                        pai = next(p for p in HISTORY[ch] if p["ts"] == pts)
-                        pai["reply_count"] = len(reps); pai["latest_reply"] = x["ts"]
+                na_thread(ch, th, x)
             else:
                 HISTORY.setdefault(ch, []).append(x)
             ENVIADAS.append({"channel": ch, "thread_ts": th, "text": x["text"]})
@@ -344,8 +540,7 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/users.channelSections.list":
             return {"ok": True, "channel_sections": SECOES}
         if path == "/api/users.list":
-            membros = [{"id": u["id"], "name": u["name"], "real_name": u["real_name"],
-                        "profile": {"display_name": u["name"], "real_name": u["real_name"]}} for u in USERS.values()]
+            membros = [usuario(uid) for uid in USERS]
             membros.append({"id": "U0BOT01", "name": "github", "is_bot": True, "profile": {}})
             return {"ok": True, "members": membros, "response_metadata": {"next_cursor": ""}}
         if path == "/api/emoji.list":
@@ -386,6 +581,8 @@ class H(BaseHTTPRequestHandler):
             return {"ok": True}
         if path == "/api/conversations.mark":
             LIDO[form.get("channel", "")] = form.get("ts", "")
+            NAO_LIDAS.discard(form.get("channel", ""))
+            MENCOES_EXTRA.pop(form.get("channel", ""), None)
             return {"ok": True}
         if path == "/api/files.getUploadURLExternal":
             fid = f"F0UP{len(SUBIDOS) + 1:03d}"
@@ -406,9 +603,7 @@ class H(BaseHTTPRequestHandler):
             x["files"] = files
             if th:
                 x["thread_ts"] = th
-                for (tch, pts), reps in THREADS.items():
-                    if tch == ch and pts == th:
-                        reps.append(x)
+                na_thread(ch, th, x)
             else:
                 HISTORY.setdefault(ch, []).append(x)
             ENVIADAS.append({"channel": ch, "thread_ts": th, "text": x["text"],
@@ -419,44 +614,58 @@ class H(BaseHTTPRequestHandler):
             ch = {**CHANNELS.get(cid, {}), **INFO.get(cid, {}), "last_read": LIDO.get(cid, f"{NOW - 60:.6f}")}
             return {"ok": True, "channel": ch}
         if path == "/api/users.info":
-            u = USERS.get(form.get("user", ""))
-            return {"ok": bool(u), "user": u} if u else {"ok": False, "error": "user_not_found"}
+            uid = form.get("user", "")
+            return {"ok": True, "user": usuario(uid)} if uid in USERS else {"ok": False, "error": "user_not_found"}
+        if path == "/api/users.getPresence":
+            uid = form.get("user", "") or "U0ME001"
+            if uid not in USERS:
+                return {"ok": False, "error": "user_not_found"}
+            pr = PRESENCA.get(uid, "away")
+            return {"ok": True, "presence": pr, "online": pr == "active", "auto_away": False,
+                    "manual_away": False, "connection_count": 1 if pr == "active" else 0}
         if path == "/api/conversations.list":
             return {"ok": True, "channels": list(CHANNELS.values())}
-        if path == "/api/search.messages" and form.get("query", "").startswith("from:"):
-            todas = [(ch, x) for ch, msgs in HISTORY.items() for x in msgs] + \
-                    [(ch, x) for (ch, _), reps in THREADS.items() for x in reps]
-            mine = sorted([(ch, x) for ch, x in todas if x["user"] == "U0ME001"], key=lambda p: -float(p[1]["ts"]))
-            matches = []
-            for ch, x in mine:
-                canal = canal_busca(ch)
-                pl = f"http://127.0.0.1:{PORT}/archives/{ch}/p{x['ts'].replace('.', '')}"
-                if x.get("thread_ts") and x["thread_ts"] != x["ts"]:
-                    pl += f"?thread_ts={x['thread_ts']}&cid={ch}"
-                matches.append({**x, "channel": canal, "permalink": pl})
-            return {"ok": True, "messages": {"matches": matches, "total": len(matches),
-                                             "paging": {"pages": 1, "page": 1}}}
         if path == "/api/search.messages":
-            # devolve as mensagens que mencionam <@U0ME001>
-            matches = []
-            todas = [(ch, x) for ch, msgs in HISTORY.items() for x in msgs] + \
-                    [(ch, x) for (ch, _), reps in THREADS.items() for x in reps]
-            for ch, x in todas:
-                if "<@U0ME001>" in x["text"]:
-                    canal = canal_busca(ch)
-                    pl = f"http://127.0.0.1:{PORT}/archives/{ch}/p{x['ts'].replace('.', '')}"
-                    if x.get("thread_ts") and x["thread_ts"] != x["ts"]:
-                        pl += f"?thread_ts={x['thread_ts']}&cid={ch}"
-                    matches.append({**x, "channel": canal, "permalink": pl})
-            matches.sort(key=lambda x: float(x["ts"]), reverse=True)
-            return {"ok": True, "messages": {"matches": matches, "total": len(matches)}}
+            return buscar(form)
+        if path == "/api/chat.scheduleMessage":
+            ch, txt = form.get("channel", ""), form.get("text", "")
+            try:
+                quando = int(float(form.get("post_at", "")))
+            except ValueError:
+                return {"ok": False, "error": "invalid_time"}
+            if ch not in CHANNELS:
+                return {"ok": False, "error": "channel_not_found"}
+            if not txt:
+                return {"ok": False, "error": "no_text"}
+            if quando <= time.time():
+                return {"ok": False, "error": "time_in_past"}
+            a = {"id": f"Q0AGENDA{next(_SEQ_AGENDADA):04d}",
+                 "channel": ch, "post_at": quando, "text": txt, "thread_ts": form.get("thread_ts") or None,
+                 "date_created": int(time.time())}
+            AGENDADAS.append(a)
+            return {"ok": True, "channel": ch, "scheduled_message_id": a["id"], "post_at": quando,
+                    "message": {"text": txt, "type": "message", "user": "U0ME001"}}
+        if path == "/api/chat.scheduledMessages.list":
+            ch = form.get("channel")
+            itens = [{"id": a["id"], "channel_id": a["channel"], "post_at": a["post_at"], "text": a["text"],
+                      "date_created": a["date_created"], **({"thread_ts": a["thread_ts"]} if a["thread_ts"] else {})}
+                     for a in sorted(AGENDADAS, key=lambda a: a["post_at"]) if not ch or a["channel"] == ch]
+            return {"ok": True, "scheduled_messages": itens, "response_metadata": {"next_cursor": ""}}
+        if path == "/api/chat.deleteScheduledMessage":
+            a = next((a for a in AGENDADAS if a["id"] == form.get("scheduled_message_id")
+                      and a["channel"] == form.get("channel")), None)
+            if not a:
+                return {"ok": False, "error": "invalid_scheduled_message_id"}
+            AGENDADAS.remove(a)
+            return {"ok": True}
         if path == "/api/chat.getPermalink":
             ch = form.get("channel", ""); ts = form.get("message_ts", "")
             return {"ok": True, "permalink": f"http://127.0.0.1:{PORT}/archives/{ch}/p{ts.replace('.', '')}"}
         return {"ok": False, "error": "unknown_method", "method": path}
 
 
-PAGE = """<!doctype html><html><head><meta charset=utf-8><title>Slack (fake)</title>
+def pagina():
+    return """<!doctype html><html><head><meta charset=utf-8><title>Slack (fake)</title>
 <style>body{font:14px system-ui;background:#1a1d21;color:#d1d2d3;margin:0}
 .p-workspace__primary_view_body{padding:16px}
 [data-qa=message_container]{padding:8px 16px;position:relative;min-height:36px}
