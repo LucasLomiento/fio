@@ -245,6 +245,102 @@ def analisar_conversa(me_nome: str, canal: str, anteriores: list[dict], novas: l
     return res or {"_erro": "sem resposta"}
 
 
+_TAREFA_NOVA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "texto": {"type": "string", "description": "a tarefa, curta, começando por verbo"},
+        "dono": {"type": "string", "description": "quem faz: 'eu' para o dono do Fio, senão o nome da pessoa como aparece nas mensagens"},
+        "tipo": {"type": "string", "enum": ["pediram", "prometi", "minha", "pedi", "equipe"]},
+        "prazo": {"type": ["string", "null"], "description": "ISO absoluto (YYYY-MM-DD ou YYYY-MM-DDTHH:MM) ou null"},
+        "bloqueante": {"type": "boolean"},
+        "para": {"type": ["string", "null"], "description": "quem espera por isso (nome) ou null"},
+        "msg": {"type": ["integer", "null"], "description": "número (#) da mensagem de onde a tarefa saiu"},
+    },
+    "required": ["texto", "dono", "tipo", "prazo", "bloqueante", "para", "msg"],
+}
+
+_CADERNO_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "titulo": {"type": "string", "description": "assunto da conversa em até 6 palavras, sem nome de canal"},
+        "resumo": {"type": "string", "description": "2 a 3 frases: como a conversa está AGORA (o que há de novo e o que falta)"},
+        "assunto": {"type": "string", "description": "do que se trata a conversa, em até 5 linhas curtas; devolva o do caderno se nada mudou"},
+        "me_envolve": {"type": "boolean"},
+        "pendente_resposta": {"type": "boolean"},
+        "pergunta": {"type": ["string", "null"], "description": "o pedido principal que espera resposta dele, ou null"},
+        "prioridade": {"type": "string", "enum": ["alta", "media", "baixa"]},
+        "tarefas_novas": {"type": "array", "items": _TAREFA_NOVA},
+        "tarefas_concluidas": {
+            "type": "array",
+            "items": {"type": "object", "additionalProperties": False,
+                      "properties": {"id": {"type": "integer"}, "msg": {"type": "integer"}},
+                      "required": ["id", "msg"]},
+        },
+        "tarefas_alteradas": {
+            "type": "array",
+            "items": {"type": "object", "additionalProperties": False,
+                      "properties": {"id": {"type": "integer"}, "texto": {"type": ["string", "null"]},
+                                     "prazo": {"type": ["string", "null"]}, "dono": {"type": ["string", "null"]}},
+                      "required": ["id", "texto", "prazo", "dono"]},
+        },
+        "decisoes_novas": {
+            "type": "array",
+            "items": {"type": "object", "additionalProperties": False,
+                      "properties": {"texto": {"type": "string"}, "msg": {"type": ["integer", "null"]}},
+                      "required": ["texto", "msg"]},
+        },
+    },
+    "required": ["titulo", "resumo", "assunto", "me_envolve", "pendente_resposta", "pergunta", "prioridade",
+                 "tarefas_novas", "tarefas_concluidas", "tarefas_alteradas", "decisoes_novas"],
+}
+
+
+def ler_conversa(me_nome: str, canal: str, caderno_txt: str, contexto_txt: str, novas_txt: str,
+                 equipe: list[str], primeira: bool = False) -> dict:
+    """Lê as novidades de uma conversa acompanhada a partir do caderno dela e devolve só o que mudou."""
+    quem = f"Registre as tarefas de {me_nome} (tipo pediram, prometi ou minha; dono 'eu') e o que {me_nome} pediu a alguém e ainda não veio (tipo pedi; dono = a pessoa)"
+    if equipe:
+        quem += (f", e também as tarefas das pessoas da equipe dele ({', '.join(equipe)}): tipo equipe, dono = a pessoa"
+                 ". Ignore tarefas entre outras pessoas.")
+    else:
+        quem += ". Ignore tarefas entre outras pessoas."
+    system = _sistema(me_nome, escrever=False) + (
+        " Você mantém o CADERNO de uma conversa do Slack: do que se trata, decisões e tarefas numeradas (T1, T2…)."
+        " Leia as mensagens NOVAS e devolva SÓ o que mudou. "
+        + quem +
+        " tarefas_novas: só o que ainda não está no caderno (aberto ou feito), nem com outras palavras; msg = o número"
+        " (#) da mensagem de onde saiu. tarefas_concluidas: só quando uma mensagem mostra que foi feita ou cancelada"
+        " ('subi', 'feito', 'pode esquecer'); msg = o número dessa mensagem; na dúvida, não conclua."
+        " tarefas_alteradas: prazo, responsável ou texto que mudou (null no que não mudou)."
+        " decisoes_novas: o que foi combinado, curto. Prazos: converta 'quinta 17h', 'amanhã' para ISO absoluto a partir"
+        " da data de cada mensagem. pendente_resposta: true só se alguém claramente espera resposta de "
+        f"{me_nome} e ele não respondeu depois. resumo: o estado atual, juntando o caderno e as novas."
+        + (" É a PRIMEIRA leitura: registre só as tarefas que continuam abertas no fim da conversa." if primeira else "")
+    )
+    partes = [f"Conversa: {canal}.", "CADERNO:\n" + caderno_txt]
+    if equipe:
+        partes.append(f"Pessoas da equipe de {me_nome}: {', '.join(equipe)}.")
+    if contexto_txt:
+        partes.append("Mensagens já lidas (contexto):\n" + contexto_txt)
+    partes.append("Mensagens NOVAS:\n" + (novas_txt or "(nenhuma)"))
+    res = _run(system, "\n\n".join(partes), _CADERNO_SCHEMA)
+    return res or {"_erro": "sem resposta"}
+
+
+def resumo_pessoa(me_nome: str, nome: str, mensagens_txt: str, entregas_txt: str) -> dict:
+    """Clique em "Resumo da semana" de alguém da equipe. Devolve {"texto"} ou {"_erro"}."""
+    system = _sistema(me_nome, escrever=False) + (
+        f" {me_nome} lidera uma equipe e quer saber como está {nome}. Use só o que está abaixo. Responda em tópicos"
+        " curtos começando com '- ': no que a pessoa trabalhou, o que entregou, o que está atrasado ou travado (e por"
+        " quem ela espera), e o que pedem a ela sem resposta. Sem julgamento pessoal; fatos e prazos."
+    )
+    prompt = "\n\n".join([f"Pessoa: {nome}.", "Entregas e promessas registradas:\n" + (entregas_txt or "(nenhuma)"),
+                           "Mensagens dela nos últimos dias (canais que você vê):\n" + (mensagens_txt or "(nenhuma)")])
+    return _run(system, prompt, None, modelo=MODELO_CHAT) or {"_erro": "sem resposta"}
+
+
 def perguntar(me_nome: str, canal: str, mensagens: list[dict], analise: Optional[dict],
               historico: list[dict], pergunta: str) -> dict:
     """Pergunta livre sobre uma conversa. Devolve {"texto"} ou {"_erro"}."""

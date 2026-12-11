@@ -53,6 +53,7 @@ def reunioes_hoje() -> list[dict]:
             "ordem": ordem,
             "url": e.get("url"),
             "urlLabel": e.get("urlLabel"),
+            "agenda": e.get("calendarName"),   # de qual calendário (modo líder: a agenda de alguém da equipe)
         })
     out.sort(key=lambda x: x["ordem"])
     return out

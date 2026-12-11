@@ -40,6 +40,9 @@ _VAZIO = {
     "rascunhos": {},   # chave de pendência -> {texto, do_claude}  (responder sem acompanhar)
     "secoes": [],      # as seções da barra lateral do seu Slack [{id,nome,tipo,emoji,ids[]}]
     "favoritos": [],   # conversas fixadas no Fio (ids)
+    "equipe": [],      # modo líder: [{id, nome, avatar}]
+    "equipe_dados": {},  # id -> {info, promessas, esperam, espera, ultima, msgs_hoje, resumo, atualizado}
+    "equipe_cache": {},  # id -> o que a varredura da pessoa já leu (não vai para a janela)
     "config": {},      # preferências (ver CONFIG_PADRAO)
     "slack_ok": False,
     "ultimo_ciclo": 0,
@@ -56,6 +59,7 @@ CONFIG_PADRAO = {
     "estilo_auto": True,     # aprende o seu jeito de escrever sozinho na primeira vez (as boas-vindas perguntam)
     "texto": "normal",       # normal | grande
     "expediente": [9, 18],   # para as janelas livres da linha do dia
+    "modo_lider": False,     # acompanhar as entregas das pessoas da sua equipe
 }
 
 
@@ -84,6 +88,7 @@ class Store:
                 c.setdefault("chat", [])
                 c.setdefault("rascunho", None)
                 c.setdefault("lido_ts", 0)
+                c.setdefault("pendentes", [])
             self.data = d
         except (OSError, ValueError):
             pass
@@ -116,7 +121,7 @@ class Store:
                 "channel": channel, "thread_ts": thread_ts, "name": name, "titulo": titulo,
                 "last_ts": 0, "analise": None, "atualizado": 0, "novas": 0,
                 "mensagens": [], "chat": [], "rascunho": None, "lido_ts": 0,
-                "adicionado": time.time(),
+                "adicionado": time.time(), "pendentes": [], "caderno": None, "lido_claude_em": 0,
             }
             self.evento(f"Acompanhando {name}" + (" (thread)" if thread_ts else ""), k)
             self.save()
@@ -140,6 +145,18 @@ class Store:
             if novas:
                 c["mensagens"] = sorted(c["mensagens"] + novas, key=lambda m: float(m["ts"]))[-MAX_MSGS:]
             return novas
+
+    def coletou(self, k: str, last_ts: float, novas: list[dict]):
+        """Mensagens novas que o Claude ainda não leu (o ritmo decide quando ele lê)."""
+        with self._lock:
+            c = self.data["seguidas"].get(k)
+            if not c:
+                return
+            c["last_ts"] = max(float(c.get("last_ts") or 0), float(last_ts))
+            if novas:
+                tem = set(c.get("pendentes") or [])
+                c["pendentes"] = (list(c.get("pendentes") or []) + [m["ts"] for m in novas if m["ts"] not in tem])[-400:]
+                c["novas"] = len(c["pendentes"])
 
     def atualizar_conversa(self, k: str, last_ts: float, analise: dict | None, novas: int):
         with self._lock:
@@ -323,10 +340,47 @@ class Store:
             self.data["favoritos"] = f
             self.save()
 
+    # ---- modo líder ----
+    def equipe(self) -> list[dict]:
+        with self._lock:
+            return list(self.data.get("equipe") or [])
+
+    def equipe_add(self, uid: str, nome: str, avatar: str | None = None) -> bool:
+        with self._lock:
+            eq = self.data.setdefault("equipe", [])
+            if not uid or any(p["id"] == uid for p in eq):
+                return False
+            eq.append({"id": uid, "nome": nome or uid, "avatar": avatar})
+            self.evento(f"{nome or uid} entrou na sua equipe no Fio")
+            self.save()
+            return True
+
+    def equipe_remover(self, uid: str):
+        with self._lock:
+            self.data["equipe"] = [p for p in self.data.get("equipe") or [] if p["id"] != uid]
+            self.data.setdefault("equipe_dados", {}).pop(uid, None)
+            self.data.setdefault("equipe_cache", {}).pop(uid, None)
+            self.save()
+
+    def set_equipe_dados(self, uid: str, dados: dict):
+        with self._lock:
+            if not any(p["id"] == uid for p in self.data.get("equipe") or []):
+                return
+            velho = self.data.setdefault("equipe_dados", {}).get(uid) or {}
+            if "resumo" not in dados and velho.get("resumo"):
+                dados["resumo"] = velho["resumo"]
+            self.data["equipe_dados"][uid] = dados
+            # nome e foto atualizados na lista
+            info = dados.get("info") or {}
+            for p in self.data["equipe"]:
+                if p["id"] == uid:
+                    p["nome"] = info.get("nome") or p["nome"]
+                    p["avatar"] = info.get("avatar") or p.get("avatar")
+
     def snapshot(self) -> dict:
         with self._lock:
             self._dia()
-            d = {k: v for k, v in self.data.items() if k != "pend_cache"}
+            d = {k: v for k, v in self.data.items() if k not in ("pend_cache", "equipe_cache")}
             d["config"] = {**CONFIG_PADRAO, **(self.data.get("config") or {})}
             return json.loads(json.dumps(d))
 

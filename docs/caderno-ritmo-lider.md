@@ -1,0 +1,86 @@
+# Ritmo, caderno e modo líder (dez/2026)
+
+Pedido do Lucas (dono do Fio) em 10/12/2026: o Claude não pode ler a cada mensagem
+(gasta o limite do plano), o resumo tem que se manter bom sem reler a conversa toda,
+e líderes querem acompanhar as entregas da equipe. Este arquivo é o contrato entre
+a ponte (Python) e a janela (ui/js).
+
+## 1. Ritmo: quando o Claude lê
+
+- O Fio olha o Slack a cada ~20 s com UMA consulta (`window.__FIO.ultimas()`, a mesma
+  que a lateral do Slack usa) e só relê as conversas acompanhadas que mudaram (ou a cada
+  2 min, para pegar respostas em threads; 1 min para thread acompanhada). Sem Claude.
+- Mensagem nova vira "pendente" (`c.pendentes`: lista de ts ainda não lidos pelo Claude).
+- O Claude lê uma conversa quando há pendente de OUTRA pessoa e:
+  - **calma**: ninguém escreveu nos últimos 3 min e até ~2 msg/min nos últimos 5 min,
+    e já passaram 10 min desde a última leitura dela; ou
+  - **urgente** (DM ou te marcaram): 1 min de calma, sem esperar os 10 min; ou
+  - **teto**: a primeira pendente tem 20 min (conversa que não acalma lê assim mesmo).
+- Suas próprias mensagens não disparam leitura (vão junto na próxima).
+- No máximo 2 leituras por ciclo, menções/DM primeiro.
+- Leitura automática desligada (Ajustes): só marca `analise_pendente` e espera o clique.
+- Tempos multiplicados por `FIO_RITMO_ESCALA` (testes usam 0.05 ou menos).
+
+## 2. Caderno da conversa
+
+`D.seguidas[k].caderno`:
+
+```
+{assunto, decisoes:[{texto,data:'dd/mm',ts}], prox, atualizado, leituras,
+ tarefas:[{id, texto, dono:'eu'|'Nome', dono_id:'U…'|null,
+           tipo:'pediram'|'prometi'|'minha'|'pedi'|'equipe',
+           prazo:'YYYY-MM-DD'|'YYYY-MM-DDTHH:MM'|null, bloqueante, para,
+           status:'aberta'|'feita', criada, visto, feita_em,
+           origem:{ts,de,texto,permalink,thread_ts}|null,
+           prova:{ts,de,texto,permalink,thread_ts}|null,   # a mensagem que mostrou que foi feita
+           nao_por:[ts]}]}                                    # "desfazer": essa mensagem não conta
+```
+
+Tipos: `pediram` (pediram a você), `prometi` (você disse que faria), `minha` (sua, sem
+compromisso), `pedi` (você pediu a alguém: é o "você espera de outros"),
+`equipe` (tarefa de alguém da sua equipe, só com o modo líder).
+
+`D.seguidas[k].analise` continua existindo, agora derivado do caderno:
+
+```
+{titulo, resumo, me_envolve, pendente_resposta, pergunta, prioridade,
+ tarefas:[{id,texto,prazo,bloqueante,tipo,para,origem}],      # suas, abertas
+ aguardando_de:[{id,quem,quem_id,o_que,desde,prazo,origem}],   # tipo 'pedi', abertas
+ feitas:[{id,texto,dono,prova,feita_em}],                      # concluídas pelo Claude (com prova)
+ decisoes:[…últimas 6], assunto, permalink, ultima_msg, ultima_de}
+```
+
+Outros campos da conversa: `pendentes:[ts]`, `lido_claude_em`, `analise_pendente`,
+`ritmo: null | {n, motivo:'agitada'|'espaco'|'falhou', ate}` (n = mensagens de outros
+esperando o Claude; `ate` = quando ele lê no máximo).
+
+Chaves de "feito" (D.feitos): tarefa `tar:<k>:t<id>`, espera `ag:<k>:t<id>`
+(sem id, o antigo `hash(texto)`).
+
+Ações da janela:
+- `{action:'analisar_agora', chave}`: lê as pendentes agora.
+- `{action:'reler_zero', chave}`: refaz assunto e decisões lendo as últimas ~150
+  mensagens; as tarefas ficam (só fecham com prova).
+- `{action:'reabrir_tarefa', chave, id}`: desfaz uma conclusão do Claude.
+- `{action:'dispensar', key, desfazer}`: você marca/desmarca (já existia).
+
+## 3. Modo líder
+
+- `D.config.modo_lider` (padrão false). `D.equipe = [{id, nome, avatar}]`.
+- `D.equipe_dados[uid]` (atualizado a cada ~5 min, sem Claude):
+  ```
+  {info:{id,nome,avatar,email,cargo,status,status_emoji,status_ate,presenca:'active'|'away'|null},
+   atualizado,
+   promessas:[{key,texto,mensagem,prazo,label,channel,thread_ts,ts,permalink}],   # o que ela prometeu com prazo
+   esperam:[{key,tipo,channel,thread_ts,root,desde,ultima_ts,de,de_id,avatar,texto,n,pessoas,label,titulo,permalink}],  # pedem a ela, sem resposta
+   espera:[{key,tipo,channel,thread_ts,ts,texto,quem,label,permalink}],          # perguntas dela sem resposta
+   ultima:{ts,label,channel,texto}|null, msgs_hoje,
+   resumo:{texto,erro,t}|null}
+  ```
+- Entregas da pessoa = tarefas abertas dos cadernos com `dono_id == uid` (a janela calcula).
+- Agenda: `D.reunioes[i].pessoa` = uid quando o evento é da agenda de alguém da equipe
+  (calendário do Thunderbird com o e-mail ou o nome da pessoa), `null` = sua. `agenda` = nome
+  do calendário.
+- Ações: `{action:'equipe_add', id, nome, avatar}`, `{action:'equipe_remover', id}`,
+  `{action:'resumo_pessoa', id}` (Claude por clique; enquanto isso `D.ocupado['p:'+uid]='resumindo'`).
+- O Fio só vê o que você vê no Slack: canais em que você está; não as DMs dela com outras pessoas.

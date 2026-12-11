@@ -233,8 +233,36 @@ class FioApp(Gtk.Application):
                 self._agendar_push()
         # ---- preferências, favoritos, boas-vindas ----
         elif a == "config":
-            self.store.set_config(msg.get("mudancas") or {})
+            mud = msg.get("mudancas") or {}
+            self.store.set_config(mud)
+            if mud.get("modo_lider") and self.bridge:
+                self.bridge.pedir_equipe()
             self._push()
+        # ---- caderno da conversa ----
+        elif a == "reler_zero":
+            if self.bridge and msg.get("chave"):
+                self.bridge.reler_zero(msg["chave"])
+                self._agendar_push()
+        elif a == "reabrir_tarefa":
+            if self.bridge and msg.get("chave") and msg.get("id") is not None:
+                try:
+                    self.bridge.reabrir_tarefa(msg["chave"], int(msg["id"]))
+                except (TypeError, ValueError):
+                    pass
+                self._push()
+        # ---- modo líder ----
+        elif a == "equipe_add":
+            if msg.get("id") and self.store.equipe_add(msg["id"], msg.get("nome") or msg["id"], msg.get("avatar")):
+                if self.bridge:
+                    self.bridge.pedir_equipe(msg["id"])
+                self._push()
+        elif a == "equipe_remover":
+            if msg.get("id"):
+                self.store.equipe_remover(msg["id"])
+                self._push()
+        elif a == "resumo_pessoa":
+            if self.bridge and msg.get("id"):
+                _bg(self.bridge.resumo_pessoa, msg["id"])
         elif a == "favorito":
             if msg.get("id"):
                 self.store.favoritar(msg["id"], bool(msg.get("sim")))

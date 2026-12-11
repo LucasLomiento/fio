@@ -11,22 +11,25 @@ AQUI="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 cd "$AQUI"
 F="${FOTOS:?defina FOTOS=/uma/pasta}"
 mkdir -p "$F"
-PORT=9281
-TELA=":149"
+# portas e tela podem mudar para rodar dois ambientes ao mesmo tempo (ex.: FAKE=8791 PORT=9291 TELA=:159 APPID=io.writechoice.fio.print2)
+FAKE="${FAKE:-8781}"
+PORT="${PORT:-9281}"
+TELA="${TELA:-:149}"
+APPID="${APPID:-io.writechoice.fio.print}"
 
 app_env(){
   export PATH="$AQUI/teste/claude-falso:$PATH" FIO_SEM_AVISO=1 FIO_SLACK_PORT=$PORT FIO_CADENCIA=6 \
-    XDG_DATA_HOME="$F/data" FIO_APP_ID=io.writechoice.fio.print FIO_SIZE="${TAMANHO:-1440x900}" \
+    XDG_DATA_HOME="$F/data" FIO_APP_ID="$APPID" FIO_SIZE="${TAMANHO:-1440x900}" \
     GDK_BACKEND=x11 DISPLAY=$TELA FIO_DOWNLOADS="$F/downloads"
   unset WAYLAND_DISPLAY
 }
 
 case "${1:-}" in
 preparar)
-  python3 teste/fake-slack/server.py 8781 >"$F/fake.log" 2>&1 & echo $! >"$F/pids"
+  python3 teste/fake-slack/server.py "$FAKE" >"$F/fake.log" 2>&1 & echo $! >"$F/pids"
   sleep 1
   chromium --headless=new --no-sandbox --disable-gpu --remote-debugging-port=$PORT \
-    --user-data-dir="$F/chrome" "http://127.0.0.1:8781/" >"$F/chrome.log" 2>&1 & echo $! >>"$F/pids"
+    --user-data-dir="$F/chrome" "http://127.0.0.1:$FAKE/" >"$F/chrome.log" 2>&1 & echo $! >>"$F/pids"
   Xvfb $TELA -screen 0 1440x900x24 -nolisten tcp >/dev/null 2>&1 & echo $! >>"$F/pids"
   for i in $(seq 1 20); do curl -s http://127.0.0.1:$PORT/json/version >/dev/null && break; sleep 1; done
   python3 - "$PORT" <<'PY'

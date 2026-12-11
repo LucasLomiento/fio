@@ -16,7 +16,7 @@ from typing import Callable, Optional
 
 import datetime as dt
 
-from . import calendario, claude, pendencias
+from . import caderno, calendario, claude, pendencias
 from .cdp import CDP, CDPError
 from .chat import ChatMixin
 from .store import Store
@@ -32,17 +32,13 @@ _LINK = re.compile(r"<(https?://[^|>]+)(?:\|([^>]+))?>")
 _HTML = {"&amp;": "&", "&lt;": "<", "&gt;": ">"}
 
 
-_VAZIAS = set("a o as os um uma de da do das dos e em no na nos nas para pra pro por com que se ao à".split())
-
-
-def _palavras(texto: str) -> set:
-    return {w for w in re.findall(r"\w+", (texto or "").lower()) if len(w) > 2 and w not in _VAZIAS}
-
-
-def _parecidas(a: set, b: set) -> bool:
-    if not a or not b:
-        return False
-    return len(a & b) / min(len(a), len(b)) >= 0.6
+# ritmo (segundos; FIO_RITMO_ESCALA encurta tudo nos testes)
+RITMO_ESCALA = float(os.environ.get("FIO_RITMO_ESCALA", "1") or 1)
+CALMA = 180        # ninguém escreveu nesse tempo = conversa calma
+ESPACO = 600       # entre duas leituras da mesma conversa
+TETO = 1200        # a conversa não acalma: lê assim mesmo
+URGENTE = 60       # DM ou te marcaram: basta 1 min de calma
+LEITURAS_POR_CICLO = 2
 
 
 def _quando(prazo: str) -> str:
@@ -105,6 +101,11 @@ class Bridge(ChatMixin):
         self._aprendendo = False
         self._estilo_tentado = 0.0
         claude.definir_estilo(self.store.get_estilo())
+        self._lendo: set = set()               # conversas que o Claude está lendo agora
+        self._buscado: dict[str, float] = {}  # conversa acompanhada -> quando o Fio olhou por último
+        self._quer_equipe = True
+        self._equipe_so: set = set()           # só estas pessoas na próxima atualização (acabaram de entrar)
+        self._equipe_rodando = False
         self._con_lock = threading.RLock()     # uma conexão por vez (ciclo, chat e imagens disputam)
         self._init_chat()
 
@@ -444,7 +445,8 @@ class Bridge(ChatMixin):
                 self._focar(k)
             self._marcar(k, "lendo")
             try:
-                self._analisar_canal(k, primeira=True)
+                self._coletar(k)
+                self._ler(k, "primeira")
             finally:
                 self._marcar(k, None)
         return bool(k)
@@ -482,13 +484,12 @@ class Bridge(ChatMixin):
             except Exception:
                 pass
 
-        # 2) conversas já acompanhadas: há novidade?
-        for k in list(self.store.data["seguidas"].keys()):
-            try:
-                if self._analisar_canal(k):
-                    mudou = True
-            except Exception:
-                pass
+        # 2) conversas acompanhadas: traz o que é novo (sem Claude) e lê com o Claude quando o ritmo deixa
+        try:
+            if self._acompanhar():
+                mudou = True
+        except Exception:
+            pass
 
         # 3) menções a mim (a cada 3 ciclos)
         if self._ciclos % 3 == 0:
@@ -506,6 +507,14 @@ class Bridge(ChatMixin):
             self._quer_pendencias = False
             if self._atualizar_pendencias():
                 mudou = True
+
+        # 4d) modo líder: as pessoas da equipe (a cada ~5 min, ou logo que alguém entra), numa linha à parte
+        if (self.store.config().get("modo_lider") and self.store.equipe() and not self._equipe_rodando
+                and (self._quer_equipe or self._ciclos % max(1, int(300 / self._cadencia)) == 0)):
+            so, self._quer_equipe = (self._equipe_so or None), False
+            self._equipe_so = set()
+            self._equipe_rodando = True
+            threading.Thread(target=self._atualizar_equipe, args=(so,), daemon=True).start()
 
         # 4c) lembretes: promessa perto do prazo, item adiado que voltou
         try:
@@ -525,7 +534,7 @@ class Bridge(ChatMixin):
         # 6) reuniões de hoje (a cada ~10 min)
         if self._ciclos % max(1, int(600 / self._cadencia)) == 0:
             try:
-                self.store.set_reunioes(calendario.reunioes_hoje())
+                self.store.set_reunioes(self._donos_agenda(calendario.reunioes_hoje()))
                 mudou = True
             except Exception:
                 pass
@@ -546,90 +555,273 @@ class Bridge(ChatMixin):
             r += f" (uma thread: “{c.get('titulo') or '…'}”)"
         return r
 
+    # ---- ritmo: quando o Claude lê (ver docs/caderno-ritmo-lider.md) -------------------------
     def analisar_agora(self, k: str):
-        """Clique em "Ler agora com o Claude" (útil com a leitura automática desligada)."""
+        """Clique em "Ler agora": lê as pendentes já (ou monta o caderno, se ainda não tem)."""
         c = self.store.data["seguidas"].get(k)
-        if c:
-            # relê do começo: o Claude vê o contexto e as últimas como "agora"
-            c["mensagens"], c["last_ts"] = [], 0
-            self._marcar(k, "lendo")
-            threading.Thread(target=self._analisar_canal, args=(k, True, True), daemon=True).start()
+        if not c:
+            return
+        self._marcar(k, "lendo")
 
-    def _analisar_canal(self, k: str, primeira: bool = False, forcar: bool = False) -> bool:
+        def rodar():
+            try:
+                self._coletar(k)
+                if c.get("caderno") is None and not c.get("analise"):
+                    self._ler(k, "primeira")
+                else:
+                    self._ler(k, "novas", forcar=True)
+            finally:
+                self._marcar(k, None)
+                self.on_change()
+        threading.Thread(target=rodar, daemon=True).start()
+
+    def reler_zero(self, k: str):
+        """Refaz "do que se trata" e as decisões lendo as últimas mensagens; as tarefas ficam."""
+        if k not in self.store.data["seguidas"]:
+            return
+        self._marcar(k, "lendo")
+
+        def rodar():
+            try:
+                self._ler(k, "zero")
+            finally:
+                self._marcar(k, None)
+                self.on_change()
+        threading.Thread(target=rodar, daemon=True).start()
+
+    def reabrir_tarefa(self, k: str, tid) -> bool:
+        """Desfaz uma conclusão do Claude: a tarefa volta a abrir e aquela mensagem deixa de contar."""
+        c = self.store.data["seguidas"].get(k)
+        cad = (c or {}).get("caderno")
+        if not cad:
+            return False
+        for t in cad.get("tarefas", []):
+            if t.get("id") == tid and t.get("status") == "feita":
+                prova = (t.get("prova") or {}).get("ts")
+                if prova:
+                    t.setdefault("nao_por", []).append(prova)
+                t["status"], t["feita_em"], t["prova"] = "aberta", None, None
+                self._recalcular_visao(k)
+                self.store.evento(f"Reaberta: {t['texto'][:80]}", k)
+                self.store.save()
+                self.on_change()
+                return True
+        return False
+
+    def _recalcular_visao(self, k: str):
+        c = self.store.data["seguidas"].get(k)
+        if not c or not c.get("caderno"):
+            return
+        a = c.get("analise") or {}
+        base = {x: a.get(x) for x in ("titulo", "resumo", "me_envolve", "pendente_resposta", "pergunta",
+                                      "prioridade", "permalink", "ultima_msg", "ultima_de")}
+        c["analise"] = caderno.visao(c["caderno"], k, self._me.get("userId"), base)
+
+    def _coletar(self, k: str) -> int:
+        """Traz as mensagens novas de uma conversa acompanhada (sem Claude). Devolve quantas."""
+        c = self.store.data["seguidas"].get(k)
+        if not c:
+            return 0
+        ch = c.get("channel") or k.split(":")[0]
+        last = 0 if not c.get("mensagens") else (c.get("last_ts", 0) or 0)
+        try:
+            h = self._call(f"window.__FIO.history({json.dumps(ch)}, {json.dumps(str(last))}, "
+                           f"{json.dumps(c.get('thread_ts'))})", timeout=40)
+        except Exception:
+            return 0
+        self._buscado[k] = time.time()
+        if not h or not h.get("ok"):
+            return 0
+        msgs = self._preparar(h.get("messages", []))
+        if not msgs:
+            return 0
+        novas = self.store.juntar_mensagens(k, msgs)
+        self.store.coletou(k, max(float(m["ts"]) for m in msgs), novas)
+        return len(novas)
+
+    def _ritmo(self, c: dict, agora: float) -> dict:
+        """Decide se o Claude lê esta conversa agora (ver o topo de docs/caderno-ritmo-lider.md)."""
+        pend = set(c.get("pendentes") or [])
+        if not pend:
+            return {"ler": False, "n": 0}
+        msgs = c.get("mensagens") or []
+        outros = [m for m in msgs if m["ts"] in pend and not m.get("eu")]
+        if not outros:
+            return {"ler": False, "n": 0}
+        e = RITMO_ESCALA
+        ultimo = max(float(m["ts"]) for m in msgs)
+        quieto = agora - ultimo
+        taxa = sum(1 for m in msgs if float(m["ts"]) > agora - 300 * e) / 5
+        primeira = min(float(m["ts"]) for m in outros)
+        lido = float(c.get("lido_claude_em") or 0)
+        ch = c.get("channel") or ""
+        urgente = ch.startswith("D") or any(m.get("mencionaMe") for m in outros)
+        r = {"n": len(outros), "urgente": urgente, "primeira": primeira}
+        if agora - float(c.get("falhou_em") or 0) < 300 * e:
+            return {**r, "ler": False, "motivo": "falhou", "ate": float(c["falhou_em"]) + 300 * e}
+        if agora - primeira >= TETO * e:
+            return {**r, "ler": True, "motivo": "teto"}
+        if urgente and quieto >= URGENTE * e:
+            return {**r, "ler": True, "motivo": "urgente"}
+        calma = quieto >= CALMA * e and taxa <= 2
+        if calma and agora - lido >= ESPACO * e:
+            return {**r, "ler": True, "motivo": "calma"}
+        ate = min(primeira + TETO * e, max(ultimo + CALMA * e, lido + ESPACO * e))
+        if urgente:
+            ate = min(ate, ultimo + URGENTE * e)
+        return {**r, "ler": False, "motivo": "espaco" if calma else "agitada", "ate": ate}
+
+    def _acompanhar(self) -> bool:
+        """Passo 2 do ciclo: olha as conversas acompanhadas e chama o Claude só quando o ritmo deixa."""
+        seg = self.store.data["seguidas"]
+        if not seg:
+            return False
+        mudou = False
+        try:
+            r = self._call("window.__FIO.ultimas()", timeout=30) or {}
+            ultimas = r.get("ultimas") if r.get("ok") else None
+        except Exception:
+            ultimas = None
+        agora = time.time()
+        for k in list(seg.keys()):
+            c = seg.get(k)
+            if not c:
+                continue
+            ch = c.get("channel") or k.split(":")[0]
+            intervalo = 60 if c.get("thread_ts") else 120
+            mexeu = ultimas is None or float((ultimas or {}).get(ch) or 0) > float(c.get("last_ts") or 0) + 1e-6
+            if not c.get("mensagens") or mexeu or agora - self._buscado.get(k, 0) >= intervalo * min(1, RITMO_ESCALA * 4):
+                try:
+                    if self._coletar(k):
+                        mudou = True
+                except Exception:
+                    pass
+        auto = self.store.config().get("claude_auto", True)
+        agora = time.time()
+        fila = []
+        for k, c in list(seg.items()):
+            r = self._ritmo(c, agora)
+            novo = {"n": r["n"], "motivo": r.get("motivo"), "ate": r.get("ate")} if r["n"] and not r.get("ler") else None
+            if novo != c.get("ritmo"):
+                c["ritmo"] = novo
+                mudou = True
+            if not r["n"]:
+                continue
+            if not auto:
+                if not c.get("analise_pendente"):
+                    c["analise_pendente"] = True
+                    mudou = True
+                continue
+            if r.get("ler") and not self._marcado(k):
+                fila.append((0 if r.get("urgente") else 1, r.get("primeira", agora), k))
+        for _, _, k in sorted(fila)[:LEITURAS_POR_CICLO]:
+            try:
+                if self._ler(k, "novas"):
+                    mudou = True
+            except Exception:
+                pass
+        return mudou
+
+    def _nomes(self, msgs: list[dict]) -> dict:
+        """nome em minúsculas -> (nome, id do Slack): de quem fala na conversa, da equipe e do espaço."""
+        nomes: dict = {}
+        for u in (self._usuarios or []):
+            if u.get("nome"):
+                nomes.setdefault(u["nome"].lower(), (u["nome"], u["id"]))
+        for p in self.store.equipe():
+            nomes[p["nome"].lower()] = (p["nome"], p["id"])
+        for m in msgs:
+            if m.get("userName") and m.get("user"):
+                nomes[m["userName"].lower()] = (m["userName"], m["user"])
+        return nomes
+
+    def _ler(self, k: str, modo: str = "novas", forcar: bool = False) -> bool:
+        """Uma leitura do Claude. modo: novas (as pendentes) | primeira (monta o caderno) | zero (refaz).
+        Uma leitura por conversa de cada vez (o ciclo e o "Ler agora" podem coincidir)."""
+        with self._fila_lock:
+            if k in self._lendo:
+                return False
+            self._lendo.add(k)
+        try:
+            return self._ler_(k, modo, forcar)
+        finally:
+            with self._fila_lock:
+                self._lendo.discard(k)
+
+    def _ler_(self, k: str, modo: str, forcar: bool) -> bool:
         c = self.store.data["seguidas"].get(k)
         if not c:
             return False
-        ch = c.get("channel") or k.split(":")[0]
-        thread_ts = c.get("thread_ts")
-        last = c.get("last_ts", 0) or 0
-        if not c.get("mensagens"):
-            # conversa sem mensagens guardadas (nova, ou de uma versão antiga do Fio): lê do começo
-            last, primeira = 0, True
-        try:
-            h = self._call(f"window.__FIO.history({json.dumps(ch)}, {json.dumps(str(last))}, "
-                           f"{json.dumps(thread_ts)})", timeout=40)
-        except Exception:
-            return False
-        if not h or not h.get("ok"):
-            return False
-        msgs = self._preparar(h.get("messages", []))
-        if not msgs:
-            return False
-        antes = list(c.get("mensagens", []))
-        novas = self.store.juntar_mensagens(k, msgs)
-        if not novas:
-            self.store.atualizar_conversa(k, max(float(m["ts"]) for m in msgs), None, 0)
-            return False
-        if primeira and not antes:
-            # primeira leitura: o grosso vira contexto, as últimas são o "agora"
-            antes, novas = novas[:-15], novas[-15:]
-        if not forcar and not self.store.config().get("claude_auto", True):
-            # leitura automática desligada: guarda as mensagens e espera você pedir
+        if not forcar and modo != "zero" and not self.store.config().get("claude_auto", True):
             c["analise_pendente"] = True
-            self.store.atualizar_conversa(k, max(float(m["ts"]) for m in msgs), None, len(novas))
             return True
+        feitos = self.store.data.setdefault("feitos", {})
+        me_id, me_nome = self._me.get("userId"), self._nome()
+        cad = c.get("caderno")
+        if cad is None:
+            cad = caderno.migrar(c, k, feitos, js_hash, me_id)
+            if cad is None:
+                cad, modo = caderno.novo(), ("zero" if modo == "zero" else "primeira")
+        msgs = c.get("mensagens") or []
+        pend = set(c.get("pendentes") or [])
+        if modo in ("primeira", "zero"):
+            novas, contexto = msgs[-caderno.PRIMEIRA:], []
+        else:
+            novas = [m for m in msgs if m["ts"] in pend]
+            if not novas:
+                c["analise_pendente"] = False
+                return False
+            ini = float(novas[0]["ts"])
+            contexto = [m for m in msgs if m["ts"] not in pend and float(m["ts"]) < ini][-caderno.CONTEXTO:]
+        if not novas:
+            return False
+        ctx_txt, novas_txt, mapa = caderno.numerar(contexto, novas)
+        equipe = [p["nome"] for p in self.store.equipe()] if self.store.config().get("modo_lider") else []
         if not self._marcado(k):
             self._marcar(k, "lendo")
-        c["analise_pendente"] = False
-        c["analisado_ts"] = max(float(m["ts"]) for m in msgs)
-        analise = claude.analisar_conversa(self._nome(), self._rotulo(c), antes[-40:], novas)
-        self._marcar(k, None)
+        try:
+            delta = claude.ler_conversa(me_nome, self._rotulo(c), caderno.texto(cad, k, feitos, me_nome, zero=(modo == "zero")),
+                                        ctx_txt, novas_txt, equipe, primeira=(modo != "novas"))
+        finally:
+            if self.ocupado.get(k) == "lendo":
+                self._marcar(k, None)
+        agora = time.time()
         maxts = max(float(m["ts"]) for m in msgs)
-        if analise.get("_erro"):
-            self.store.evento(f"Claude não leu {c.get('name', k)}: {analise['_erro'][:80]}", k)
-            self.store.atualizar_conversa(k, maxts, None, len(novas))
+        if not isinstance(delta, dict) or delta.get("_erro"):
+            c["falhou_em"] = agora
+            erro = (delta or {}).get("_erro", "sem resposta") if isinstance(delta, dict) else "resposta estranha"
+            self.store.evento(f"Claude não leu {c.get('name', k)}: {str(erro)[:80]}", k)
+            self.store.save()
             return True
-        tarefas_antes = list((c.get("analise") or {}).get("tarefas") or [])
-        ultima = novas[-1]
-        analise["permalink"] = ultima.get("permalink")
-        analise["ultima_msg"] = ultima.get("text", "")[:160]
-        analise["ultima_de"] = ultima.get("userName")
+        res = caderno.aplicar(cad, delta, mapa, k, feitos, me_id, me_nome, self._nomes(msgs), agora, zero=(modo == "zero"))
+        c["caderno"] = cad
+        base = {x: delta.get(x) for x in ("titulo", "resumo", "me_envolve", "pendente_resposta", "pergunta", "prioridade")}
+        ultima = msgs[-1]
+        base.update({"permalink": ultima.get("permalink"), "ultima_msg": (ultima.get("text") or "")[:160],
+                     "ultima_de": ultima.get("userName")})
+        analise = caderno.visao(cad, k, me_id, base)
+        lidas = {m["ts"] for m in novas}
+        c["pendentes"] = [t for t in (c.get("pendentes") or []) if t not in lidas] if modo == "novas" else []
+        c["lido_claude_em"], c["analise_pendente"], c["ritmo"], c["falhou_em"] = agora, False, None, 0
         self.store.atualizar_conversa(k, maxts, analise, len(novas))
-        de_outros = [m for m in novas if not m.get("eu")]
-        if primeira:
-            self.store.evento(f"Claude leu {c.get('name', k)}", k)
-        elif de_outros:
-            self.store.evento(f"{len(de_outros)} nova(s) em {c.get('name', k)}", k)
-        if not primeira:
-            self._avisar_tarefas_novas(k, c, tarefas_antes, analise.get("tarefas") or [])
+        nome = c.get("name", k)
+        if modo == "primeira":
+            self.store.evento(f"Claude leu {nome}", k)
+        elif modo == "zero":
+            self.store.evento(f"Claude releu {nome} do zero", k)
+        else:
+            de_outros = sum(1 for m in novas if not m.get("eu"))
+            if de_outros:
+                self.store.evento(f"Claude leu {de_outros} nova(s) em {nome}", k)
+            for t in res["concluidas"]:
+                self.store.evento(f"Concluída em {nome}: {t['texto'][:70]}", k)
+            self._avisar_tarefas_novas(k, c, res["novas"])
+        self.store.save()
         return True
 
-    def _avisar_tarefas_novas(self, k: str, c: dict, antes: list[dict], agora: list[dict]):
-        """Aviso só quando aparece uma tarefa que outra pessoa te passou. O Claude reescreve o
-        texto das tarefas a cada leitura, então "nova" = não parece com nenhuma das que já
-        existiam nem com as que já avisei nessa conversa (comparação por palavras)."""
-        vistas = c.setdefault("tarefas_avisadas", [])
-        conhecidas = [_palavras(t.get("texto", "")) for t in antes] + [set(v.split()) for v in vistas]
-        novas = []
-        for t in agora:
-            w = _palavras(t.get("texto", ""))
-            if not w or any(_parecidas(w, o) for o in conhecidas):
-                continue
-            conhecidas.append(w)
-            vistas.append(" ".join(sorted(w)))
-            if t.get("tipo") == "pediram":
-                novas.append(t)
-        del vistas[:-60]
+    def _avisar_tarefas_novas(self, k: str, c: dict, novas: list[dict]):
+        """Aviso na área de trabalho só para tarefa nova que outra pessoa te passou."""
+        novas = [t for t in novas if t.get("dono") == "eu" and t.get("tipo") == "pediram"]
         if not novas:
             return
         nome = c.get("name", k)
@@ -645,7 +837,139 @@ class Bridge(ChatMixin):
             self._notificar(f"{len(novas)} tarefas novas em {nome}",
                             " · ".join(t.get("texto", "")[:50] for t in novas[:3]), "tarefa")
         self.store.evento(f"Tarefa nova em {nome}: " + novas[0].get("texto", "")[:80], k)
-        self.store.save()
+
+    # ---- modo líder ---------------------------------------------------------
+    def pedir_equipe(self, uid: Optional[str] = None):
+        if uid:
+            self._equipe_so.add(uid)
+        self._quer_equipe = True
+        self.acordar()
+
+    def _ler_como(self, uid: str):
+        """ler() da varredura de pendências, do ponto de vista de outra pessoa (ela é o "eu")."""
+        def ler(ch, th, oldest, limite):
+            try:
+                x = self._call(f"window.__FIO.ler({json.dumps(ch)}, {json.dumps(th)}, {json.dumps(oldest)}, "
+                               f"{int(limite)})", timeout=30)
+            except Exception:
+                return None
+            time.sleep(0.4)  # devagar: é a sessão do seu Slack
+            if not x or not x.get("ok"):
+                return None
+            msgs = x.get("messages", [])
+            for m in msgs:
+                m["mencionaMe"] = f"<@{uid}>" in (m.get("raw") or "")
+                m["reagi"] = False   # o Slack só diz se VOCÊ reagiu
+            msgs = self._preparar(msgs)
+            for m in msgs:
+                m["eu"] = m.get("user") == uid
+            return msgs
+        return ler
+
+    def _atualizar_equipe(self, so: Optional[set] = None) -> bool:
+        """Para cada pessoa da equipe: status, promessas dela, o que pedem a ela e o que ela espera. Sem Claude."""
+        try:
+            me = self._me.get("userId")
+            pessoas = [p for p in self.store.equipe() if p["id"] != me and (not so or p["id"] in so)][:15]
+            caches = self.store.data.setdefault("equipe_cache", {})
+            mudou = False
+            for p in pessoas:
+                uid = p["id"]
+                try:
+                    info = self._call(f"window.__FIO.pessoa({json.dumps(uid)})", timeout=30) or {}
+                    t = self._call(f"window.__FIO.textosDe({json.dumps(uid)}, 1)", timeout=60) or {}
+                    mn = self._call(f"window.__FIO.mentions(0, 30, {json.dumps(uid)})", timeout=60) or {}
+                except Exception:
+                    continue
+                textos = t.get("mensagens", []) if t.get("ok") else []
+                for m in textos:
+                    m["raw"] = m.get("text", "")
+                textos = self._preparar(textos)
+                for m in textos:
+                    m["eu"] = m.get("user") == uid
+                mencoes = [m for m in self._preparar(mn.get("matches", []) if mn.get("ok") else [])
+                           if m.get("user") != uid]
+                v = pendencias.Varredura(uid, self._ler_como(uid), caches.setdefault(uid, {}), orcamento=4) \
+                    .rodar([], mencoes, textos, set())
+                ult = max(textos, key=lambda m: float(m["ts"]), default=None)
+                velho = (self.store.data.get("equipe_dados") or {}).get(uid) or {}
+                self.store.set_equipe_dados(uid, {
+                    "info": info if info.get("ok") else (velho.get("info") or {"id": uid, "nome": p["nome"],
+                                                                                "avatar": p.get("avatar")}),
+                    "atualizado": time.time(),
+                    "promessas": v["promessas"], "esperam": v["voce"], "espera": v["outros"],
+                    "ultima": ({"ts": ult["ts"], "label": ult.get("label"), "channel": ult.get("channel"),
+                                "thread_ts": ult.get("thread_ts"), "texto": (ult.get("text") or "")[:160]}
+                               if ult else None),
+                    "msgs_hoje": v["minhas_hoje"],
+                })
+                mudou = True
+                time.sleep(1.0)   # a busca do Slack tem limite por minuto
+            if mudou:
+                self.store.data["reunioes"] = self._donos_agenda(self.store.data.get("reunioes") or [])
+                self.store.save()
+                self.on_change()
+            return mudou
+        finally:
+            self._equipe_rodando = False
+
+    def _donos_agenda(self, reunioes: list[dict]) -> list[dict]:
+        """Evento da agenda de alguém da equipe (calendário com o e-mail ou o nome da pessoa no Thunderbird)."""
+        donos = []
+        dados = self.store.data.get("equipe_dados") or {}
+        for p in self.store.equipe():
+            info = (dados.get(p["id"]) or {}).get("info") or {}
+            donos.append((p["id"], (info.get("email") or "").lower(), (info.get("nome") or p["nome"] or "").lower()))
+        for r in reunioes:
+            a = (r.get("agenda") or "").lower()
+            r["pessoa"] = None
+            for uid, email, nome in donos:
+                if a and ((email and email in a) or (nome and (a == nome or a.startswith(nome + " ")))):
+                    r["pessoa"] = uid
+                    break
+        return reunioes
+
+    def resumo_pessoa(self, uid: str):
+        """Clique em "Resumo da semana" de alguém da equipe (Claude, só por clique)."""
+        p = next((x for x in self.store.equipe() if x["id"] == uid), None)
+        if not p:
+            return
+        chave = "p:" + uid
+        self._marcar(chave, "resumindo")
+        self.on_change()
+        try:
+            try:
+                t = self._call(f"window.__FIO.textosDe({json.dumps(uid)}, 1)", timeout=60) or {}
+            except Exception:
+                t = {}
+            msgs = self._preparar(t.get("mensagens", []) if t.get("ok") else [])
+            limite = time.time() - 7 * 86400
+            msgs = sorted((m for m in msgs if float(m["ts"]) > limite), key=lambda m: float(m["ts"]))[-80:]
+            linhas = [f"[{time.strftime('%d/%m %H:%M', time.localtime(float(m['ts'])))}] {m.get('label') or '?'}: "
+                      f"{(m.get('text') or '')[:400]}" for m in msgs]
+            entregas = []
+            for k, c in self.store.data["seguidas"].items():
+                for x in ((c.get("caderno") or {}).get("tarefas") or []):
+                    if x.get("dono_id") == uid:
+                        estado = "feita" if x.get("status") == "feita" else "aberta"
+                        entregas.append(f"- {x['texto']} ({c.get('name', k)}; {estado}"
+                                        + (f"; prazo {x['prazo']}" if x.get("prazo") else "") + ")")
+            dados = (self.store.data.get("equipe_dados") or {}).get(uid) or {}
+            for pr in dados.get("promessas") or []:
+                entregas.append(f"- prometeu: {pr.get('texto')} (prazo {pr.get('prazo')}, {pr.get('label') or ''})")
+            for e in dados.get("esperam") or []:
+                entregas.append(f"- {e.get('de') or 'alguém'} espera resposta dela em {e.get('label') or '?'}: "
+                                f"{(e.get('texto') or '')[:160]}")
+            for e in dados.get("espera") or []:
+                entregas.append(f"- ela espera resposta de {e.get('quem') or 'alguém'} em {e.get('label') or '?'}: "
+                                f"{(e.get('texto') or '')[:160]}")
+            r = claude.resumo_pessoa(self._nome(), p["nome"], "\n".join(linhas), "\n".join(entregas))
+            d = self.store.data.setdefault("equipe_dados", {}).setdefault(uid, {})
+            d["resumo"] = {"texto": r.get("texto"), "erro": r.get("_erro"), "t": time.time()}
+            self.store.save()
+        finally:
+            self._marcar(chave, None)
+            self.on_change()
 
     def _marcado(self, k: str) -> bool:
         return k in self.ocupado
@@ -722,7 +1046,8 @@ class Bridge(ChatMixin):
         proms = list((d.get("pendencias") or {}).get("promessas") or [])
         for k, c in d["seguidas"].items():
             for t in (c.get("analise") or {}).get("tarefas") or []:
-                proms.append({"key": f"tar:{k}:{js_hash(t.get('texto', ''))}", "texto": t.get("texto"),
+                chave = f"tar:{k}:t{t['id']}" if t.get("id") is not None else f"tar:{k}:{js_hash(t.get('texto', ''))}"
+                proms.append({"key": chave, "texto": t.get("texto"),
                               "prazo": t.get("prazo"), "label": c.get("name"), "tipo": t.get("tipo")})
         for pr in proms:
             prazo = pr.get("prazo") or ""
