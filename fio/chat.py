@@ -12,13 +12,12 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import threading
 import time
 import urllib.request
 from typing import Optional
 
-from . import claude
+from . import claude, sistema
 
 VIVO_A_CADA = 6.0               # segundos entre leituras de uma conversa aberta
 MAX_ARQUIVO = 50 * 1024 * 1024  # o mesmo limite que a janela mostra
@@ -47,15 +46,7 @@ def pasta_downloads() -> str:
     if teste:
         os.makedirs(teste, exist_ok=True)
         return teste
-    try:
-        out = subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True, timeout=3).stdout.strip()
-        if out and os.path.isdir(out) and out != os.path.expanduser("~"):
-            return out
-    except Exception:
-        pass
-    p = os.path.expanduser("~/Downloads")
-    os.makedirs(p, exist_ok=True)
-    return p
+    return sistema.pasta_downloads()
 
 
 def nome_livre(pasta: str, nome: str) -> str:

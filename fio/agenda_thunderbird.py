@@ -63,9 +63,12 @@ UTC = dt.timezone.utc
 
 
 def profile_dir():
-    base = os.path.expanduser("~/.config/thunderbird")
-    if not os.path.isdir(base):
-        base = os.path.expanduser("~/.thunderbird")
+    if sys.platform == "win32":
+        base = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~\\AppData\\Roaming"), "Thunderbird")
+    else:
+        base = os.path.expanduser("~/.config/thunderbird")
+        if not os.path.isdir(base):
+            base = os.path.expanduser("~/.thunderbird")
     ini = configparser.ConfigParser()
     ini.read(os.path.join(base, "profiles.ini"))
     # The [Install…] section names the profile Thunderbird actually opens.
@@ -312,20 +315,23 @@ def emit(cal, row, start, duration, all_day, props, occurrence=""):
     return entry
 
 
-def main():
+def ler():
+    """O mesmo que main(), devolvendo o dicionário (o Fio no Windows chama direto, sem outro Python)."""
     profile = profile_dir()
     if not profile:
-        print(json.dumps({"ok": False, "error": "no Thunderbird profile"}))
-        return
+        return {"ok": False, "error": "no Thunderbird profile"}
     calendars = read_calendars(profile)
     runtime = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
     with tempfile.TemporaryDirectory(prefix="omarchy-calendar-", dir=runtime) as workdir:
         db = copy_db(profile, workdir)
         try:
-            result = collect(db, calendars)
+            return collect(db, calendars)
         finally:
             db.close()
-    print(json.dumps(result, ensure_ascii=False))
+
+
+def main():
+    print(json.dumps(ler(), ensure_ascii=False))
 
 
 def collect(db, calendars):

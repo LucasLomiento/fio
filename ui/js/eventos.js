@@ -9,8 +9,8 @@ function applyTheme(t){
   const map={bg:'--bg',fg:'--fg',muted:'--muted',accent:'--accent',elem:'--elem',elemHover:'--elemHover',sel:'--sel',
     border:'--border',hair:'--hair',ok:'--ok',warn:'--warn',err:'--err',elevated:'--elevated',bar:'--bar',ghostHover:'--ghostHover'};
   for(const k in map) if(t[k]) r.setProperty(map[k], t[k]);
-  if(t.uiFont) r.setProperty('--ui', `"${t.uiFont}", system-ui, sans-serif`);
-  if(t.monoFont) r.setProperty('--mono', `"${t.monoFont}", ui-monospace, monospace`);
+  if(t.uiFont) r.setProperty('--ui', `"${t.uiFont}", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`);
+  if(t.monoFont) r.setProperty('--mono', `"${t.monoFont}", "Cascadia Mono", Consolas, ui-monospace, monospace`);
 }
 function render(data){
   const antes=D;

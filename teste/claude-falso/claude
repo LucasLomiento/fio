@@ -19,7 +19,16 @@ if a[:2] == ["auth", "status"]:
     print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "team"}))
     sys.exit(0)
 schema = json.loads(a[a.index("--json-schema") + 1]) if "--json-schema" in a else None
-system = a[a.index("--system-prompt") + 1] if "--system-prompt" in a else ""
+if "--system-prompt-file" in a:
+    with open(a[a.index("--system-prompt-file") + 1], encoding="utf-8") as _f:
+        system = _f.read()
+else:
+    system = a[a.index("--system-prompt") + 1] if "--system-prompt" in a else ""
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdin.reconfigure(encoding="utf-8")
+except Exception:
+    pass
 modelo = a[a.index("--model") + 1] if "--model" in a else None
 entrada = "" if sys.stdin.isatty() else sys.stdin.read()
 prompt = entrada if entrada.strip() else (a[-1] if a else "")   # prompt grande chega pela entrada padrão

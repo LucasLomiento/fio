@@ -16,7 +16,7 @@ from typing import Callable, Optional
 
 import datetime as dt
 
-from . import caderno, calendario, claude, pendencias
+from . import caderno, calendario, claude, pendencias, sistema
 from .cdp import CDP, CDPError
 from .chat import ChatMixin
 from .extras import ExtrasMixin
@@ -1249,6 +1249,9 @@ class Bridge(ChatMixin, ExtrasMixin):
             return
         cfg = self.store.config()
         if not cfg.get("avisos") or (tipo and not cfg.get("avisar_" + tipo, True)):
+            return
+        if sistema.WINDOWS:   # aviso do Windows, com o nome e o ícone do Fio (sem o botão "Abrir no Fio")
+            sistema.aviso_windows(titulo, corpo)
             return
         cmd = ["notify-send", "-a", "Fio", "-i", "fio", "-h", "string:desktop-entry:fio", "-u", "normal"]
         if not abrir:

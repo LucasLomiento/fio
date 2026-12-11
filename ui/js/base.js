@@ -27,7 +27,18 @@ const UI = {
 const $ = (s, r=document) => r.querySelector(s);
 const $$ = (s, r=document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function send(msg){ try{ window.webkit.messageHandlers.fio.postMessage(JSON.stringify(msg)); }catch(e){ console.log('send', JSON.stringify(msg).slice(0,300)); } }
+// para o Fio: no Linux pelo WebKit (window.webkit), no Windows pelo pywebview (window.pywebview.api),
+// que só fica pronto depois do evento "pywebviewready": até lá as mensagens esperam na fila
+const FILA_PV = [];
+function send(msg){
+  const t = JSON.stringify(msg);
+  try{
+    if(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.fio){ window.webkit.messageHandlers.fio.postMessage(t); return; }
+    if(window.pywebview && window.pywebview.api && window.pywebview.api.msg){ window.pywebview.api.msg(t); return; }
+    FILA_PV.push(t);
+  }catch(e){ console.log('send', t.slice(0,300)); }
+}
+window.addEventListener('pywebviewready', ()=>{ while(FILA_PV.length) window.pywebview.api.msg(FILA_PV.shift()); });
 function hash(s){ let h=0; for(const c of String(s)) h=(h*31 + c.charCodeAt(0))|0; return (h>>>0).toString(36); }
 // Voltar e Avançar, como num navegador: cada ida a outro lugar (outra tela, outra conversa, outra
 // thread) guarda de onde você veio; voltar guarda onde você estava para poder avançar de novo

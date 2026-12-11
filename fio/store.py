@@ -10,9 +10,9 @@ import threading
 import time
 from typing import Any
 
-DATA_DIR = os.path.join(
-    os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "fio"
-)
+from . import sistema
+
+DATA_DIR = sistema.pasta_dados()
 STATE_FILE = os.path.join(DATA_DIR, "state.json")
 ESTILO_FILE = os.path.join(DATA_DIR, "estilo.json")  # o seu jeito de escrever (aprendido das suas mensagens)
 

@@ -3,7 +3,7 @@
   --elemHover:rgba(255,255,255,.1); --sel:#383838; --border:#4c4c4c; --hair:#404040;
   --ok:#99d399; --warn:#e2deba; --err:#e08a8a; --elevated:#090909; --bar:rgba(9,9,9,.85);
   --ghostHover:rgba(255,255,255,.07);
-  --ui:"IBM Plex Sans", system-ui, sans-serif; --mono:"Lilex", ui-monospace, monospace;
+  --ui:"IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; --mono:"Lilex", "Cascadia Mono", Consolas, ui-monospace, monospace;
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:13.5px/1.45 var(--ui);

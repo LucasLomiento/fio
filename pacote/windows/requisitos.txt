@@ -1,0 +1,5 @@
+# o que o Fio.exe leva junto (o resto é a biblioteca padrão do Python)
+pywebview>=5.3,<7
+pyinstaller>=6.10,<7
+python-dateutil>=2.8
+tzdata

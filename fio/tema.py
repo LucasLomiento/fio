@@ -7,7 +7,7 @@ import json
 import os
 import re
 
-ZED = os.path.expanduser("~/.config/zed")
+ZED = (os.path.join(os.environ.get("APPDATA", ""), "Zed") if os.name == "nt" else os.path.expanduser("~/.config/zed"))
 PADRAO = {
     "bg": "#000000", "fg": "#ffffff", "muted": "#7b7b7b", "accent": "#8d8d8d",
     "elem": "rgba(255,255,255,.055)", "elemHover": "rgba(255,255,255,.1)",

@@ -12,8 +12,11 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 from typing import Any, Optional
+
+from . import sistema
 
 MODELO = os.environ.get("FIO_MODELO", "haiku")              # análise de cada novidade: rápida e barata
 MODELO_CHAT = os.environ.get("FIO_MODELO_CHAT", "sonnet")    # perguntas e reescritas: você está esperando
@@ -73,19 +76,24 @@ def _env() -> dict:
     return env
 
 
-def _cmd(system: str, prompt: str, modelo: str, schema: Optional[dict]) -> list[str]:
-    cmd = ["claude", "-p",
+def _cmd(system: str, prompt: str, modelo: str, schema: Optional[dict], arquivo_sistema: str = "") -> list[str]:
+    cmd = sistema.claude_cmd() + ["-p",
            "--model", modelo,
            "--no-session-persistence",
            "--strict-mcp-config",
            "--setting-sources", "",
            "--tools", "",
-           "--system-prompt", system,
            "--output-format", "json"]
+    # a linha de comando do Windows aguenta ~32 mil caracteres: lá o sistema vai por arquivo
+    cmd += ["--system-prompt-file", arquivo_sistema] if arquivo_sistema else ["--system-prompt", system]
     if schema:
         cmd += ["--json-schema", json.dumps(schema)]
-    # um argumento só aguenta 128 KiB no Linux: prompt grande vai pela entrada padrão (ver _run)
-    return cmd if len(prompt.encode("utf-8")) > GRANDE else cmd + [prompt]
+    # um argumento só aguenta 128 KiB no Linux: prompt grande vai pela entrada padrão (ver _run); no Windows, sempre
+    return cmd if _pela_entrada(prompt) else cmd + [prompt]
+
+
+def _pela_entrada(prompt: str) -> bool:
+    return sistema.WINDOWS or len(prompt.encode("utf-8")) > GRANDE
 
 
 GRANDE = 100_000
@@ -115,10 +123,15 @@ def _erro_de(p) -> str:
 def _run(system: str, prompt: str, schema: Optional[dict], timeout: float = 120,
          modelo: str = MODELO) -> Optional[dict]:
     """Com schema devolve o objeto; sem schema, {"texto": ...}. Erro: {"_erro": ...}."""
+    arq = ""
     try:
-        grande = len(prompt.encode("utf-8")) > GRANDE
-        p = subprocess.run(_cmd(system, prompt, modelo, schema), input=prompt if grande else "",
-                           capture_output=True, text=True, timeout=timeout, env=_env())
+        if sistema.WINDOWS:
+            fd, arq = tempfile.mkstemp(prefix="fio-sistema-", suffix=".txt")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(system)
+        p = subprocess.run(_cmd(system, prompt, modelo, schema, arq), input=prompt if _pela_entrada(prompt) else "",
+                           capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, env=_env(),
+                           **sistema.SEM_JANELA)
         if p.returncode != 0:
             return {"_erro": _erro_de(p)}
         out = json.loads(p.stdout)
@@ -137,6 +150,12 @@ def _run(system: str, prompt: str, schema: Optional[dict], timeout: float = 120,
         return {"_erro": "tempo esgotado"}
     except Exception as e:
         return {"_erro": str(e)[:300]}
+    finally:
+        if arq:
+            try:
+                os.remove(arq)
+            except OSError:
+                pass
 
 
 _DIAS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
@@ -415,4 +434,4 @@ def reescrever(me_nome: str, canal: str, mensagens: list[dict], rascunho: str, i
 
 
 def disponivel() -> bool:
-    return bool(subprocess.run(["bash", "-lc", "command -v claude"], capture_output=True).stdout.strip())
+    return sistema.tem_claude()

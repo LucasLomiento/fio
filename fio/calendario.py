@@ -9,6 +9,7 @@ import datetime as dt
 import json
 import os
 import subprocess
+import sys
 
 PLUGIN = os.path.expanduser("~/.config/omarchy/plugins/lucaslomiento.clock/calendar_events.py")
 PROPRIO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agenda_thunderbird.py")
@@ -16,16 +17,26 @@ SCRIPT = PLUGIN if os.path.exists(PLUGIN) else PROPRIO
 
 
 def _tem_thunderbird() -> bool:
+    if sys.platform == "win32":
+        return os.path.exists(os.path.join(os.environ.get("APPDATA", ""), "Thunderbird", "profiles.ini"))
     return any(os.path.exists(os.path.expanduser(p)) for p in
                ("~/.config/thunderbird/profiles.ini", "~/.thunderbird/profiles.ini"))
+
+
+def _ler() -> dict:
+    if sys.platform == "win32" or SCRIPT == PROPRIO and getattr(sys, "frozen", False):
+        # no Windows não há outro Python para chamar: lê aqui mesmo
+        from . import agenda_thunderbird
+        return agenda_thunderbird.ler()
+    p = subprocess.run(["python3", SCRIPT], capture_output=True, text=True, timeout=25)
+    return json.loads(p.stdout or "{}")
 
 
 def reunioes_hoje() -> list[dict]:
     if not os.path.exists(SCRIPT) or not _tem_thunderbird():
         return []
     try:
-        p = subprocess.run(["python3", SCRIPT], capture_output=True, text=True, timeout=25)
-        data = json.loads(p.stdout or "{}")
+        data = _ler()
     except Exception:
         return []
     if not data.get("ok"):

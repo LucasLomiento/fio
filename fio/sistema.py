@@ -1,0 +1,340 @@
+"""O que muda entre o Linux e o Windows: pastas, área de transferência, abrir links e arquivos, avisos,
+o `claude` e o Slack aberto com a porta do Fio. O resto do Fio é igual nos dois."""
+from __future__ import annotations
+
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+WINDOWS = sys.platform == "win32"
+# no Windows, todo programa chamado pelo Fio (claude, PowerShell…) abriria uma janela preta piscando
+SEM_JANELA = {"creationflags": 0x08000000} if WINDOWS else {}   # CREATE_NO_WINDOW
+AUMID = "WriteChoice.Fio"   # o nome do Fio para o Windows (barra de tarefas, avisos); o instalador registra
+AQUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def pasta_dados() -> str:
+    """Onde o Fio guarda o estado (XDG_DATA_HOME vale nos dois, é o que os testes usam)."""
+    if os.environ.get("XDG_DATA_HOME"):
+        return os.path.join(os.environ["XDG_DATA_HOME"], "fio")
+    if WINDOWS:
+        return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~\\AppData\\Local"), "Fio")
+    return os.path.expanduser("~/.local/share/fio")
+
+
+def pasta_temporaria() -> str:
+    return os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
+
+
+# ---- o claude -------------------------------------------------------------------------------------
+def claude_cmd() -> list[str]:
+    """Como chamar o Claude Code. No Windows: o claude.exe do instalador oficial; se for o do npm
+    (claude.cmd), o node direto no cli.js, porque o cmd.exe estraga os argumentos com aspas."""
+    p = shutil.which("claude")
+    if WINDOWS:
+        if not p:
+            for c in (os.path.expanduser("~\\.local\\bin\\claude.exe"),
+                      os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "claude", "claude.exe")):
+                if os.path.isfile(c):
+                    p = c
+                    break
+        if p and p.lower().endswith((".cmd", ".bat")):
+            cli = os.path.join(os.path.dirname(p), "node_modules", "@anthropic-ai", "claude-code", "cli.js")
+            node = shutil.which("node")
+            if node and os.path.isfile(cli):
+                return [node, cli]
+    return [p or "claude"]
+
+
+def tem_claude() -> bool:
+    c = claude_cmd()[0]
+    if WINDOWS:
+        return os.path.isfile(c) or bool(shutil.which(c))
+    if shutil.which("claude"):
+        return True
+    # aberto pelo menu, o PATH pode não ter a pasta do claude: pergunta ao shell de login
+    try:
+        return bool(subprocess.run(["bash", "-lc", "command -v claude"], capture_output=True).stdout.strip())
+    except Exception:
+        return False
+
+
+def abrir_terminal_claude() -> None:
+    """Abre um terminal com o Claude Code, para fazer o login."""
+    if WINDOWS:
+        try:
+            subprocess.Popen(["cmd.exe", "/k"] + claude_cmd(), creationflags=0x00000010)   # CREATE_NEW_CONSOLE
+        except Exception:
+            pass
+        return
+    for t in (["xdg-terminal-exec"], ["x-terminal-emulator", "-e"], ["ptyxis", "--"], ["gnome-terminal", "--"],
+              ["konsole", "-e"], ["foot"], ["kitty"], ["alacritty", "-e"], ["ghostty", "-e"], ["xterm", "-e"]):
+        if shutil.which(t[0]):
+            try:
+                subprocess.Popen(t + ["claude"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+            except Exception:
+                continue
+
+
+# ---- área de transferência e abrir ----------------------------------------------------------------
+def copiar_windows(texto: str) -> bool:
+    import ctypes
+    from ctypes import wintypes
+    u32, k32 = ctypes.windll.user32, ctypes.windll.kernel32
+    k32.GlobalAlloc.restype = wintypes.HGLOBAL
+    k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    k32.GlobalLock.restype = ctypes.c_void_p
+    k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    u32.OpenClipboard.argtypes = [wintypes.HWND]
+    u32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    u32.SetClipboardData.restype = wintypes.HANDLE
+    dados = texto.encode("utf-16-le") + b"\0\0"
+    for _ in range(20):
+        if u32.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        return False
+    try:
+        u32.EmptyClipboard()
+        h = k32.GlobalAlloc(0x0002, len(dados))   # GMEM_MOVEABLE
+        p = k32.GlobalLock(h)
+        ctypes.memmove(p, dados, len(dados))
+        k32.GlobalUnlock(h)
+        return bool(u32.SetClipboardData(13, h))  # CF_UNICODETEXT
+    finally:
+        u32.CloseClipboard()
+
+
+def abrir(alvo: str) -> None:
+    """Abre um link ou arquivo no programa padrão do sistema."""
+    if not alvo:
+        return
+    if WINDOWS:
+        try:
+            os.startfile(alvo)   # noqa: S606 — link ou arquivo que o próprio Fio montou
+        except Exception:
+            pass
+        return
+    try:
+        subprocess.Popen(["xdg-open", alvo], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except FileNotFoundError:
+        try:
+            from gi.repository import Gio
+            uri = alvo if "://" in alvo else Gio.File.new_for_path(alvo).get_uri()
+            Gio.AppInfo.launch_default_for_uri(uri, None)
+        except Exception:
+            pass
+
+
+def pasta_downloads() -> str:
+    if WINDOWS:
+        p = os.path.join(os.path.expanduser("~"), "Downloads")
+    else:
+        p = ""
+        try:
+            out = subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True, timeout=3).stdout.strip()
+            if out and os.path.isdir(out) and out != os.path.expanduser("~"):
+                p = out
+        except Exception:
+            pass
+        p = p or os.path.expanduser("~/Downloads")
+    os.makedirs(p, exist_ok=True)
+    return p
+
+
+# ---- avisos (só de tarefas) -----------------------------------------------------------------------
+_TOAST = r"""
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$t = [Security.SecurityElement]::Escape($env:FIO_AVISO_T); $c = [Security.SecurityElement]::Escape($env:FIO_AVISO_C)
+$x = New-Object Windows.Data.Xml.Dom.XmlDocument
+$x.LoadXml("<toast><visual><binding template='ToastGeneric'><text>$t</text><text>$c</text></binding></visual></toast>")
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:FIO_AVISO_APP).Show([Windows.UI.Notifications.ToastNotification]::new($x))
+"""
+
+
+def aviso_windows(titulo: str, corpo: str) -> None:
+    env = dict(os.environ, FIO_AVISO_T=titulo, FIO_AVISO_C=corpo, FIO_AVISO_APP=AUMID)
+    try:
+        subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _TOAST], env=env,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **SEM_JANELA)
+    except Exception:
+        pass
+
+
+# ---- o Slack com a porta do Fio (Windows) ---------------------------------------------------------
+# No Linux é o bin/fio-slack. Aqui o mesmo, em Python: o Slack 4.53+ só aceita a porta de depuração com
+# um perfil fora do padrão, então o Slack aberto pelo Fio usa %APPDATA%\Slack-fio, copiado uma vez do
+# perfil normal (sem caches) para você continuar logado. Nada dentro do Slack é alterado.
+_SEM_CACHE = ("Cache", "Code Cache", "GPUCache", "GPUPersistentCache", "DawnGraphiteCache", "DawnWebGPUCache",
+              "Service Worker", "logs", "Crashpad", "Singleton*", "lockfile")
+
+
+def _versao(caminho: str) -> tuple:
+    m = re.search(r"app-([\d.]+)", caminho)
+    return tuple(int(x) for x in m.group(1).split(".") if x.isdigit()) if m else ()
+
+
+def slack_exe() -> str | None:
+    """O slack.exe instalado: por usuário (%LOCALAPPDATA%\\slack\\app-x.y.z), para a máquina (Program Files)
+    ou o do pacote MSIX (Microsoft Store / msix do site), pelo atalho de execução."""
+    if os.environ.get("FIO_SLACK_BIN"):
+        return os.environ["FIO_SLACK_BIN"]
+    loc = os.environ.get("LOCALAPPDATA", "")
+    apps = sorted(glob.glob(os.path.join(loc, "slack", "app-*", "slack.exe")), key=_versao)
+    if apps:
+        return apps[-1]
+    for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", "")):
+        p = os.path.join(base, "Slack", "slack.exe")
+        if base and os.path.isfile(p):
+            return p
+    alias = os.path.join(loc, "Microsoft", "WindowsApps", "slack.exe")
+    if os.path.exists(alias):
+        return alias
+    return None
+
+
+def _msix(exe: str) -> bool:
+    return "WindowsApps" in (exe or "")
+
+
+def perfil_slack_windows() -> tuple[str, str]:
+    """(perfil normal, perfil do Fio). O Slack da loja guarda o perfil dentro do pacote."""
+    if os.environ.get("FIO_SLACK_PERFIL"):
+        return "", os.environ["FIO_SLACK_PERFIL"]
+    roaming = os.environ.get("APPDATA") or os.path.expanduser("~\\AppData\\Roaming")
+    original = os.path.join(roaming, "Slack")
+    if not os.path.isdir(original):
+        for p in glob.glob(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Packages",
+                                        "com.tinyspeck.slackdesktop_*", "LocalCache", "Roaming", "Slack")):
+            original = p
+            break
+    return original, os.path.join(roaming, "Slack-fio")
+
+
+def processos_slack() -> list[tuple[int, str]]:
+    """[(pid, linha de comando)] de todo slack.exe aberto."""
+    ps = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter \"Name='slack.exe'\""
+          " | ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+    try:
+        out = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                             encoding="utf-8", errors="replace", timeout=20, **SEM_JANELA).stdout
+    except Exception:
+        return []
+    r = []
+    for linha in out.splitlines():
+        pid, _, cmd = linha.partition("\t")
+        if pid.strip().isdigit():
+            r.append((int(pid), cmd))
+    return r
+
+
+def slack_aberto() -> bool:
+    if not WINDOWS:
+        try:
+            return subprocess.run(["pgrep", "-x", "slack"], capture_output=True).returncode == 0
+        except Exception:
+            return False
+    try:
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq slack.exe", "/FO", "CSV", "/NH"], capture_output=True,
+                             encoding="utf-8", errors="replace", timeout=10, **SEM_JANELA).stdout
+        return "slack.exe" in out.lower()
+    except Exception:
+        return False
+
+
+def _porta_viva(porta: int) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{porta}/json/version", timeout=2) as r:
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def _log_slack(texto: str) -> None:
+    try:
+        os.makedirs(pasta_dados(), exist_ok=True)
+        with open(os.path.join(pasta_dados(), "slack.log"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + texto + "\n")
+    except Exception:
+        pass
+
+
+def _soltar(cmd: list[str]) -> subprocess.Popen:
+    # o Slack não pode morrer junto com o Fio: processo separado, sem console
+    return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                            close_fds=True, creationflags=0x00000008 | 0x00000200 | 0x08000000)
+
+
+def abrir_slack_windows(porta: int, link: str | None = None) -> bool:
+    """Abre o Slack com a porta (ou repassa o link para o Slack do Fio já aberto). False: não achei o Slack."""
+    exe = slack_exe()
+    if not exe:
+        _log_slack("não achei o Slack instalado")
+        return False
+    original, perfil = perfil_slack_windows()
+    extra = [link] if link else []
+    if _porta_viva(porta) or any(f"--user-data-dir={perfil}".lower() in c.lower() for _, c in processos_slack()):
+        _soltar([exe, f"--user-data-dir={perfil}"] + extra)
+        return True
+    if slack_aberto():
+        # há um Slack aberto sem a porta: não derruba o Slack sozinho (a janela do Fio tem o botão)
+        _log_slack("Slack já aberto sem a porta do Fio; abrindo o normal")
+        _soltar([exe] + extra)
+        return True
+    if not os.path.isdir(perfil):
+        tmp = perfil + ".tmp"
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            if original and os.path.isdir(original):
+                try:
+                    shutil.copytree(original, tmp, ignore=shutil.ignore_patterns(*_SEM_CACHE))
+                except shutil.Error:
+                    pass   # arquivo preso por outro programa: o resto basta para continuar logado
+            else:
+                os.makedirs(tmp, exist_ok=True)
+            os.replace(tmp, perfil)
+        except Exception as e:
+            _log_slack(f"não consegui criar o perfil do Fio ({e})")
+            shutil.rmtree(tmp, ignore_errors=True)
+    if os.path.isdir(perfil):
+        p = _soltar([exe, f"--remote-debugging-port={porta}", f"--user-data-dir={perfil}"] + extra)
+        for _ in range(6):
+            time.sleep(0.5)
+            if p.poll() is not None:
+                break
+        if p.poll() is None or _porta_viva(porta):
+            return True
+        _log_slack("o Slack não aceitou a porta do Fio; abrindo o normal")
+    _soltar([exe] + extra)
+    return True
+
+
+def fechar_slack_normal_windows(perfil: str) -> None:
+    """Fecha o Slack aberto do jeito normal (o do Fio fica)."""
+    for pid, cmd in processos_slack():
+        if "--type=" in cmd or f"--user-data-dir={perfil}".lower() in cmd.lower():
+            continue
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, **SEM_JANELA)
+    for _ in range(40):
+        if not slack_aberto():
+            break
+        time.sleep(0.25)
+
+
+def json_seguro(texto: str):
+    try:
+        return json.loads(texto)
+    except Exception:
+        return None
