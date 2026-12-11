@@ -1,0 +1,27 @@
+{
+  "display_information": {
+    "name": "Fio",
+    "description": "Uso pessoal: lê as conversas que eu acompanho para resumir no meu PC. Não posta nada.",
+    "background_color": "#111111"
+  },
+  "oauth_config": {
+    "scopes": {
+      "user": [
+        "channels:history", "channels:read",
+        "groups:history", "groups:read",
+        "im:history", "im:read",
+        "mpim:history", "mpim:read",
+        "users:read", "usergroups:read",
+        "search:read", "reactions:read"
+      ]
+    }
+  },
+  "settings": {
+    "event_subscriptions": {
+      "user_events": ["message.channels", "message.groups", "message.im", "message.mpim"]
+    },
+    "org_deploy_enabled": false,
+    "socket_mode_enabled": true,
+    "token_rotation_enabled": false
+  }
+}

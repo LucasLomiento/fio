@@ -1,0 +1,327 @@
+"use strict";
+// ======================================================================
+// estado da janela
+// ======================================================================
+let D = null;                     // último estado vindo do app (store + extras)
+const CH = {};                    // chats carregados: 'C123' ou 'C123:ts' -> {mensagens, mais, sobre, carregando, erro}
+const IMG = {};                   // id do arquivo -> data URL da miniatura
+const ESC = {usuarios: [], emojis: {}, pedido: false};   // pessoas (@menção) e emojis do espaço
+const RESUMO = {};                // chave do chat -> {texto, erro, t}
+const UI = {
+  sel: localStorage.getItem('fio.sel') || null,   // null (início) | 'lista:x' | 'c:<canal>' | 'dia' | 'estilo' | 'ajustes'
+  thread: null,                                    // {channel, ts} aberta no painel da direita
+  rtab: localStorage.getItem('fio.rtab') || 'claude',
+  painel: localStorage.getItem('fio.painel') !== '0',
+  q: '',
+  fechadas: JSON.parse(localStorage.getItem('fio.fechadas') || '{}'),  // seções recolhidas na lateral
+  todas: {},                                       // seções com "mostrar todas"
+  comp: {},                                        // caixas de escrever: 'main' | 'thread' -> estado
+  pessoa: null,
+  focoVisto: Number(localStorage.getItem('fio.foco') || 0),
+  passosEscondidos: localStorage.getItem('fio.passos') === '0',
+};
+const $ = (s, r=document) => r.querySelector(s);
+const $$ = (s, r=document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function send(msg){ try{ window.webkit.messageHandlers.fio.postMessage(JSON.stringify(msg)); }catch(e){ console.log('send', JSON.stringify(msg).slice(0,300)); } }
+function hash(s){ let h=0; for(const c of String(s)) h=(h*31 + c.charCodeAt(0))|0; return (h>>>0).toString(36); }
+function guardar(){ if(UI.sel) localStorage.setItem('fio.sel', UI.sel); else localStorage.removeItem('fio.sel'); }
+function cfg(){ return (D && D.config) || {}; }
+function meId(){ return D && D.me && D.me.userId; }
+
+// aviso rápido, com botões opcionais: toast('Salvo', [{t:'Abrir', fn}])
+function toast(t, acoes, ms){
+  const el=$('#toast');
+  el.innerHTML=`<span class="t">${esc(t)}</span>`+(acoes||[]).map((a,i)=>`<button class="btn sm ${i?'ghost':''}" data-ti="${i}">${esc(a.t)}</button>`).join('');
+  el._acoes=acoes||[];
+  el.classList.add('on'); clearTimeout(toast._t);
+  toast._t=setTimeout(()=>el.classList.remove('on'), ms || (acoes&&acoes.length?7000:2200));
+}
+
+const ICON = {
+  hash:'<svg class="ic" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14M10 4L8 20M16 4l-2 16"/></svg>',
+  lock:'<svg class="ic" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
+  users:'<svg class="ic" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21 20c0-2.6-1.6-4.8-4-5.6"/></svg>',
+  user:'<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8"/></svg>',
+  thread:'<svg class="ic" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
+  ext:'<svg class="ic" viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>',
+  copy:'<svg class="ic" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/></svg>',
+  send:'<svg class="ic" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-3-7-7-1z"/></svg>',
+  check:'<svg class="ic" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',
+  spark:'<svg class="ic" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>',
+  cal:'<svg class="ic" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>',
+  stop:'<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M9 9l6 6M15 9l-6 6"/></svg>',
+  pen:'<svg class="ic" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>',
+  moon:'<svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>',
+  clock:'<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>',
+  home:'<svg class="ic" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>',
+  flag:'<svg class="ic" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg>',
+  diamond:'<svg class="ic" viewBox="0 0 24 24"><path d="M12 3l9 9-9 9-9-9z"/></svg>',
+  hourglass:'<svg class="ic" viewBox="0 0 24 24"><path d="M6 3h12M6 21h12M7 3c0 5 10 5 10 9s-10 4-10 9M17 3c0 5-10 5-10 9s10 4 10 9"/></svg>',
+  tasks:'<svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/></svg>',
+  gear:'<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  help:'<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg>',
+  refresh:'<svg class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
+  plus:'<svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  search:'<svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+  chev:'<svg class="ic chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
+  star:'<svg class="ic" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
+  starOn:'<svg class="ic" viewBox="0 0 24 24" style="fill:currentColor"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
+  clip:'<svg class="ic" viewBox="0 0 24 24"><path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L9.7 17.2a1.7 1.7 0 0 1-2.4-2.4L15 7.1"/></svg>',
+  smile:'<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5v.01M15 9.5v.01"/></svg>',
+  smilePlus:'<svg class="ic" viewBox="0 0 24 24"><path d="M20.5 12A8.5 8.5 0 1 1 12 3.5"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5v.01M15 9.5v.01M18 3v5M15.5 5.5h5"/></svg>',
+  at:'<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg>',
+  list:'<svg class="ic" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6v.01M4.5 12v.01M4.5 18v.01"/></svg>',
+  quote:'<svg class="ic" viewBox="0 0 24 24"><path d="M7 7h4v4c0 3-1.5 5-4 6M15 7h4v4c0 3-1.5 5-4 6"/></svg>',
+  code:'<svg class="ic" viewBox="0 0 24 24"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg>',
+  link:'<svg class="ic" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>',
+  dots:'<svg class="ic" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/></svg>',
+  down:'<svg class="ic" viewBox="0 0 24 24"><path d="M12 4v12M6 11l6 6 6-6M5 20h14"/></svg>',
+  trash:'<svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>',
+  panel:'<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>',
+  x:'<svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  slack:'<svg class="ic" viewBox="0 0 24 24"><path d="M9 3.5a1.5 1.5 0 0 0 0 3h1.5V5A1.5 1.5 0 0 0 9 3.5zM9 8H4.5a1.5 1.5 0 0 0 0 3H9a1.5 1.5 0 0 0 0-3zM20.5 9a1.5 1.5 0 0 0-3 0v1.5H19A1.5 1.5 0 0 0 20.5 9zM16 9V4.5a1.5 1.5 0 0 0-3 0V9a1.5 1.5 0 0 0 3 0zM15 20.5a1.5 1.5 0 0 0 0-3h-1.5V19a1.5 1.5 0 0 0 1.5 1.5zM15 16h4.5a1.5 1.5 0 0 0 0-3H15a1.5 1.5 0 0 0 0 3zM3.5 15a1.5 1.5 0 0 0 3 0v-1.5H5A1.5 1.5 0 0 0 3.5 15zM8 15v4.5a1.5 1.5 0 0 0 3 0V15a1.5 1.5 0 0 0-3 0z"/></svg>',
+  img:'<svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg>',
+  upload:'<svg class="ic" viewBox="0 0 24 24"><path d="M12 16V4M6 9l6-6 6 6M5 20h14"/></svg>',
+};
+
+// ======================================================================
+// tempo
+// ======================================================================
+const DIAS=['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
+const MESES=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
+const cap = s => s ? s[0].toUpperCase()+s.slice(1) : s;
+function agora(){ return Date.now()/1000; }
+function rel(ts){
+  if(!ts) return '';
+  const d = agora() - Number(ts);
+  if(d < 50) return 'agora';
+  if(d < 3600) return Math.round(d/60)+' min';
+  const dt=new Date(ts*1000), ont=new Date(); ont.setDate(ont.getDate()-1);
+  if(dt.toDateString()===new Date().toDateString()) return Math.round(d/3600)+' h';
+  if(dt.toDateString()===ont.toDateString()) return 'ontem';
+  if(d < 6*86400) return DIAS[dt.getDay()];
+  return dt.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
+}
+function hhmm(ts){ return new Date(ts*1000).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); }
+function diaRotulo(ts){
+  const dt=new Date(ts*1000), hoje=new Date(), ont=new Date(); ont.setDate(hoje.getDate()-1);
+  if(dt.toDateString()===hoje.toDateString()) return 'Hoje';
+  if(dt.toDateString()===ont.toDateString()) return 'Ontem';
+  return cap(DIAS[dt.getDay()])+', '+dt.getDate()+' de '+MESES[dt.getMonth()];
+}
+function dataLonga(){ const d=new Date(); return cap(DIAS[d.getDay()])+', '+d.getDate()+' de '+MESES[d.getMonth()]; }
+function prazoInfo(p){
+  if(!p) return {txt:'', cls:'', ord:9e15, grupo:'Sem prazo'};
+  const temHora = p.includes('T');
+  const d = new Date(temHora ? p : p+'T23:59');
+  if(isNaN(d)) return {txt:p, cls:'', ord:9e15, grupo:'Sem prazo'};
+  const hoje=new Date(); const h0=new Date(hoje.getFullYear(),hoje.getMonth(),hoje.getDate());
+  const dd=new Date(d.getFullYear(),d.getMonth(),d.getDate());
+  const dias=Math.round((dd-h0)/86400000);
+  const hora = temHora ? ' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}) : '';
+  let txt, cls='', grupo;
+  if(d < hoje){ txt='atrasada · '+(dias===0?'hoje':dd.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'}))+hora; cls='late'; grupo='Atrasadas'; }
+  else if(dias===0){ txt='hoje'+hora; cls='today'; grupo='Hoje'; }
+  else if(dias===1){ txt='amanhã'+hora; grupo='Amanhã'; }
+  else if(dias<7){ txt=DIAS[d.getDay()]+hora; grupo='Esta semana'; }
+  else { txt=dd.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+hora; grupo='Depois'; }
+  return {txt, cls, ord:d.getTime(), grupo};
+}
+function tamanho(b){ if(!b) return ''; if(b<1024) return b+' B'; if(b<1048576) return Math.round(b/1024)+' KB'; return (b/1048576).toFixed(b<10485760?1:0).replace('.',',')+' MB'; }
+
+// ======================================================================
+// emojis (os mais usados no Slack; os do espaço vêm de ESC.emojis)
+// ======================================================================
+const EMOJI = {'+1':'👍','thumbsup':'👍','-1':'👎','thumbsdown':'👎','white_check_mark':'✅','heavy_check_mark':'✔️','eyes':'👀','pray':'🙏','joy':'😂','heart':'❤️','tada':'🎉','fire':'🔥','100':'💯','rocket':'🚀',
+'smile':'😄','smiley':'😃','grinning':'😀','slightly_smiling_face':'🙂','sweat_smile':'😅','rolling_on_the_floor_laughing':'🤣','laughing':'😆','wink':'😉','blush':'😊','innocent':'😇','upside_down_face':'🙃','relieved':'😌','heart_eyes':'😍','star-struck':'🤩','kissing_heart':'😘','yum':'😋','stuck_out_tongue':'😛','stuck_out_tongue_winking_eye':'😜','sunglasses':'😎','nerd_face':'🤓','face_with_monocle':'🧐','thinking_face':'🤔','hugging_face':'🤗','shushing_face':'🤫','zipper_mouth_face':'🤐','neutral_face':'😐','expressionless':'😑','no_mouth':'😶','smirk':'😏','face_with_rolling_eyes':'🙄','grimacing':'😬','pensive':'😔','sleepy':'😪','sleeping':'😴','mask':'😷','face_with_thermometer':'🤒','nauseated_face':'🤢','exploding_head':'🤯','partying_face':'🥳','pleading_face':'🥺','smiling_face_with_tear':'🥲','face_holding_back_tears':'🥹','saluting_face':'🫡','melting_face':'🫠','confused':'😕','worried':'😟','slightly_frowning_face':'🙁','open_mouth':'😮','astonished':'😲','flushed':'😳','scream':'😱','cold_sweat':'😰','cry':'😢','sob':'😭','disappointed':'😞','sweat':'😓','weary':'😩','tired_face':'😫','yawning_face':'🥱','triumph':'😤','rage':'😡','angry':'😠','skull':'💀','clown_face':'🤡','ghost':'👻','robot_face':'🤖','poop':'💩','hankey':'💩','see_no_evil':'🙈','hear_no_evil':'🙉','speak_no_evil':'🙊',
+'wave':'👋','raised_hands':'🙌','clap':'👏','ok_hand':'👌','muscle':'💪','point_up':'☝️','point_right':'👉','point_left':'👈','point_down':'👇','v':'✌️','crossed_fingers':'🤞','handshake':'🤝','writing_hand':'✍️','metal':'🤘','call_me_hand':'🤙','raised_hand':'✋','hand':'✋','fist':'✊','punch':'👊','facepunch':'👊','open_hands':'👐','palms_up_together':'🤲','pinched_fingers':'🤌','facepalm':'🤦','face_palm':'🤦','shrug':'🤷','man-shrugging':'🤷‍♂️','woman-shrugging':'🤷‍♀️','raising_hand':'🙋','bow':'🙇','brain':'🧠','eye':'👁️','dancer':'💃','man_dancing':'🕺','runner':'🏃',
+'white_heart':'🤍','black_heart':'🖤','green_heart':'💚','blue_heart':'💙','purple_heart':'💜','yellow_heart':'💛','orange_heart':'🧡','broken_heart':'💔','sparkling_heart':'💖','two_hearts':'💕',
+'warning':'⚠️','x':'❌','question':'❓','exclamation':'❗','bangbang':'‼️','heavy_plus_sign':'➕','heavy_minus_sign':'➖','no_entry':'⛔','no_entry_sign':'🚫','red_circle':'🔴','large_green_circle':'🟢','large_yellow_circle':'🟡','large_blue_circle':'🔵','white_circle':'⚪','black_circle':'⚫','ballot_box_with_check':'☑️','negative_squared_cross_mark':'❎','arrow_right':'➡️','arrow_left':'⬅️','arrow_up':'⬆️','arrow_down':'⬇️','repeat':'🔁','arrows_counterclockwise':'🔄','new':'🆕','ok':'🆗','sos':'🆘','up':'🆙','cool':'🆒','soon':'🔜','top':'🔝','information_source':'ℹ️','zap':'⚡','sparkles':'✨','boom':'💥','dart':'🎯','trophy':'🏆','medal':'🏅','first_place_medal':'🥇','gift':'🎁','balloon':'🎈','confetti_ball':'🎊','crown':'👑','gem':'💎','star':'⭐','star2':'🌟','dizzy':'💫','rainbow':'🌈','sunny':'☀️','cloud':'☁️','snowflake':'❄️','umbrella':'☂️',
+'bulb':'💡','memo':'📝','pencil2':'✏️','pushpin':'📌','round_pushpin':'📍','paperclip':'📎','calendar':'📆','date':'📅','spiral_calendar_pad':'🗓️','hourglass':'⌛','hourglass_flowing_sand':'⏳','alarm_clock':'⏰','stopwatch':'⏱️','clock3':'🕒','bell':'🔔','mega':'📣','loudspeaker':'📢','speech_balloon':'💬','thought_balloon':'💭','email':'📧','envelope':'✉️','inbox_tray':'📥','outbox_tray':'📤','package':'📦','clipboard':'📋','file_folder':'📁','open_file_folder':'📂','page_facing_up':'📄','bookmark_tabs':'📑','books':'📚','book':'📖','link':'🔗','lock':'🔒','unlock':'🔓','key':'🔑','mag':'🔍','gear':'⚙️','wrench':'🔧','hammer':'🔨','hammer_and_wrench':'🛠️','bug':'🐛','construction':'🚧','rotating_light':'🚨','computer':'💻','desktop_computer':'🖥️','keyboard':'⌨️','iphone':'📱','telephone_receiver':'📞','camera':'📷','movie_camera':'🎥','headphones':'🎧','microphone':'🎤','video_game':'🎮','chart_with_upwards_trend':'📈','chart_with_downwards_trend':'📉','bar_chart':'📊','moneybag':'💰','money_with_wings':'💸','dollar':'💵','credit_card':'💳','shopping_trolley':'🛒','scales':'⚖️','test_tube':'🧪','shield':'🛡️','toolbox':'🧰','broom':'🧹','floppy_disk':'💾','satellite':'📡','globe_with_meridians':'🌐','earth_americas':'🌎','world_map':'🗺️','house':'🏠','office':'🏢','airplane':'✈️','car':'🚗','checkered_flag':'🏁','triangular_flag_on_post':'🚩',
+'coffee':'☕','tea':'🍵','beer':'🍺','beers':'🍻','champagne':'🍾','clinking_glasses':'🥂','wine_glass':'🍷','pizza':'🍕','hamburger':'🍔','fries':'🍟','taco':'🌮','popcorn':'🍿','doughnut':'🍩','cookie':'🍪','cake':'🍰','birthday':'🎂','apple':'🍎','banana':'🍌','avocado':'🥑','cat':'🐱','dog':'🐶','unicorn_face':'🦄','monkey':'🐒','turtle':'🐢','snail':'🐌','rabbit':'🐰','fox_face':'🦊','penguin':'🐧','owl':'🦉','bee':'🐝','butterfly':'🦋','seedling':'🌱','herb':'🌿','four_leaf_clover':'🍀','sunflower':'🌻','rose':'🌹','cactus':'🌵','palm_tree':'🌴','christmas_tree':'🎄','jack_o_lantern':'🎃','santa':'🎅','flag-br':'🇧🇷','flag-us':'🇺🇸','flag-jp':'🇯🇵','moyai':'🗿','hole':'🕳️','bomb':'💣','zzz':'💤','dash':'💨','sweat_drops':'💦','muscle_arm':'💪'};
+const EMOJI_FREQ=['+1','white_check_mark','eyes','pray','joy','heart','tada','fire','100','rocket','raised_hands','clap','ok_hand','muscle','sweat_smile','thinking_face','smile','slightly_smiling_face','wink','sunglasses','heart_eyes','sob','scream','see_no_evil','face_palm','shrug','wave','handshake','crossed_fingers','point_up','warning','x','heavy_check_mark','bulb','memo','pushpin','calendar','hourglass_flowing_sand','coffee','beers'];
+function emojiNome(n){ return String(n||'').replace(/::skin-tone-\d$/,''); }
+function emojiHTML(nome, cls='emo'){
+  const n=emojiNome(nome);
+  if(EMOJI[n]) return `<span class="${cls}" title=":${esc(n)}:">${EMOJI[n]}</span>`;
+  let v=ESC.emojis[n];
+  if(typeof v==='string' && v.startsWith('alias:')){ const a=v.slice(6); if(EMOJI[a]) return `<span class="${cls}" title=":${esc(n)}:">${EMOJI[a]}</span>`; v=ESC.emojis[a]; }
+  if(typeof v==='string' && /^https?:/.test(v)) return `<img class="${cls}" src="${esc(v)}" alt=":${esc(n)}:" title=":${esc(n)}:">`;
+  return null;
+}
+
+// ======================================================================
+// texto do Slack (mrkdwn) -> HTML
+// ======================================================================
+function decodeEnt(s){ return String(s||'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&'); }
+function encurta(u){ u=decodeEnt(u).replace(/^https?:\/\//,''); return u.length>60?u.slice(0,57)+'…':u; }
+function fmtSlack(t){
+  const tok=[]; const put=h=>{ tok.push(h); return '\u0001'+(tok.length-1)+'\u0002'; };
+  let s=String(t||'');
+  s=s.replace(/```([\s\S]*?)```/g,(_,c)=>put('<pre>'+esc(decodeEnt(c.replace(/^\n/,'')))+'</pre>'));
+  s=s.replace(/`([^`\n]+)`/g,(_,c)=>put('<code>'+esc(decodeEnt(c))+'</code>'));
+  const me=meId();
+  s=s.replace(/<@([UW][A-Z0-9]+)(?:\|([^>]*))?>/g,(_,id,n)=>put(`<span class="men${id===me?' me':''}">@${esc(n||'alguém')}</span>`));
+  s=s.replace(/<#([CG][A-Z0-9]+)(?:\|([^>]*))?>/g,(_,id,n)=>put(`<a class="men" data-canal="${esc(id)}">#${esc(n||'canal')}</a>`));
+  s=s.replace(/<!(here|channel|everyone)(?:\|[^>]*)?>/g,(_,n)=>put(`<span class="men me">@${n}</span>`));
+  s=s.replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g,(_,n)=>put(`<span class="men">${esc(n||'@grupo')}</span>`));
+  s=s.replace(/<!date\^[^|>]*\|([^>]*)>/g,(_,n)=>put(esc(n)));
+  s=s.replace(/<((?:https?|mailto):[^|>]+)(?:\|([^>]+))?>/g,(_,u,l)=>{ const url=decodeEnt(u); return put(`<a data-url="${esc(url)}" title="${esc(url)}">${esc(l?decodeEnt(l):encurta(u))}</a>`); });
+  s=esc(decodeEnt(s));
+  // citação: linhas que começam com ">"
+  s=s.replace(/^&gt;\s?(.*)$/gm,(_,x)=>'<span class="cit">'+x+'</span>');
+  s=s.replace(/(^|[\s(\u0002])\*([^*\n]+)\*(?=[\s).,!?:;\u0001]|$)/g,'$1<b>$2</b>');
+  s=s.replace(/(^|[\s(\u0002])_([^_\n]+)_(?=[\s).,!?:;\u0001]|$)/g,'$1<i>$2</i>');
+  s=s.replace(/(^|[\s(\u0002])~([^~\n]+)~(?=[\s).,!?:;\u0001]|$)/g,'$1<s>$2</s>');
+  s=s.replace(/(^|[\s(])(https?:\/\/[^\s<\u0001]+[^\s<.,;:!?)\]\u0001])/g,(_,a,u)=>a+`<a data-url="${u}" title="${u}">${u.length>60?u.slice(0,57)+'…':u}</a>`);
+  // texto que já veio "plano" (pendências antigas): realça o seu nome
+  const meu=(D&&D.me&&D.me.nomeCompleto)||'';
+  if(meu) s=s.split('@'+esc(meu)).join('<span class="men me">@'+esc(meu)+'</span>');
+  s=s.replace(/:([a-z0-9_+'\-]+(?:::skin-tone-\d)?):/g,(x,n)=>emojiHTML(n)||x);
+  s=s.replace(/\u0001(\d+)\u0002/g,(_,i)=>tok[+i]);
+  return s;
+}
+function soEmoji(t){ return /^(\s*:[a-z0-9_+'\-]+(?:::skin-tone-\d)?:\s*){1,3}$/.test(t||''); }
+
+// ======================================================================
+// avatares e nomes de conversa
+// ======================================================================
+function iniciais(n){ n=String(n||'?').replace(/^[#@]/,'').replace(/^grupo:\s*/,'').trim(); const p=n.split(/[\s,]+/).filter(Boolean); return ((p[0]||'?')[0]+(p[1]?p[1][0]:'')).toUpperCase(); }
+function avatar(url, nome, cls='', tipo){
+  if(url) return `<div class="av ${cls}"><img src="${esc(url)}" onerror="this.parentNode.textContent='${esc(iniciais(nome))}'" alt=""></div>`;
+  if(tipo==='canal') return `<div class="av ${cls}">${ICON.hash}</div>`;
+  if(tipo==='privado') return `<div class="av ${cls}">${ICON.lock}</div>`;
+  if(tipo==='grupo') return `<div class="av ${cls}">${ICON.users}</div>`;
+  return `<div class="av ${cls}">${esc(iniciais(nome))}</div>`;
+}
+function tipoDe(nome){ nome=nome||''; if(nome.startsWith('@')) return 'dm'; if(nome.startsWith('#')) return 'canal'; return 'grupo'; }
+function label(n){ n=n||'?'; return /^[#@]|^grupo/.test(n)?n:(/\s/.test(n)?n:'#'+n); }
+function conversa(id){ return (D.recentes||[]).find(r=>r.id===id) || null; }
+function nomeConversa(id){
+  const r=conversa(id); if(r) return r.label;
+  const s=Object.values(D.seguidas||{}).find(c=>c.channel===id); if(s) return label(s.name);
+  const p=((P().voce||[]).concat(P().outros||[])).find(x=>x.channel===id); if(p) return p.label||id;
+  return id;
+}
+
+// ======================================================================
+// derivados do estado (pendências, promessas, tarefas)
+// ======================================================================
+function feito(k){ return !!(D.feitos && D.feitos[k]); }
+function seguidas(){ return Object.entries(D.seguidas||{}).map(([k,c])=>({...c,k})); }
+function avatarConversa(c){
+  const ms=c.mensagens||[];
+  if((c.name||'').startsWith('@')){ const o=ms.find(m=>!m.eu); return {url:o&&o.avatar||null,tipo:'dm'}; }
+  if(c.thread_ts){ const p=ms[0]; if(p&&p.avatar) return {url:p.avatar,tipo:'canal'}; }
+  return {url:null,tipo:tipoDe(c.name)};
+}
+function chavePend(c){ const a=c.analise||{}; return 'pend:'+c.k+':'+hash(a.pergunta||a.resumo||''); }
+function pendente(c){ const a=c.analise; return !!(a && a.pendente_resposta && !feito(chavePend(c))); }
+function tarefasDe(c){ const a=c.analise; if(!a||!a.tarefas) return []; return a.tarefas.map(t=>({...t, chave:c.k, conv:c.name, key:'tar:'+c.k+':'+hash(t.texto)})); }
+function todasTarefas(){ return seguidas().flatMap(tarefasDe); }
+const P = () => (D && D.pendencias) || {};
+function adiado(key, n){ const a=(D.adiados||{})[key]; return !!(a && a.ate>agora() && !((n||0)>(a.n||0))); }
+function okKey(x){ return 'ok:'+x.key+':'+(x.ultima_ts||x.ts||''); }
+function espera(desde){
+  const d=agora()-desde;
+  if(d<60) return 'agora';
+  if(d<3600) return 'há '+Math.max(1,Math.round(d/60))+' min';
+  if(d<86400){ const h=Math.floor(d/3600), m=Math.round((d%3600)/60); return 'há '+h+' h'+(h<3&&m>=5?' '+m:''); }
+  const dias=Math.round(d/86400); return 'há '+dias+' dia'+(dias>1?'s':'');
+}
+function calor(desde, n){ const h=(agora()-desde)/3600; if(h>=24||n>=3) return 'fervendo'; if(h>=2||n>=2) return 'quente'; return ''; }
+function cobrou(i){ if((i.n||1)<2) return ''; return (i.pessoas||[]).length>1 ? i.n+' pedidos' : 'cobrou '+i.n+'×'; }
+function esperaSeguida(c){
+  const ms=c.mensagens||[]; let ult=-1; ms.forEach((m,i)=>{ if(m.eu) ult=i; });
+  const dep=ms.slice(ult+1).filter(m=>!m.eu);
+  if(!dep.length){ const u=ms.slice(-1)[0]; return {desde:Number(u?u.ts:c.atualizado||agora()), n:1, de:u&&u.userName, avatar:u&&u.avatar, pessoas:[]}; }
+  const eu=(D.me&&D.me.nomeCompleto)||'\u0000';
+  const ped=dep.filter(m=>(m.text||'').includes('@'+eu));
+  let n=0, ant=null; for(const m of ped){ if(!ant||m.user!==ant.user||Number(m.ts)-Number(ant.ts)>1800) n++; ant=m; }
+  n=Math.max(1,n);
+  const l=dep[dep.length-1];
+  return {desde:Number(dep[0].ts), n, de:l.userName, avatar:l.avatar, pessoas:[...new Set((ped.length?ped:dep).map(m=>m.userName))]};
+}
+// cada item sabe abrir a conversa certa no chat: {channel, thread}
+function alvoAw(x){ return {channel:x.channel, thread: x.tipo==='mencao' && x.thread_ts ? x.thread_ts : null}; }
+function alvoSeg(c){ return {channel:c.channel||c.k.split(':')[0], thread:c.thread_ts||null}; }
+function precisaTodos(){
+  const out=[];
+  for(const x of P().voce||[]){
+    if(feito(okKey(x))) continue;
+    out.push({kind:'aw', key:x.key, ok:okKey(x), desde:Number(x.desde), n:x.n||1, pessoas:x.pessoas||[], de:x.de||'?', avatar:x.avatar,
+      onde: x.tipo==='dm'?'mensagem direta':label(x.label), titulo:x.titulo, texto:x.texto||'', alvo:alvoAw(x), x});
+  }
+  // conversa acompanhada em que a última mensagem é sua: você já respondeu (o Claude confirma na próxima leitura)
+  const respondeu=c=>{ const u=(c.mensagens||[]).slice(-1)[0]; return !!(u && u.eu); };
+  for(const c of seguidas().filter(c=>pendente(c) && !respondeu(c))){
+    const w=esperaSeguida(c);
+    out.push({kind:'seg', key:chavePend(c), ok:chavePend(c), desde:w.desde, n:w.n, pessoas:w.pessoas, de:w.de||label(c.name), avatar:w.avatar,
+      onde:label(c.name), titulo:(c.analise&&c.analise.titulo)||c.titulo, texto:c.analise.pergunta||c.analise.resumo||'', alvo:alvoSeg(c), c});
+  }
+  const peso=i=>({fervendo:2,quente:1})[calor(i.desde,i.n)]||0;
+  return out.sort((a,b)=>peso(b)-peso(a) || a.desde-b.desde);
+}
+// quem espera: quem pediu (não quem escreveu por último)
+function quemEspera(i){
+  const ps=(i.pessoas||[]).filter(Boolean);
+  if(ps.length>2) return {nome:ps[0]+' e mais '+(ps.length-1), plural:true};
+  if(ps.length===2) return {nome:ps[0]+' e '+ps[1], plural:true};
+  return {nome:ps[0]||i.de||'Alguém', plural:false};
+}
+function precisaItens(){ return precisaTodos().filter(i=>!adiado(i.key,i.n)); }
+function promessasTodas(){
+  const out=[], chSeg=new Set(seguidas().map(c=>c.channel||c.k.split(':')[0]));
+  for(const c of seguidas()) for(const t of tarefasDe(c)) if(t.tipo==='prometi')
+    out.push({kind:'tarefa', key:t.key, texto:t.texto, prazo:t.prazo, onde:label(c.name), para:t.para, alvo:alvoSeg(c)});
+  for(const p of P().promessas||[]){ if(chSeg.has(p.channel)) continue;
+    out.push({kind:'msg', key:p.key, texto:p.texto, prazo:p.prazo, onde:label(p.label), p, alvo:{channel:p.channel, thread:p.thread_ts||null}}); }
+  return out.filter(x=>!feito(x.key)).map(x=>({...x, pi:prazoInfo(x.prazo)})).sort((a,b)=>a.pi.ord-b.pi.ord);
+}
+function promessasItens(){ return promessasTodas().filter(x=>!adiado(x.key,0)); }
+function outrosTodos(){
+  const out=[];
+  for(const x of P().outros||[]){ const ok='ok:'+x.key+':'+x.ts; if(feito(ok)) continue;
+    out.push({kind:'ao', key:x.key, ok, quem:x.quem||(x.label||'').replace(/^[@#]/,''), avatar:x.avatar, texto:x.texto||'', desde:Number(x.ts),
+      onde:x.tipo==='dm'?'mensagem direta':label(x.label), alvo:{channel:x.channel, thread:x.thread_ts||null}, x}); }
+  for(const c of seguidas()) for(const a of ((c.analise||{}).aguardando_de||[])){
+    const key='ag:'+c.k+':'+hash(a.quem+'|'+a.o_que); if(feito(key)) continue;
+    out.push({kind:'ag', key, ok:key, quem:a.quem, texto:a.o_que, desde:Number(c.atualizado||agora()), onde:label(c.name), alvo:alvoSeg(c)}); }
+  return out.sort((a,b)=>a.desde-b.desde);
+}
+function outrosItens(){ return outrosTodos().filter(x=>!adiado(x.key,0)); }
+function tarefasAbertas(){
+  return todasTarefas().filter(t=>t.tipo!=='prometi' && !feito(t.key) && !adiado(t.key,0))
+    .map(t=>({...t,pi:prazoInfo(t.prazo),alvo:alvoSeg({...D.seguidas[t.chave],k:t.chave})})).sort((a,b)=>a.pi.ord-b.pi.ord);
+}
+function adiadosTodos(){
+  return [...precisaTodos().filter(i=>adiado(i.key,i.n)).map(i=>({key:i.key,t:i.de+' · '+i.onde,alvo:i.alvo})),
+    ...promessasTodas().filter(p=>adiado(p.key,0)).map(p=>({key:p.key,t:'Promessa: '+p.texto,alvo:p.alvo})),
+    ...outrosTodos().filter(o=>adiado(o.key,0)).map(o=>({key:o.key,t:'Esperando '+(o.quem||o.onde),alvo:o.alvo})),
+    ...todasTarefas().filter(t=>!feito(t.key)&&adiado(t.key,0)).map(t=>({key:t.key,t:t.texto,alvo:alvoSeg({...D.seguidas[t.chave],k:t.chave})}))];
+}
+function contagem(prazo){
+  if(!prazo) return {txt:'sem prazo', cls:''};
+  const pi=prazoInfo(prazo);
+  if(prazo.includes('T')){
+    const t=new Date(prazo).getTime()/1000, d=t-agora();
+    if(d<0){ const h=-d/3600; return {txt:'atrasada '+(h<1?Math.max(1,Math.round(-d/60))+' min':h<48?Math.round(h)+' h':Math.round(h/24)+' dias'), cls:'fervendo'}; }
+    if(pi.grupo==='Hoje'){ const h=Math.floor(d/3600), m=Math.round((d%3600)/60); return {txt:'vence em '+(h?h+' h'+(m?' '+m:''):Math.max(1,m)+' min')+' · '+hhmm(t), cls:d<7200?'fervendo':'quente'}; }
+  }
+  if(pi.cls==='late') return {txt:'atrasada · '+pi.txt.replace(/^atrasada · /,''), cls:'fervendo'};
+  return {txt:pi.txt, cls:pi.cls==='today'?'quente':''};
+}
+function paraHoje(g){ return g==='Hoje'||g==='Atrasadas'; }
+function hoje0(){ const x=new Date(); x.setHours(0,0,0,0); return x.getTime()/1000; }
+function ultimaAtividade(c){ const u=(c.mensagens||[]).slice(-1)[0]; return Number(u?u.ts:c.adicionado||0); }
+// a conversa acompanhada que corresponde a um chat aberto (thread primeiro)
+function seguidaDoChat(ch, th){
+  const s=D.seguidas||{};
+  if(th && s[ch+':'+th]) return {...s[ch+':'+th], k:ch+':'+th};
+  if(s[ch]) return {...s[ch], k:ch};
+  return null;
+}
+function pendenciaDoChat(ch, th){
+  return precisaItens().find(i=>i.alvo.channel===ch && (th ? i.alvo.thread===th : true)) || null;
+}

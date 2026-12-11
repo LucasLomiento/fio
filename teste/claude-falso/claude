@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Um `claude` de mentira para os testes do Fio: respostas de roteiro, sem gastar o limite do plano.
+Entra na frente no PATH (teste/fotos.sh e teste/rodar.sh); o Fio de verdade usa o `claude` real."""
+import datetime as dt
+import json
+import sys
+import time
+
+a = sys.argv[1:]
+if a[:2] == ["auth", "status"]:
+    print(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "team"}))
+    sys.exit(0)
+schema = json.loads(a[a.index("--json-schema") + 1]) if "--json-schema" in a else None
+system = a[a.index("--system-prompt") + 1] if "--system-prompt" in a else ""
+prompt = a[-1]
+time.sleep(1.2)
+hoje = dt.date.today()
+def quando(d, h):
+    return dt.datetime.combine(hoje + dt.timedelta(days=d), dt.time(h)).isoformat(timespec="minutes")
+
+if schema and "guia" in schema.get("properties", {}):
+    out = {"guia": "Escreve curto e direto, quase sempre em minúsculas, sem ponto final.\n"
+                   "Quebra a resposta em duas linhas quando dá um prazo (\"consigo sim\" / \"te mando até 17h blz?\").\n"
+                   "Usa \"blz\", \"show\", \"tmj\", \"sem stress\" e 👍 / 🙏 com a equipe; com cliente, em inglês, fica mais formal.",
+           "idiomas": "português com a equipe; inglês com cliente", "frases": ["blz?", "show", "tmj", "sem stress", "pode deixar"],
+           "exemplos": [1, 2, 3]}
+    print(json.dumps({"type": "result", "result": "", "structured_output": out}))
+    sys.exit(0)
+elif schema:
+    p = prompt.lower()
+    if "aurora" in p:
+        out = {"titulo": "Migração do GitBook da Aurora", "resumo": "A migração trava na sexta. Rui pediu que você revise a seção de onboarding até quinta 17h (bloqueia o deploy) e a Ana quer o link quando terminar.",
+               "me_envolve": True, "pendente_resposta": True, "pergunta": "Rui: consegue revisar a seção de onboarding até quinta 17h?",
+               "prioridade": "alta", "tarefas": [
+                   {"texto": "Revisar a seção de onboarding", "prazo": quando(1, 17), "tipo": "pediram", "bloqueante": True, "para": "Rui Campos"},
+                   {"texto": "Mandar o link da revisão para a Ana", "prazo": None, "tipo": "pediram", "bloqueante": False, "para": "Ana Prado"}],
+               "aguardando_de": [{"quem": "Rui Campos", "o_que": "revisão do PR #12"}]}
+    elif "sales" in p or "db/23" in p:
+        out = {"titulo": "Fase 8 do dashboard", "resumo": "A Bia subiu a fase 8; falta rodar o db/23 antes das 18h para a página de budget abrir.",
+               "me_envolve": True, "pendente_resposta": True, "pergunta": "Bia: você consegue rodar o db/23 hoje, antes das 18h?",
+               "prioridade": "alta", "tarefas": [{"texto": "Rodar o db/23", "prazo": quando(0, 18), "tipo": "pediram", "bloqueante": True, "para": "Bia Nunes"}],
+               "aguardando_de": []}
+    else:
+        out = {"titulo": "Orçamento do GitBook", "resumo": "A Ana pediu o orçamento do GitBook até amanhã e mandou a planilha do cliente.",
+               "me_envolve": True, "pendente_resposta": False, "pergunta": None, "prioridade": "media",
+               "tarefas": [{"texto": "Mandar o orçamento do GitBook para a Ana", "prazo": quando(1, 12), "tipo": "prometi", "bloqueante": False, "para": "Ana Prado"}],
+               "aguardando_de": []}
+    print(json.dumps({"type": "result", "result": "", "structured_output": out}))
+    sys.exit(0)
+else:
+    s = system.lower() + prompt.lower()
+    if "resuma" in prompt.lower():
+        texto = "- Migração do GitBook da Aurora trava na sexta\n- Rui quer a revisão do onboarding até quinta 17h (bloqueia o deploy)\n- O PR #12 do importador já foi aprovado\n- Esperam de você: a revisão e o link para a Ana"
+    elif "inglês" in s or "english" in s:
+        texto = "sure! I'll review the onboarding section by Thursday 5pm and send you the link 👍"
+    elif "curta" in s:
+        texto = "reviso até quinta 17h 👍"
+    else:
+        texto = "opa, consigo sim\nreviso a seção de onboarding até quinta 17h e te mando o link blz?"
+    out = {"type": "result", "result": texto}
+print(json.dumps(out))

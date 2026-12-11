@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Abre a janela do Fio (o painel) e liga a ponte com o Slack.
+# Roda sempre com a conta Empresa do Claude (a mesma do Omarchy).
+set -euo pipefail
+AQUI="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+export GDK_BACKEND="${GDK_BACKEND:-wayland}"
+cd "$AQUI"
+exec python3 -m fio "$@"

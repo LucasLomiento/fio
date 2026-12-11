@@ -1,0 +1,68 @@
+"""Reuniões de hoje, lidas do mesmo lugar que a barra do Omarchy já usa:
+o script calendar_events.py do plugin do relógio (cache offline do Thunderbird,
+Google Calendar do trabalho incluído). Não duplica a leitura do Thunderbird.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import subprocess
+
+SCRIPT = os.path.expanduser(
+    "~/.config/omarchy/plugins/lucaslomiento.clock/calendar_events.py"
+)
+
+
+def reunioes_hoje() -> list[dict]:
+    if not os.path.exists(SCRIPT):
+        return []
+    try:
+        p = subprocess.run(["python3", SCRIPT], capture_output=True, text=True, timeout=25)
+        data = json.loads(p.stdout or "{}")
+    except Exception:
+        return []
+    if not data.get("ok"):
+        return []
+    hoje = dt.date.today()
+    out = []
+    for e in data.get("events", []):
+        try:
+            if e.get("allDay"):
+                d = dt.date.fromisoformat(e["startDate"])
+                if d != hoje:
+                    continue
+                inicio_label, ordem = "dia inteiro", 0
+                hora_iso = fim_iso = None
+            else:
+                start = dt.datetime.fromtimestamp(e["start"] / 1000)
+                if start.date() != hoje:
+                    continue
+                inicio_label = start.strftime("%H:%M")
+                ordem = e["start"]
+                hora_iso = start.isoformat(timespec="minutes")
+                fim_iso = (dt.datetime.fromtimestamp(e["end"] / 1000).isoformat(timespec="minutes")
+                           if e.get("end") else None)
+        except Exception:
+            continue
+        out.append({
+            "titulo": e.get("title", "(sem título)"),
+            "inicio": inicio_label,
+            "inicio_iso": hora_iso,
+            "fim_iso": fim_iso,
+            "ordem": ordem,
+            "url": e.get("url"),
+            "urlLabel": e.get("urlLabel"),
+        })
+    out.sort(key=lambda x: x["ordem"])
+    return out
+
+
+if __name__ == "__main__":
+    for r in reunioes_hoje():
+        print(r["inicio"], "·", r["titulo"], ("· " + r["url"]) if r.get("url") else "")
+
+
+def disponivel() -> bool:
+    """Há de onde ler a agenda? (o plugin do relógio do Omarchy com o Thunderbird)"""
+    return os.path.exists(SCRIPT)

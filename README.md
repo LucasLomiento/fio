@@ -1,0 +1,184 @@
+# Fio
+
+Um assistente pessoal, só seu, que acompanha o **Slack** com o **Claude**: você
+escolhe uma conversa, e o Claude te mostra num painel bonito e minimalista o que
+é tarefa sua, o que está pendente de resposta, quem te marcou, os prazos e as
+reuniões de hoje. E, sem gastar Claude nenhum, o Fio descobre sozinho quem está
+esperando resposta sua, o que você prometeu e o que você está esperando dos outros.
+
+Nada é instalado no Slack e nada é pedido ao admin do workspace. O Fio lê pela
+**mesma sessão que você já usa** no app do Slack, na sua máquina.
+
+![painel do Fio](teste/ultimo-print.png)
+
+## A janela
+
+Feita para quem abre pela primeira vez: tudo tem botão com nome, e passar o
+mouse explica o que cada coisa faz. Não precisa decorar atalho.
+
+- **Boas-vindas (primeira vez):** o que o Fio faz → **Conectar** (confere o
+  Slack, o Claude e a agenda a cada 3 s, com botões *Abrir o Slack pelo Fio*,
+  *Fechar e abrir pelo Fio* e *Entrar no Claude*) → aprender o seu jeito de
+  escrever (opcional) → escolher as conversas que o Claude acompanha (opcional)
+  → um mapa da tela. Dá para rever em *Ajustes*.
+- **Lateral:** Início, *Precisa de você*, *Você prometeu*, *Esperando dos outros*,
+  *Tarefas*, *Adiados*; depois **Favoritos**, **Claude acompanha** e **as mesmas
+  seções do seu Slack, na mesma ordem** (com o emoji delas), *Canais* e
+  *Mensagens diretas*. Não lidas em negrito, menções em vermelho, ✦ = o Claude
+  acompanha, ● = alguém espera você ali. Seções recolhem; listas longas têm
+  *Mostrar todas*.
+- **Chat (qualquer conversa, ao vivo, sem gastar Claude):** mensagens com
+  formatação, menções, emojis (inclusive os do seu espaço), imagens (clique
+  amplia), arquivos com *Baixar* (vai para Downloads, com *Abrir* / *Mostrar na
+  pasta*), reações (clique para reagir junto), apps, "(editada)", separador de
+  *Novas mensagens*, rolar para cima carrega as anteriores e marca como lida.
+  Passando o mouse numa mensagem: **reagir, responder na thread, copiar** e
+  **⋯** (abrir no Slack, acompanhar a thread com o Claude, **editar** e
+  **apagar** as suas).
+- **Caixa de escrever:** **arraste arquivos** (ou cole uma imagem, ou 📎), até
+  10 por mensagem e 50 MB cada; emojis; **@** sugere pessoas do espaço;
+  negrito, itálico, riscado, código, lista e citação. Enter envia,
+  Shift+Enter quebra a linha. **✦ Escrever pra mim** (o Claude escreve a
+  resposta no seu jeito) e **✦ Ajustar** (outra versão, mais curta, mais
+  formal, mais simpática, corrigir o português, em inglês). Texto escrito pelo
+  Claude pede um segundo clique (**Revisei, enviar**). O rascunho fica guardado
+  por conversa, com os anexos.
+- **Aviso no topo do chat:** quando alguém espera você naquela conversa, com
+  *Escrever pra mim*, *Resolvido* e *Adiar*.
+- **Painel da direita:** **Thread** (com a própria caixa de escrever e arrastar
+  arquivos), **Claude** (resumo, o que esperam de você, suas tarefas, perguntar
+  ao Claude; numa conversa não acompanhada: *Acompanhar* ou *Resumir agora*,
+  uma vez só), **Detalhes** (tema, pessoas, arquivos recentes) e **Hoje**
+  (reuniões e tarefas por prazo). Esconde pelo botão do canto.
+- **Início:** a *linha do dia* (reuniões, prazos, agora e janelas livres no seu
+  expediente), quatro cartões que abrem a lista inteira, *Primeiros passos*
+  (some quando você termina) e as listas com botões sempre à vista:
+  **Responder**, **Resolvido** (com *Desfazer*) e **Adiar**.
+  - **Precisa de você:** DMs, grupos e menções em que outra pessoa falou por
+    último e você não respondeu nem reagiu (até 7 dias), com *há quanto tempo*
+    e *cobrou 2×*. Um "valeu!" / "ok 👍" no fim não conta.
+  - **Você prometeu:** frases suas com compromisso e prazo, com contagem; aviso
+    30 min antes.
+  - **Esperando dos outros:** perguntas suas sem resposta há mais de 1 h.
+- **Fechar o dia:** o que você respondeu e resolveu, o que fica para amanhã
+  (*Adiar tudo para amanhã às 9:00*) e o que ainda espera dos outros.
+- **Avisos na área de trabalho:** só de **tarefas**, com o ícone do Fio: tarefa
+  nova que alguém te passou numa conversa acompanhada, prazo chegando (30 min
+  antes) e item adiado de volta. Mensagens e menções quem avisa é o Slack.
+- **Ajustes:** conexões (com o que fazer quando algo falta), o Claude ler
+  sozinho ou só quando você pede, cada tipo de aviso, texto maior, expediente.
+- **Sem o Slack conectado:** um aviso com *Abrir o Slack pelo Fio* aparece no
+  início e no chat; nada se perde, o envio só volta quando reconectar.
+
+O Claude Haiku lê cada novidade das conversas **acompanhadas** (rápido e barato);
+as perguntas, as respostas e as reescritas usam o Sonnet, e só quando você clica
+(`FIO_MODELO`, `FIO_MODELO_CHAT`). *Precisa de você*, *Você prometeu* e *Esperando
+dos outros* não usam o Claude: saem da busca do Slack e de leituras curtas das
+conversas (no máximo 8 a cada ~2 min, com cache).
+
+## Como funciona
+
+O Slack é um app Electron. O lançador do Fio o abre com a porta de depuração
+local do Chromium (`--remote-debugging-port`, só em `127.0.0.1`) — uma opção do
+próprio Slack, **sem tocar em nenhum arquivo dele** (diferente de um patch no
+`app.asar`, que quebra a cada atualização).
+
+Desde o Slack 4.53 o Chromium só aceita essa porta **fora do perfil padrão**
+(sem isso o Slack nem abre: *"Refusing to launch: --remote-debugging-port
+requires --user-data-dir pointing outside the default profile"*). Por isso o
+Slack aberto pelo atalho usa um perfil próprio, `~/.config/Slack-fio`, copiado
+uma vez do seu (sem caches, ~20 MB) para você continuar logado. O perfil
+original `~/.config/Slack` fica intacto. Se o Slack recusar a porta por qualquer
+outro motivo, o lançador abre o Slack normal — você nunca fica sem Slack.
+
+Por essa porta o Fio:
+
+1. põe um **✦** ao passar o mouse numa mensagem — clicou, o Claude passa a
+   acompanhar aquela conversa (e tenta entrar também no menu de botão direito).
+   Se a mensagem é de uma **thread** (ou tem respostas), acompanha a thread; se
+   é solta, o canal ou a DM inteira — e aí também as respostas novas nas
+   threads dele, porque no Slack quase tudo acontece em thread;
+2. aceita o **link** de uma mensagem (⋯ → Copiar link) colado na busca de
+   *Acompanhar*;
+3. a cada ~20 s, lê as novidades das conversas acompanhadas **pela sua própria
+   sessão autenticada** e manda o texto para o Claude resumir.
+
+O **token do Slack nunca sai da página** — o Fio recebe só o texto das
+mensagens, que é o que o Claude precisa ler. As reuniões vêm do mesmo lugar que
+a barra do Omarchy já usa (cache do Thunderbird, com o Google Calendar do
+trabalho). Tudo roda na sua máquina; o único serviço externo é o Claude da sua
+conta Empresa, como quando você cola uma conversa no chat.
+
+## Instalar
+
+```bash
+./instalar.sh
+```
+
+Põe o **Fio** no menu, faz o atalho do **Slack** abrir com a porta do Fio e cria
+os comandos `fio` e `fio-slack`. Depois, uma vez:
+
+1. feche o Slack **por completo** (bandeja → Sair; `Super+W` não basta);
+2. abra o Slack de novo pelo menu;
+3. abra o **Fio**.
+
+Para desfazer: `./instalar.sh --remover` (os dados em `~/.local/share/fio` ficam).
+
+## Experimentar sem a conta real
+
+```bash
+teste/rodar.sh              # abre o Fio contra um "Slack de mentira"
+teste/rodar.sh --offscreen  # roda escondido e salva teste/ultimo-print.png
+FOTOS=/tmp/f teste/fotos.sh preparar                  # para tirar prints de telas específicas
+FOTOS=/tmp/f teste/fotos.sh foto chat "abrirChat('C0AURO1')"
+FOTOS=/tmp/f teste/fotos.sh parar
+```
+
+O Slack de mentira tem seções, arquivos (imagem, PDF, planilha), reações, app,
+mensagem editada e aceita enviar arquivos, reagir, editar, apagar e marcar como
+lida (`/_enviadas` mostra o que o Fio mandou). Os testes usam um **Claude de
+mentira** (`teste/claude-falso/claude`, respostas de roteiro) para não gastar o
+limite do plano; `CLAUDE_REAL=1 teste/rodar.sh` usa o de verdade.
+
+## Precisa de
+
+`python-gobject`, `gtk4`, `webkitgtk-6.0`, `wl-clipboard`, o `claude` no PATH e o
+Slack em `/usr/bin/slack`. (O instalador confere.)
+
+## Conferido no Slack de verdade (09/12/2026, Slack 4.53)
+
+- cada mensagem é um `[data-qa=message_container]` com `data-msg-ts` e
+  `data-msg-channel-id`; nas listas (DMs, atividade) o item tem `data-item-key`
+  com o id da conversa — todos os pontos com ✦ identificam a conversa;
+- a API responde em `app.slack.com/api/…` (o domínio do time recusa por CORS);
+- menções (`search.messages`), threads (`conversations.replies`), histórico e
+  nomes de DM/grupo funcionando; links montados no domínio do time;
+- `conversations.history` com `oldest` de **mais de 6 casas decimais** devolve
+  vazio, sem erro (o agente normaliza; o Slack falso imita).
+
+O teste de ponta a ponta (`teste/rodar.sh`) usa um Slack de mentira que imita
+essa estrutura. Se o Slack mudar o DOM, `fio/pagejs/agent.js` é onde ficam os
+seletores (`window.__FIO._alvo(el)` mostra o que ele entende de um elemento).
+
+## Mapa
+
+| arquivo | o que é |
+|---|---|
+| `fio/cdp.py` | cliente do DevTools (websocket), só biblioteca padrão |
+| `fio/pagejs/agent.js` | roda dentro do Slack: botão, menu, leitura pela sessão |
+| `fio/bridge.py` | a ponte: lê o Slack, chama o Claude, guarda e avisa |
+| `fio/pendencias.py` | quem espera você, promessas e prazos no texto, esperando dos outros (sem Claude) |
+| `fio/claude.py` | `claude -p` com JSON Schema (resumo, tarefas, resposta) |
+| `fio/calendario.py` | reuniões de hoje (via o script do relógio do Omarchy) |
+| `fio/store.py` | estado em `~/.local/share/fio/state.json` |
+| `fio/tema.py` | cores e fontes lidas do Zed (a cara do Crew) |
+| `fio/chat.py` | o chat: ler ao vivo, imagens, enviar com arquivos, reagir, editar, apagar, baixar |
+| `fio/app.py` | a janela (GTK4 + WebKit) e as ações da página |
+| `ui/index.html`, `ui/fio.css` | a página e o visual |
+| `ui/js/base.js` | estado, ícones, emojis, texto do Slack → HTML, pendências |
+| `ui/js/lateral.js` | barra de cima, lateral (seções do Slack) e barra de baixo |
+| `ui/js/chat.js` | mensagens, caixa de escrever, anexos, @menção, emojis, menus |
+| `ui/js/telas.js` | início, listas, fechar o dia, seu jeito, ajustes, boas-vindas |
+| `ui/js/painel.js` | painel da direita (thread, Claude, detalhes, hoje) e a paleta |
+| `ui/js/eventos.js` | cliques, digitação, arrastar e soltar, respostas do app |
+| `slack/manifest.json.ref` | o caminho "app no workspace" — **não usado** (pedia aprovação do admin) |

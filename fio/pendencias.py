@@ -1,0 +1,393 @@
+"""O que está esperando você e o que você está esperando, sem o Claude.
+
+Tudo sai de olhar o Slack: quem falou por último numa DM, se você respondeu
+(ou reagiu) depois de ser marcado numa thread, se alguém respondeu à sua
+pergunta. As suas promessas ("te mando até umas 17h") saem das suas próprias
+mensagens, com o prazo lido do texto.
+
+Feito para gastar pouco do Slack: as suas mensagens recentes (uma busca)
+respondem a maior parte; o resto é lido no máximo `orcamento` vezes por
+varredura e guardado em cache (a conversa só é relida quando muda).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import re
+import time
+from typing import Callable, Optional
+
+SETE_DIAS = 7 * 86400
+JANELA_PROMESSAS = 3 * 86400
+RAJADA = 1800  # mensagens com menos de 30 min entre si contam como uma cobrança só
+
+
+def _f(ts) -> float:
+    try:
+        return float(ts or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+_EMOJI = re.compile(r":[a-z0-9_+\-']+:|[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]")
+_FECHA = re.compile(r"^(?:(?:muito |mt |mto |super |tamo |ta |tá )?(?:obrigad[oa]s?|brigad[oa]|valeu+|vlw+|ok+|okay|blz|beleza|show|top|perfeito|perfeita|"
+                    r"combinado|fechado|fechou|tmj|junto|massa|boa|[óo]timo|legal|certo|entendi|anotado|de nada|imagina|maravilha|"
+                    r"thanks?|thank you|thx|ty|great|perfect|sounds good|cool|nice|got it|noted|awesome|sure|np|no worries|"
+                    r"you'?re welcome|kk+|haha+|rs+)[\s!.,]*)+$")
+
+
+def _fechamento(texto: str | None) -> bool:
+    """'valeu!', 'ok 👍', 'perfeito, obrigada!' ou só emoji: encerra a conversa, não pede resposta."""
+    texto = texto or ""
+    if "?" in texto:
+        return False
+    t = re.sub(r"@\S+(?:\s[A-ZÀ-Ý][\wÀ-ÿ]+)?", " ", texto)
+    t = re.sub(r"\s+", " ", _EMOJI.sub(" ", t.lower())).strip(" !.,~")
+    return not t or (len(t) <= 40 and bool(_FECHA.match(t)))
+
+
+def _leve(m: dict) -> dict:
+    return {k: m.get(k) for k in ("ts", "user", "userName", "avatar", "text", "eu", "thread_ts", "reagi")}
+
+
+def _cobrancas(msgs: list[dict]) -> int:
+    n, ant = 0, None
+    for m in msgs:
+        if ant is None or m.get("user") != ant.get("user") or _f(m["ts"]) - _f(ant["ts"]) > RAJADA:
+            n += 1
+        ant = m
+    return n
+
+
+# ---------------------------------------------------------------------------
+# promessas: "te mando até umas 17h", "subo a correção hoje ainda", "I'll send it by 5pm"
+# ---------------------------------------------------------------------------
+_VERBO = re.compile(
+    r"\b(?:mando|envio|passo|subo|rodo|fa[çc]o|fecho|termino|entrego|reviso|olho|vejo|confiro|ajusto|corrijo|"
+    r"publico|testo|preparo|resolvo|aviso|falo|retorno|respondo|ligo|agendo|marco|consigo|cubro|"
+    r"mandar|enviar|passar|subir|rodar|fazer|fechar|terminar|entregar|revisar|olhar|ver|conferir|ajustar|"
+    r"corrigir|publicar|testar|preparar|resolver|avisar|retornar|responder|ligar|agendar|marcar)\b"
+    r"|\b(?:i'?ll|i will|will send|will do|will have|going to)\b", re.I)
+# pedido a outra pessoa ("consegue me mandar até 17h?") não é promessa sua
+_PEDIDO = re.compile(r"\b(?:consegue|conseguem|pode|podem|poderia|poderiam|voc[êe]|vc|can you|could you|would you)\b", re.I)
+_MINHA = re.compile(r"\b(?:eu|te|vou|j[áa]|i'?ll|i will|consigo)\b", re.I)
+
+_DIAS = {"segunda": 0, "terça": 1, "terca": 1, "quarta": 2, "quinta": 3, "sexta": 4, "sábado": 5, "sabado": 5,
+         "domingo": 6, "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5,
+         "sunday": 6}
+_RE_DIA = re.compile(r"\b(" + "|".join(sorted(_DIAS, key=len, reverse=True)) + r")(?:-feira)?\b", re.I)
+_RE_REL = re.compile(r"\b(?:daqui|em|in)\s+(?:a\s+|uns\s+|umas\s+|about\s+)?(\d{1,3})\s*(min|minutos|minutes|h|horas?|hours?)\b", re.I)
+_RE_HORA = re.compile(r"(?<![\d/.,])(\d{1,2})\s*(?:h|:)\s*(\d{2})?(?![\d%])", re.I)
+_RE_AMPM = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", re.I)
+_PERIODOS = [
+    (re.compile(r"\b(?:fim|final) do dia\b|\beod\b|\bend of (?:the )?day\b|\bfim da tarde\b", re.I), (18, 0)),
+    (re.compile(r"\bdepois do almo[çc]o\b|\bafter lunch\b", re.I), (14, 0)),
+    (re.compile(r"\bmeio[- ]dia\b|\bnoon\b", re.I), (12, 0)),
+    (re.compile(r"\b(?:de|pela) manh[ãa]\b|\bthis morning\b|\bin the morning\b", re.I), (12, 0)),
+    (re.compile(r"\b(?:[àa]|de|pela) tarde\b|\bthis afternoon\b|\bin the afternoon\b", re.I), (18, 0)),
+]
+
+
+def prazo_de(texto: str, quando: float) -> tuple[Optional[str], Optional[str]]:
+    """Lê um prazo do texto. Devolve (ISO, trecho que deu o prazo) ou (None, None).
+    ISO com hora ("2026-12-09T17:00") ou só data ("2026-12-10")."""
+    base = dt.datetime.fromtimestamp(quando)
+    t = texto or ""
+    m = _RE_REL.search(t)
+    if m:
+        n, u = int(m.group(1)), m.group(2).lower()
+        delta = dt.timedelta(minutes=n) if u.startswith("min") else dt.timedelta(hours=n)
+        return (base + delta).isoformat(timespec="minutes"), m.group(0)
+
+    dia: Optional[dt.date] = None
+    trecho = None
+    low = t.lower()
+    if re.search(r"\b(?:amanh[ãa]|tomorrow)\b", low):
+        dia, trecho = base.date() + dt.timedelta(days=1), "amanhã"
+    elif re.search(r"\b(?:hoje|hj|today|tonight)\b", low):
+        dia, trecho = base.date(), "hoje"
+    elif re.search(r"\b(?:semana que vem|pr[óo]xima semana|next week)\b", low):
+        dia, trecho = base.date() + dt.timedelta(days=7 - base.weekday()), "semana que vem"
+    else:
+        md = _RE_DIA.search(low)
+        if md:
+            alvo = _DIAS[md.group(1)]
+            adiante = (alvo - base.weekday()) % 7 or 7
+            dia, trecho = base.date() + dt.timedelta(days=adiante), md.group(0)
+
+    hora = None
+    ma = _RE_AMPM.search(t)
+    if ma:
+        h = int(ma.group(1)) % 12 + (12 if ma.group(3).lower() == "pm" else 0)
+        hora, trecho = (h, int(ma.group(2) or 0)), ma.group(0)
+    else:
+        for mh in _RE_HORA.finditer(t):
+            h, mi = int(mh.group(1)), int(mh.group(2) or 0)
+            if 0 <= h <= 23 and 0 <= mi <= 59 and (h >= 6 or mh.group(2)):
+                hora, trecho = (h, mi), mh.group(0).strip()
+                break
+        if hora is None:
+            for rx, hm in _PERIODOS:
+                mp = rx.search(t)
+                if mp:
+                    hora, trecho = hm, mp.group(0)
+                    break
+
+    if dia is None and hora is None:
+        return None, None
+    if hora is None:
+        return dia.isoformat(), trecho
+    d = dia or base.date()
+    alvo = dt.datetime.combine(d, dt.time(*hora))
+    if dia is None and alvo < base:          # "te mando até 9h" dito às 18h -> amanhã às 9h
+        alvo += dt.timedelta(days=1)
+    return alvo.isoformat(timespec="minutes"), trecho
+
+
+def _frase(texto: str, trecho: Optional[str]) -> str:
+    """A linha/frase da mensagem onde está a promessa."""
+    partes = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n", texto or "") if p.strip()]
+    if trecho:
+        for p in partes:
+            if trecho.lower() in p.lower():
+                if len(p) < 40 and len(partes) > 1:   # frase curta demais: junta com a anterior
+                    i = partes.index(p)
+                    if i:
+                        return (partes[i - 1] + " " + p)[:160]
+                return p[:160]
+    return (texto or "").strip()[:160]
+
+
+def promessas(minhas: list[dict], agora: Optional[float] = None) -> list[dict]:
+    """minhas: as suas mensagens recentes (text já legível, raw com os <@id>)."""
+    agora = agora or time.time()
+    out = []
+    for m in minhas:
+        ts = _f(m.get("ts"))
+        if agora - ts > JANELA_PROMESSAS:
+            continue
+        txt = m.get("text") or ""
+        if not _VERBO.search(txt):
+            continue
+        if _PEDIDO.search(txt) and not _MINHA.search(txt):
+            continue
+        prazo, trecho = prazo_de(txt, ts)
+        if not prazo:
+            continue
+        # prazo vencido há mais de 2 dias: já não é o que importa hoje
+        fim = dt.datetime.fromisoformat(prazo if "T" in prazo else prazo + "T23:59").timestamp()
+        if agora - fim > 2 * 86400:
+            continue
+        out.append({
+            "key": f"pr:{m.get('channel')}:{m.get('ts')}", "texto": _frase(txt, trecho), "mensagem": txt[:400],
+            "prazo": prazo, "label": m.get("label"), "channel": m.get("channel"), "thread_ts": m.get("thread_ts"),
+            "ts": m.get("ts"), "permalink": m.get("permalink"), "origem": "mensagem",
+        })
+    return out
+
+
+# ---------------------------------------------------------------------------
+# a varredura
+# ---------------------------------------------------------------------------
+class Varredura:
+    def __init__(self, me_id: str, ler: Callable[..., Optional[list[dict]]], cache: dict,
+                 agora: Optional[float] = None, orcamento: int = 8):
+        self.me = me_id
+        self.ler = ler            # ler(channel, thread_ts, oldest, limite) -> mensagens preparadas, ou None
+        self.cache = cache
+        self.agora = agora or time.time()
+        self.orcamento = orcamento
+        self.lidas = 0
+
+    def _pode(self) -> bool:
+        if self.lidas >= self.orcamento:
+            return False
+        self.lidas += 1
+        return True
+
+    def rodar(self, recentes: list[dict], mencoes: list[dict], minhas: list[dict],
+              seguidas: set[str]) -> dict:
+        agora = self.agora
+        canais_seguidos = {k for k in seguidas if ":" not in k}
+        minhas_top: dict[str, dict] = {}
+        minhas_thread: dict[tuple, float] = {}
+        for m in minhas:
+            ts = _f(m["ts"])
+            root = m.get("thread_ts")
+            if root:
+                k = (m["channel"], root)
+                minhas_thread[k] = max(minhas_thread.get(k, 0), ts)
+            else:
+                if ts > _f((minhas_top.get(m["channel"]) or {}).get("ts")):
+                    minhas_top[m["channel"]] = m
+                k = (m["channel"], m["ts"])           # você abriu a thread
+                minhas_thread[k] = max(minhas_thread.get(k, 0), ts)
+
+        voce: list[dict] = []
+        outros: list[dict] = []
+
+        # 1) menções em canais e threads (as novas primeiro: são as que mais importam)
+        grupos: dict[tuple, list[dict]] = {}
+        for m in mencoes:
+            ch = m.get("channel") or ""
+            if m.get("dm") or ch.startswith("D") or agora - _f(m["ts"]) > SETE_DIAS:
+                continue
+            root = m.get("thread_ts") or m["ts"]
+            if ch in canais_seguidos or f"{ch}:{root}" in seguidas:
+                continue
+            grupos.setdefault((ch, root), []).append(m)
+        ordem = sorted(grupos.items(), key=lambda kv: -max(_f(x["ts"]) for x in kv[1]))
+        for (ch, root), ms in ordem:
+            ms.sort(key=lambda x: _f(x["ts"]))
+            ultima = ms[-1]
+            L = _f(ultima["ts"])
+            ck = f"th:{ch}:{root}"
+            na_thread = bool(ultima.get("thread_ts"))
+            if minhas_thread.get((ch, root), 0) > L or (not na_thread and _f((minhas_top.get(ch) or {}).get("ts")) > L):
+                self.cache[ck] = {"L": L, "respondida": True, "checked": agora}
+                continue
+            c = self.cache.get(ck)
+            if c and c.get("L") == L and c.get("respondida"):
+                continue
+            if (not c or c.get("L") != L or agora - c.get("checked", 0) > 900) and self._pode():
+                msgs = self.ler(ch, root, None, 80)
+                if msgs is not None:
+                    self.cache[ck] = c = self._resumo_thread(msgs, L, root)
+                    if c.get("respondida"):
+                        continue
+            c = self.cache.get(ck) if (self.cache.get(ck) or {}).get("L") == L else None
+            if c and c.get("pedidos") and all(_fechamento(p.get("text")) for p in c["pedidos"]):
+                continue   # só agradeceram
+            if c and c.get("pedidos"):
+                pedidos = c["pedidos"]
+                ult = pedidos[-1]
+                item = {"desde": pedidos[0]["ts"], "ultima_ts": ult["ts"], "de": ult.get("userName"),
+                        "de_id": ult.get("user"), "avatar": ult.get("avatar"), "texto": ult.get("text"),
+                        "n": _cobrancas(pedidos), "contexto": c.get("contexto") or [], "titulo": c.get("titulo"),
+                        "pessoas": sorted({p.get("userName") or "?" for p in pedidos})}
+            else:   # ainda não deu para ler a thread: fica com o que a busca trouxe
+                item = {"desde": ms[0]["ts"], "ultima_ts": ultima["ts"], "de": ultima.get("userName"),
+                        "de_id": ultima.get("user"), "avatar": ultima.get("avatar"), "texto": ultima.get("text"),
+                        "n": _cobrancas(ms), "contexto": [_leve(x) for x in ms[-4:]], "titulo": None,
+                        "pessoas": sorted({x.get("userName") or "?" for x in ms})}
+            voce.append({**item, "key": f"aw:{ch}:{root}", "tipo": "mencao", "channel": ch,
+                         "thread_ts": root if (na_thread or (c or {}).get("tem_thread")) else None,
+                         "root": root, "label": ultima.get("channelName"), "permalink": ultima.get("permalink")})
+
+        # 2) DMs e grupos: quem falou por último?
+        for r in recentes:
+            if r.get("tipo") not in ("dm", "grupo") or not r.get("latest"):
+                continue
+            if r.get("user") and r.get("user") == self.me:
+                continue
+            ch, latest = r["id"], _f(r["latest"])
+            if agora - latest > SETE_DIAS or ch in canais_seguidos:
+                continue
+            ck = f"dm:{ch}"
+            mt = minhas_top.get(ch)
+            if mt and _f(mt["ts"]) >= latest - 1e-6:
+                self.cache[ck] = {"latest": r["latest"], "eu_ultimo": True, "depois": [], "checked": agora,
+                                  "minha": _leve(mt), "contexto": (self.cache.get(ck) or {}).get("contexto") or [_leve(mt)]}
+            else:
+                c = self.cache.get(ck)
+                if (not c or c.get("latest") != r["latest"]) and self._pode():
+                    msgs = self.ler(ch, None, f"{agora - SETE_DIAS:.6f}", 20)   # o Slack ignora tudo com mais de 6 casas
+                    if msgs is not None:
+                        self.cache[ck] = self._resumo_dm(msgs, r["latest"])
+            c = self.cache.get(ck)
+            if not c:
+                continue
+            depois = c.get("depois") or []
+            if depois and all(_fechamento(d.get("text")) for d in depois):
+                depois = []   # "valeu!", "ok 👍": não pede resposta
+            if depois and not c.get("reagi"):
+                if r.get("tipo") == "grupo" and not any(d.get("mencionaMe") or "?" in (d.get("text") or "") for d in depois):
+                    continue
+                ult = depois[-1]
+                voce.append({"key": f"aw:{ch}", "tipo": r["tipo"], "channel": ch, "thread_ts": None, "root": None,
+                             "desde": depois[0]["ts"], "ultima_ts": ult["ts"], "de": ult.get("userName"),
+                             "de_id": ult.get("user"), "avatar": ult.get("avatar") or r.get("avatar"),
+                             "texto": ult.get("text"), "n": _cobrancas(depois), "contexto": c.get("contexto") or [],
+                             "pessoas": sorted({d.get("userName") or "?" for d in depois}),
+                             "label": r.get("label"), "titulo": None, "permalink": None})
+            elif c.get("eu_ultimo") and c.get("minha"):
+                mi = c["minha"]
+                idade = agora - _f(mi["ts"])
+                if "?" in (mi.get("text") or "") and 3600 < idade < SETE_DIAS:
+                    outros.append({"key": f"ao:{ch}", "tipo": r["tipo"], "channel": ch, "thread_ts": None,
+                                   "ts": mi["ts"], "texto": mi.get("text"), "quem": (r.get("label") or "").lstrip("@"),
+                                   "label": r.get("label"), "avatar": r.get("avatar")})
+
+        # 3) as suas perguntas em canais e threads: alguém respondeu?
+        vistas = set()
+        for m in sorted(minhas, key=lambda x: -_f(x["ts"])):
+            if m.get("tipo") == "dm":
+                continue
+            ts = _f(m["ts"])
+            txt, raw = m.get("text") or "", m.get("raw") or ""
+            if "?" not in txt or not (3600 < agora - ts < 3 * 86400):
+                continue
+            if not (m.get("thread_ts") or "<@" in raw):
+                continue
+            ch, root = m["channel"], m.get("thread_ts") or m["ts"]
+            if (ch, root) in vistas or ch in canais_seguidos or f"{ch}:{root}" in seguidas:
+                continue
+            vistas.add((ch, root))
+            if minhas_thread.get((ch, root), 0) > ts and m.get("thread_ts"):
+                continue   # você falou de novo depois: a pergunta mais nova é a que conta (já vista acima)
+            ck = f"q:{ch}:{root}"
+            c = self.cache.get(ck)
+            if (not c or c.get("ts") != m["ts"] or agora - c.get("checked", 0) > 1200) and self._pode():
+                msgs = self.ler(ch, root, None, 80)
+                if msgs is not None:
+                    resp = [x for x in msgs if not x.get("eu") and not x.get("bot") and _f(x["ts"]) > ts]
+                    c = {"ts": m["ts"], "checked": agora, "respondida": bool(resp)}
+                    if not resp and not m.get("thread_ts") and self._pode():
+                        # pergunta solta no canal: vale como resposta uma mensagem de quem você marcou,
+                        # falando com você e que não seja outra pergunta (o canal pode estar movimentado)
+                        marcados = set(re.findall(r"<@([A-Z0-9]+)>", raw)) - {self.me}
+                        sol = self.ler(ch, None, m["ts"], 15) or []
+                        c["respondida"] = any(x.get("user") in marcados and x.get("mencionaMe")
+                                              and "?" not in (x.get("text") or "") for x in sol)
+                    self.cache[ck] = c
+            c = self.cache.get(ck)
+            if not c or c.get("ts") != m["ts"] or c.get("respondida"):
+                continue
+            quem = ", ".join(sorted(set(re.findall(r"@([A-ZÀ-Ý][\wÀ-ÿ]+(?: [A-ZÀ-Ý][\wÀ-ÿ]+)?)", txt)))) or None
+            outros.append({"key": f"ao:{ch}:{root}", "tipo": m.get("tipo"), "channel": ch,
+                           "thread_ts": m.get("thread_ts") or None, "ts": m["ts"], "texto": txt, "quem": quem,
+                           "label": m.get("label"), "permalink": m.get("permalink")})
+
+        # cache: esquece o que tem mais de 8 dias
+        for k in [k for k, v in self.cache.items() if agora - v.get("checked", agora) > 8 * 86400]:
+            self.cache.pop(k, None)
+
+        voce.sort(key=lambda x: _f(x["desde"]))
+        outros.sort(key=lambda x: _f(x["ts"]))
+        hoje0 = dt.datetime.combine(dt.date.fromtimestamp(agora), dt.time()).timestamp()
+        return {"voce": voce, "outros": outros, "promessas": promessas(minhas, agora),
+                "minhas_hoje": sum(1 for m in minhas if _f(m["ts"]) >= hoje0),
+                "lidas": self.lidas, "atualizado": agora}
+
+    # ---- resumos guardados em cache --------------------------------------------------
+    def _resumo_thread(self, msgs: list[dict], L: float, root: str) -> dict:
+        pessoas = [m for m in msgs if not m.get("bot")]
+        ult_eu = max((_f(m["ts"]) for m in pessoas if m.get("eu")), default=0)
+        depois = [m for m in pessoas if not m.get("eu") and _f(m["ts"]) > ult_eu]
+        pedidos = [m for m in depois if m.get("mencionaMe")]
+        respondida = ult_eu >= L or bool(pedidos and pedidos[-1].get("reagi"))
+        pai = next((m for m in pessoas if m["ts"] == root), None)
+        titulo = (pai.get("text") or "").replace("\n", " ").strip()[:90] if pai and len(pessoas) > 1 else None
+        return {"L": L, "checked": self.agora, "respondida": respondida, "titulo": titulo,
+                "tem_thread": len(msgs) > 1, "pedidos": [_leve(m) for m in pedidos][-10:],
+                "contexto": [_leve(m) for m in pessoas[-8:]]}
+
+    def _resumo_dm(self, msgs: list[dict], latest) -> dict:
+        pessoas = [m for m in msgs if not m.get("bot")]
+        ult_eu = max((_f(m["ts"]) for m in pessoas if m.get("eu")), default=0)
+        depois = [m for m in pessoas if not m.get("eu") and _f(m["ts"]) > ult_eu]
+        eu_ultimo = bool(pessoas) and bool(pessoas[-1].get("eu"))
+        return {"latest": latest, "checked": self.agora, "eu_ultimo": eu_ultimo,
+                "minha": _leve(pessoas[-1]) if eu_ultimo else None,
+                "depois": [{**_leve(m), "mencionaMe": m.get("mencionaMe")} for m in depois][-10:],
+                "reagi": bool(depois) and bool(depois[-1].get("reagi")),
+                "contexto": [_leve(m) for m in pessoas[-8:]]}

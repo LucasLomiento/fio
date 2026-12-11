@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect width="64" height="64" rx="14" fill="#0a0a0a"/>
+  <!-- um fio que costura: laço contínuo, monocromático -->
+  <path d="M16 44 C16 24, 48 40, 48 20"
+        stroke="#e8e8e8" stroke-width="3.2" stroke-linecap="round" fill="none"/>
+  <circle cx="16" cy="44" r="3.4" fill="#e8e8e8"/>
+  <circle cx="48" cy="20" r="3.4" fill="#8d8d8d"/>
+</svg>

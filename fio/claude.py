@@ -1,0 +1,279 @@
+"""Chama o Claude Code (claude -p) para ler as conversas e devolver estrutura.
+
+Usa a conta Empresa (a mesma do Omarchy), roda rápido e barato (Haiku) e pede
+saída validada por JSON Schema. Nada é gravado em disco pelo Claude aqui
+(--no-session-persistence). O texto das conversas é o que vai para o modelo —
+é o ponto do app: o Claude precisa ler para resumir.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+from typing import Any, Optional
+
+MODELO = os.environ.get("FIO_MODELO", "haiku")              # análise de cada novidade: rápida e barata
+MODELO_CHAT = os.environ.get("FIO_MODELO_CHAT", "sonnet")    # perguntas e reescritas: você está esperando
+
+_ANALISE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "titulo": {"type": "string", "description": "assunto da conversa em até 6 palavras, sem nome de canal"},
+        "resumo": {"type": "string", "description": "2 a 3 frases: do que se trata e o que há de novo, em português"},
+        "me_envolve": {"type": "boolean", "description": "a conversa pede algo de mim ou me diz respeito diretamente"},
+        "pendente_resposta": {"type": "boolean", "description": "alguém espera uma resposta minha"},
+        "pergunta": {"type": ["string", "null"], "description": "a pergunta/pedido principal dirigido a mim, ou null"},
+        "prioridade": {"type": "string", "enum": ["alta", "media", "baixa"]},
+        "tarefas": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "texto": {"type": "string", "description": "a tarefa, curta, começando por verbo"},
+                    "prazo": {"type": ["string", "null"], "description": "data/hora ISO (YYYY-MM-DD ou YYYY-MM-DDTHH:MM) se houver, senão null"},
+                    "bloqueante": {"type": "boolean"},
+                    "tipo": {"type": "string", "enum": ["prometi", "pediram", "minha"],
+                             "description": "prometi = eu me comprometi a fazer (ex.: 'te mando até 17h'); "
+                                            "pediram = alguém me pediu; minha = tarefa minha sem compromisso com alguém"},
+                    "para": {"type": ["string", "null"], "description": "quem está esperando por isso (nome), ou null"},
+                },
+                "required": ["texto", "prazo", "bloqueante", "tipo", "para"],
+            },
+        },
+        "aguardando_de": {
+            "type": "array",
+            "description": "o que EU pedi ou perguntei a outras pessoas e ainda não me responderam/entregaram",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "quem": {"type": "string", "description": "nome de quem eu estou esperando"},
+                    "o_que": {"type": "string", "description": "o que eu estou esperando, curto"},
+                },
+                "required": ["quem", "o_que"],
+            },
+        },
+    },
+    "required": ["titulo", "resumo", "me_envolve", "pendente_resposta", "pergunta", "prioridade", "tarefas",
+                 "aguardando_de"],
+}
+
+
+def _env() -> dict:
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("CLAUDE_CODE") and k not in ("CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT")}
+    # A Empresa é a conta principal (~/.claude) desde 09/12/2026: sem CLAUDE_CONFIG_DIR.
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    env["OMARCHY_AGENT_CLAUDE_HOME"] = ""
+    return env
+
+
+def _cmd(system: str, prompt: str, modelo: str, schema: Optional[dict]) -> list[str]:
+    cmd = ["claude", "-p",
+           "--model", modelo,
+           "--no-session-persistence",
+           "--strict-mcp-config",
+           "--setting-sources", "",
+           "--tools", "",
+           "--system-prompt", system,
+           "--output-format", "json"]
+    if schema:
+        cmd += ["--json-schema", json.dumps(schema)]
+    return cmd + [prompt]
+
+
+def _run(system: str, prompt: str, schema: Optional[dict], timeout: float = 120,
+         modelo: str = MODELO) -> Optional[dict]:
+    """Com schema devolve o objeto; sem schema, {"texto": ...}. Erro: {"_erro": ...}."""
+    try:
+        p = subprocess.run(_cmd(system, prompt, modelo, schema),
+                           capture_output=True, text=True, timeout=timeout, env=_env())
+        if p.returncode != 0:
+            return {"_erro": (p.stderr or p.stdout or "claude falhou").strip()[:300]}
+        out = json.loads(p.stdout)
+        if not schema:
+            return {"texto": (out.get("result") or "").strip()}
+        so = out.get("structured_output")
+        if so is None and out.get("result"):
+            try:
+                so = json.loads(out["result"])
+            except Exception:
+                so = None
+        return so
+    except subprocess.TimeoutExpired:
+        return {"_erro": "tempo esgotado"}
+    except Exception as e:
+        return {"_erro": str(e)[:300]}
+
+
+_DIAS = ["segunda", "terça", "quarta", "quinta", "sexta", "sábado", "domingo"]
+
+
+def hoje() -> str:
+    d = dt.datetime.now()
+    return f"{d:%Y-%m-%d} ({_DIAS[d.weekday()]}-feira, {d:%H:%M})".replace("sábado-feira", "sábado").replace("domingo-feira", "domingo")
+
+
+def _linhas(mensagens: list[dict]) -> str:
+    out = []
+    for m in mensagens:
+        try:
+            quando = dt.datetime.fromtimestamp(float(m["ts"])).strftime("%d/%m %H:%M")
+        except Exception:
+            quando = "?"
+        seta = "  ↳ " if m.get("thread_ts") else ""
+        out.append(f"{seta}[{quando}] {m.get('userName', '?')}: {m.get('text', '')}")
+    return "\n".join(out)
+
+
+# ---- o seu jeito de escrever ---------------------------------------------
+_ESTILO: Optional[dict] = None
+
+
+def definir_estilo(estilo: Optional[dict]):
+    """O que o Fio aprendeu das suas mensagens; entra em tudo que escreve por você."""
+    global _ESTILO
+    _ESTILO = estilo if estilo and estilo.get("guia") else None
+
+
+def _bloco_estilo(me_nome: str) -> str:
+    e = _ESTILO
+    if not e:
+        return ""
+    partes = [f"\n\nCOMO {me_nome.upper()} ESCREVE (aprendido das mensagens reais dele; ao escrever por ele, "
+              "imite isto à risca: tamanho, pontuação, maiúsculas, emojis, saudações, gírias, idioma):\n" + e["guia"]]
+    if e.get("frases"):
+        partes.append("Expressões que ele usa: " + " | ".join(e["frases"][:15]))
+    exs = e.get("exemplos") or []
+    if exs:
+        linhas = []
+        for x in exs[:12]:
+            if x.get("contexto"):
+                linhas.append(f"- {x.get('de') or 'alguém'}: “{x['contexto'][:220]}”\n  {me_nome}: “{x['resposta'][:300]}”")
+            else:
+                linhas.append(f"- {me_nome}: “{x['resposta'][:300]}”")
+        partes.append("Exemplos reais (o que disseram → o que ele respondeu). Servem para mostrar o JEITO, não o "
+                      "conteúdo: não copie frases inteiras deles; escreva a resposta para a conversa de agora:\n"
+                      + "\n".join(linhas))
+    return "\n\n".join(partes)
+
+
+def _sistema(me_nome: str, escrever: bool = True) -> str:
+    return (
+        f"Você é o assistente pessoal de {me_nome} no Slack do trabalho (empresa WriteChoice). "
+        f"Hoje é {hoje()}. Responda em português, do ponto de vista de {me_nome} "
+        "(primeira pessoa quando escrever uma resposta por ele). Seja conciso e concreto. "
+        "Linhas com ↳ são respostas dentro de uma thread."
+    ) + (_bloco_estilo(me_nome) if escrever else "")
+
+
+_ESTILO_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "guia": {"type": "string", "description": (
+            "guia do jeito de escrever dele, em tópicos curtos começando com '- ', em português, na segunda pessoa "
+            "('Você escreve...'). Cubra: tamanho típico; maiúsculas e pontuação; saudação e despedida; emojis "
+            "(quais e quando); gírias, abreviações e risadas; como confirma, recusa, pede prazo e cobra; diferença "
+            "entre equipe e cliente; quando usa inglês e como escreve em inglês; o que ele NUNCA faz. Até 18 tópicos.")},
+        "idiomas": {"type": "string", "description": "em que idiomas ele escreve e quando, numa frase"},
+        "frases": {"type": "array", "items": {"type": "string"},
+                   "description": "até 15 expressões típicas dele, copiadas literalmente das mensagens"},
+        "exemplos": {"type": "array", "items": {"type": "integer"},
+                     "description": "números (P#) de 8 a 12 pares que melhor mostram o jeito dele, variados"},
+    },
+    "required": ["guia", "idiomas", "frases", "exemplos"],
+}
+
+
+def aprender_estilo(me_nome: str, mensagens: list[dict], pares: list[dict]) -> dict:
+    """mensagens: as dele [{text, tipo}]; pares: [{de, contexto, resposta, tipo}]."""
+    system = (
+        f"Você estuda como {me_nome} escreve no Slack do trabalho, para depois escrever respostas por ele que "
+        "pareçam ter sido escritas por ele mesmo. Seja específico e fiel ao que está nas mensagens: nada genérico "
+        "como 'é educado'. Note detalhes: se começa com minúscula, se usa ponto final, 'kkk' ou 'haha', 'blz', "
+        "'show', 'tmj', emojis, se manda mensagens curtas em sequência, como fala com clientes em inglês, etc."
+    )
+    linhas, total = [], 0
+    for m in mensagens:
+        t = m["text"].replace("\n", " ⏎ ")[:400]
+        total += len(t)
+        if total > 70000:
+            break
+        linhas.append(f"[{m.get('tipo', '?')}] {t}")
+    pl = [f"P{i + 1} — {p.get('de') or 'alguém'}: “{p['contexto'][:300]}” → {me_nome}: “{p['resposta'][:400]}”"
+          for i, p in enumerate(pares)]
+    prompt = (f"Mensagens que {me_nome} escreveu (mais recentes primeiro; [dm] conversa direta, [canal], [grupo]):\n"
+              + "\n".join(linhas)
+              + ("\n\nPares (o que disseram para ele → o que ele respondeu):\n" + "\n".join(pl) if pl else ""))
+    return _run(system, prompt, _ESTILO_SCHEMA, timeout=240, modelo=MODELO_CHAT) or {"_erro": "sem resposta"}
+
+
+def rascunhar(me_nome: str, canal: str, mensagens: list[dict], pergunta: Optional[str]) -> dict:
+    """A resposta que ele mandaria agora, no jeito dele (Sonnet). {"texto"} ou {"_erro"}."""
+    system = _sistema(me_nome) + (
+        f" Escreva a mensagem que {me_nome} mandaria agora nesta conversa, respondendo exatamente ao que "
+        "perguntaram ou pediram por último. Devolva SÓ o texto da mensagem, sem aspas e sem explicação, no idioma "
+        "da conversa. Não invente fatos: se não dá para saber se ele já fez algo, escreva como quem vai fazer ou "
+        "confirma o que dá (ex.: assume a tarefa e dá um horário), em vez de afirmar que fez ou que não fez. "
+        "Não reaproveite frases prontas dos exemplos."
+    )
+    prompt = "\n\n".join([f"Conversa: {canal}.", _linhas(mensagens[-40:]),
+                           f"O que esperam dele: {pergunta}" if pergunta else ""])
+    return _run(system, prompt, None, modelo=MODELO_CHAT) or {"_erro": "sem resposta"}
+
+
+def analisar_conversa(me_nome: str, canal: str, anteriores: list[dict], novas: list[dict]) -> dict:
+    """anteriores: contexto já lido; novas: o que chegou agora. Nomes já resolvidos."""
+    system = _sistema(me_nome, escrever=False) + (
+        f" Analise a conversa. Só marque pendente_resposta=true se alguém claramente espera "
+        f"resposta de {me_nome} e ele ainda não respondeu depois disso. "
+        "Prazos: converta 'quinta 17h', 'amanhã' etc. para data/hora absoluta ISO com base na data de hoje. "
+        f"Tarefas: só as de {me_nome}, e não repita o que ele já fez na própria conversa. Marque como 'prometi' "
+        f"o que o próprio {me_nome} disse que ia fazer. aguardando_de: só o que {me_nome} pediu e ainda não veio. "
+        "Se nada disso couber, use null/listas vazias e prioridade baixa."
+    )
+    partes = [f"Conversa: {canal}."]
+    if anteriores:
+        partes.append("Contexto (mensagens anteriores, já lidas):\n" + _linhas(anteriores))
+    partes.append("Mensagens NOVAS:\n" + _linhas(novas))
+    res = _run(system, "\n\n".join(partes), _ANALISE_SCHEMA)
+    return res or {"_erro": "sem resposta"}
+
+
+def perguntar(me_nome: str, canal: str, mensagens: list[dict], analise: Optional[dict],
+              historico: list[dict], pergunta: str) -> dict:
+    """Pergunta livre sobre uma conversa. Devolve {"texto"} ou {"_erro"}."""
+    system = _sistema(me_nome) + (
+        " Você responde perguntas sobre a conversa abaixo. Use só o que está nela; se não souber, diga. "
+        "Responda curto, em texto simples (pode usar listas com '-'), sem cabeçalhos."
+    )
+    partes = [f"Conversa: {canal}.", _linhas(mensagens[-80:])]
+    if analise and analise.get("resumo"):
+        partes.append("Seu resumo anterior: " + analise["resumo"])
+    for h in historico[-6:]:
+        partes.append(("Pergunta anterior: " if h["papel"] == "eu" else "Sua resposta: ") + h["texto"])
+    partes.append("Pergunta agora: " + pergunta)
+    return _run(system, "\n\n".join(partes), None, modelo=MODELO_CHAT) or {"_erro": "sem resposta"}
+
+
+def reescrever(me_nome: str, canal: str, mensagens: list[dict], rascunho: str, instrucao: str) -> dict:
+    """Reescreve a resposta dele. Devolve {"texto"} só com a mensagem pronta para mandar."""
+    system = _sistema(me_nome) + (
+        f" Você escreve a mensagem que {me_nome} vai mandar no Slack. Devolva SÓ o texto da mensagem, "
+        "sem aspas, sem explicação, no tom de uma conversa de trabalho no Slack."
+    )
+    prompt = "\n\n".join([
+        f"Conversa: {canal}.", _linhas(mensagens[-40:]),
+        f"Rascunho atual: {rascunho or '(vazio — escreva uma resposta adequada)'}",
+        f"Pedido: {instrucao}",
+    ])
+    return _run(system, prompt, None, modelo=MODELO_CHAT) or {"_erro": "sem resposta"}
+
+
+def disponivel() -> bool:
+    return bool(subprocess.run(["bash", "-lc", "command -v claude"], capture_output=True).stdout.strip())
