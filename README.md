@@ -178,6 +178,18 @@ FOTOS=/tmp/f teste/fotos.sh foto chat "abrirChat('C0AURO1')"
 FOTOS=/tmp/f teste/fotos.sh parar
 ```
 
+Testes automáticos (sem a conta real, sem gastar o Claude):
+
+```bash
+python3 teste/unidade.py   # o caderno: numerar, aplicar o que o Claude devolve, migrar o estado antigo
+python3 teste/ponta.py     # ponta a ponta (~4 min): ritmo, caderno, limite do plano, modo líder, busca, agendar, lembrete
+```
+
+O `ponta.py` roda a ponte de verdade com os tempos do ritmo encurtados
+(`FIO_RITMO_ESCALA`) e conta as chamadas ao Claude falso (`FAKE_CLAUDE_LOG`): por
+exemplo, uma rajada de 8 mensagens tem que dar **uma** leitura só.
+`/_injetar` no Slack falso põe uma mensagem de outra pessoa "agora".
+
 O Slack de mentira tem seções, arquivos (imagem, PDF, planilha), reações, app,
 mensagem editada e aceita enviar arquivos, reagir, editar, apagar e marcar como
 lida (`/_enviadas` mostra o que o Fio mandou). Os testes usam um **Claude de
