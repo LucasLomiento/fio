@@ -26,9 +26,9 @@ a ponte (Python) e a janela (ui/js).
 `D.seguidas[k].caderno`:
 
 ```
-{assunto, decisoes:[{texto,data:'dd/mm',ts}], prox, atualizado, leituras,
+{assunto, decisoes:[{texto,data:'dd/mm',ts}], prox, atualizado, leituras, regras,
  tarefas:[{id, texto, dono:'eu'|'Nome', dono_id:'U…'|null,
-           tipo:'pediram'|'prometi'|'minha'|'pedi'|'equipe',
+           tipo:'pediram'|'prometi'|'minha'|'pedi'|'outros',     # 'equipe' = nome antigo de 'outros'
            prazo:'YYYY-MM-DD'|'YYYY-MM-DDTHH:MM'|null, bloqueante, para,
            status:'aberta'|'feita', criada, visto, feita_em,
            origem:{ts,de,texto,permalink,thread_ts}|null,
@@ -38,7 +38,18 @@ a ponte (Python) e a janela (ui/js).
 
 Tipos: `pediram` (pediram a você), `prometi` (você disse que faria), `minha` (sua, sem
 compromisso), `pedi` (você pediu a alguém: é o "você espera de outros"),
-`equipe` (tarefa de alguém da sua equipe, só com o modo líder).
+`outros` (entre outras pessoas: "We can deliver by Tuesday", "Could you set up the QA?").
+
+Regras 2 (11/12/2026): o caderno anota as tarefas de TODO mundo na conversa, esteja a
+pessoa na sua equipe ou não. Quem é da equipe se vê na hora de mostrar, pelo `dono_id`
+(a equipe muda e o caderno não precisa ser relido). Antes, o Claude ignorava "tarefas
+entre outras pessoas", e quem entrava na equipe depois da leitura nunca aparecia: foi
+assim que uma entrega combinada numa thread (de alguém da equipe, para 15/12) ficou de fora. `regras` guarda a versão
+(`caderno.REGRAS`): caderno de regras antigas é relido UMA vez (modo `rever`: as últimas
+~150 mensagens com o caderno como está; as tarefas que já estão ficam com o mesmo
+número, as que faltam entram). Vem na fila do ritmo depois das conversas com novidade,
+respeita a leitura automática desligada, o limite do plano e as falhas; "Ler agora" e
+"Reler do zero" também anotam o que faltou.
 
 `D.seguidas[k].analise` continua existindo, agora derivado do caderno:
 
@@ -46,6 +57,7 @@ compromisso), `pedi` (você pediu a alguém: é o "você espera de outros"),
 {titulo, resumo, me_envolve, pendente_resposta, pergunta, prioridade,
  tarefas:[{id,texto,prazo,bloqueante,tipo,para,origem}],      # suas, abertas
  aguardando_de:[{id,quem,quem_id,o_que,desde,prazo,origem}],   # tipo 'pedi', abertas
+ outros:[{id,quem,quem_id,texto,para,prazo,bloqueante,desde,origem}],  # tipo 'outros', abertas
  feitas:[{id,texto,dono,prova,feita_em}],                      # concluídas pelo Claude (com prova)
  decisoes:[…últimas 6], assunto, permalink, ultima_msg, ultima_de}
 ```
@@ -60,7 +72,7 @@ Chaves de "feito" (D.feitos): tarefa `tar:<k>:t<id>`, espera `ag:<k>:t<id>`
 Ações da janela:
 - `{action:'analisar_agora', chave}`: lê as pendentes agora.
 - `{action:'reler_zero', chave}`: refaz assunto e decisões lendo as últimas ~150
-  mensagens; as tarefas ficam (só fecham com prova).
+  mensagens e anota as tarefas que faltarem; as que estão ficam (só fecham com prova).
 - `{action:'reabrir_tarefa', chave, id}`: desfaz uma conclusão do Claude.
 - `{action:'dispensar', key, desfazer}`: você marca/desmarca (já existia).
 
@@ -72,6 +84,9 @@ Ações da janela:
   {info:{id,nome,avatar,email,cargo,status,status_emoji,status_ate,presenca:'active'|'away'|null},
    atualizado,
    promessas:[{key,texto,mensagem,prazo,label,channel,thread_ts,ts,permalink}],   # o que ela prometeu com prazo
+     # frase a frase, em português e inglês ("We can deliver the migration by Tuesday, December 15";
+     # datas escritas: "15/12", "12/15", "December 15", "dia 15"); a busca só traz as últimas 100
+     # mensagens, então uma promessa que sai dela fica até o prazo passar há 2 dias
    esperam:[{key,tipo,channel,thread_ts,root,desde,ultima_ts,de,de_id,avatar,texto,n,pessoas,label,titulo,permalink}],  # pedem a ela, sem resposta
    espera:[{key,tipo,channel,thread_ts,ts,texto,quem,label,permalink}],          # perguntas dela sem resposta
    ultima:{ts,label,channel,texto}|null, msgs_hoje,

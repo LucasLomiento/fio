@@ -10,6 +10,10 @@ Por isso:
 - uma tarefa só sai da lista quando você marca, ou quando o Claude aponta a
   mensagem que mostra que foi feita (e dá para desfazer);
 - cada tarefa tem dono, o que alimenta o modo líder sem gastar mais Claude.
+
+Desde as REGRAS 2 o caderno anota as tarefas de TODO mundo na conversa (não só as
+suas e as da equipe do momento): quem é da equipe se vê na hora de mostrar, pelo
+dono. Um caderno feito com regras antigas é relido uma vez (ver bridge._ler_).
 """
 from __future__ import annotations
 
@@ -27,7 +31,11 @@ FEITAS_NO_CADERNO = 10
 ABERTAS_NO_CADERNO = 40   # o Claude vê no máximo tantas abertas (as mais recentes)
 PARADA = 30 * 86400       # tarefa aberta sem nenhum sinal há tanto tempo sai do caderno
 
+REGRAS = 2                # versão das regras de leitura (sobe quando o que se anota muda)
+
 TIPOS_MEUS = ("pediram", "prometi", "minha")
+# de outra pessoa: "pedi" = você pediu; "outros" = entre outras pessoas ("equipe" = o nome antigo)
+TIPOS_OUTROS = ("pedi", "outros", "equipe")
 
 _VAZIAS = set("a o as os um uma de da do das dos e em no na nos nas para pra pro por com que se ao à".split())
 
@@ -51,17 +59,17 @@ def parecidas(a: set, b: set) -> bool:
 
 
 def _tipo_para(dono: str, tipo: str) -> str:
-    """O tipo combina com quem faz: suas tarefas são pediram/prometi/minha; de outra pessoa, pedi/equipe."""
+    """O tipo combina com quem faz: suas tarefas são pediram/prometi/minha; de outra pessoa, pedi/outros."""
     tipo = tipo or "minha"
     if dono == "eu":
         return tipo if tipo in TIPOS_MEUS else ("pediram" if tipo == "pedi" else "minha")
     if tipo in TIPOS_MEUS:
-        return "pedi" if tipo == "pediram" else "equipe"
-    return tipo if tipo in ("pedi", "equipe") else "equipe"
+        return "pedi" if tipo == "pediram" else "outros"
+    return "pedi" if tipo == "pedi" else "outros"
 
 
 def novo() -> dict:
-    return {"assunto": "", "decisoes": [], "tarefas": [], "prox": 1, "atualizado": 0, "leituras": 0}
+    return {"assunto": "", "decisoes": [], "tarefas": [], "prox": 1, "atualizado": 0, "leituras": 0, "regras": 0}
 
 
 def chave_tarefa(k: str, t: dict) -> str:
@@ -94,7 +102,7 @@ def _quando(ts) -> str:
 
 
 _DESC = {"pediram": "pediram a ele", "prometi": "ele prometeu", "minha": "dele", "pedi": "ele pediu",
-         "equipe": "da equipe"}
+         "outros": "de outra pessoa", "equipe": "de outra pessoa"}
 
 
 def texto(cad: dict, k: str, feitos: dict, me_nome: str, zero: bool = False) -> str:
@@ -237,7 +245,7 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
             antes = t.get("dono")
             t["dono"], t["dono_id"] = resolver_dono(x["dono"], nomes, me_id, me_nome)
             if t["dono"] != antes:
-                # mudou de mão: "pedi" que virou seu é "pediram"; o que era seu e passou para alguém é "pedi"/"equipe"
+                # mudou de mão: "pedi" que virou seu é "pediram"; o que era seu e passou para alguém é "pedi"/"outros"
                 t["tipo"] = _tipo_para(t["dono"], t.get("tipo"))
 
     # novas: sem repetir o que já está no caderno (aberto, ou feito há pouco), mesmo com outras palavras
@@ -252,8 +260,8 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
         if dono == "eu" and tipo not in TIPOS_MEUS:
             tipo = "minha"
         if dono != "eu" and tipo in TIPOS_MEUS:
-            tipo = "equipe"
-        if tipo not in TIPOS_MEUS + ("pedi", "equipe"):
+            tipo = "outros"
+        if tipo not in TIPOS_MEUS + TIPOS_OUTROS or tipo == "equipe":
             tipo = _tipo_para(dono, tipo)
         if any(parecidas(w, palavras(t["texto"])) and (t.get("dono_id") or t.get("dono")) == (dono_id or dono)
                for t in recentes):
@@ -276,6 +284,7 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
         cad["tarefas"] = [t for t in tarefas if t["id"] not in fora | paradas]
     cad["atualizado"] = agora
     cad["leituras"] = cad.get("leituras", 0) + 1
+    cad["regras"] = REGRAS
     return res
 
 
@@ -289,9 +298,15 @@ def visao(cad: dict, k: str, me_id: Optional[str], base: dict) -> dict:
     aguardando = [{"id": t["id"], "quem": t.get("dono") or "?", "quem_id": t.get("dono_id"), "o_que": t["texto"],
                    "desde": t.get("criada"), "prazo": t.get("prazo"), "origem": t.get("origem")}
                   for t in cad.get("tarefas", []) if t.get("tipo") == "pedi" and t.get("status") == "aberta"]
+    # tarefas de outras pessoas (entre elas): quem é da sua equipe a janela vê pelo dono_id
+    outros = [{"id": t["id"], "quem": t.get("dono") or "?", "quem_id": t.get("dono_id"), "texto": t["texto"],
+               "para": t.get("para"), "prazo": t.get("prazo"), "bloqueante": t.get("bloqueante", False),
+               "desde": t.get("criada"), "origem": t.get("origem")}
+              for t in cad.get("tarefas", []) if t.get("tipo") in ("outros", "equipe") and t.get("status") == "aberta"
+              and not (me_id and t.get("dono_id") == me_id) and t.get("dono") != "eu"]
     feitas = sorted((t for t in cad.get("tarefas", []) if t.get("status") == "feita" and t.get("prova")),
                     key=lambda t: -(t.get("feita_em") or 0))[:8]
-    return {**base, "tarefas": tarefas, "aguardando_de": aguardando,
+    return {**base, "tarefas": tarefas, "aguardando_de": aguardando, "outros": outros,
             "feitas": [{"id": t["id"], "texto": t["texto"], "dono": t.get("dono"), "prova": t.get("prova"),
                         "feita_em": t.get("feita_em")} for t in feitas],
             "decisoes": (cad.get("decisoes") or [])[-6:], "assunto": cad.get("assunto") or ""}

@@ -93,6 +93,17 @@ function linhaAguardo(c, x){
     ${pi.txt&&!done?`<span class="${pi.cls}">${pi.txt}</span>`:''}
     ${ao?`<a ${attrAlvo(ao)} title="Ver a mensagem em que você pediu">pedido ${esc(quandoCurto(x.origem.ts))}</a>`:x.desde?`<span>pedido ${esc(quandoCurto(x.desde))}</span>`:''}</div></div></div>`;
 }
+// tarefa de outra pessoa na conversa ("Caio · entregar a migração · 15/12"): quem é da sua equipe aparece marcado
+function linhaOutro(c, x){
+  const key=chaveTar(c.k, x), done=feito(key), pi=prazoInfo(x.prazo);
+  const ao=x.origem ? alvoOrigem(c, x.origem) : null, eq=liderOn() && x.quem_id && naEquipe(x.quem_id);
+  const o=x.origem||{}, propria=o.de && semAcento(primeiroNome(o.de))===semAcento(primeiroNome(x.quem));
+  const de=o.de ? (propria?'disse ':'pedido de '+nomeCurtoDe(o.de)+' ')+quandoCurto(o.ts) : '';
+  return `<div class="task${done?' done':''}"><div class="ck" data-tar="${esc(key)}" title="${done?'Desmarcar':'Marcar como feita'}">${done?ICON.check:''}</div>
+    <div class="tx"><div class="tt">${esc(x.texto)}</div><div class="meta"><span class="fg"${eq?` data-sel="p:${esc(x.quem_id)}" style="cursor:pointer" title="Da sua equipe: ver a página"`:''}>${esc(nomeCurtoDe(x.quem,true)||'?')}${eq?' · sua equipe':''}</span>
+    ${x.para?`<span>para ${esc(nomeCurtoDe(x.para))}</span>`:''}${pi.txt&&!done?`<span class="${pi.cls}">${pi.txt}</span>`:''}${x.bloqueante&&!done?'<span class="warn">bloqueante</span>':''}
+    ${ao&&de?`<a ${attrAlvo(ao)} title="Ver a mensagem: ${esc(curto(textoPlano(o.texto),140))}">${esc(de)}</a>`:''}</div></div></div>`;
+}
 // concluída pelo Claude, com a mensagem que mostrou (e "Desfazer" se ele se enganou)
 function linhaFeitaClaude(c, f){
   const p=f.prova, ap=p ? alvoOrigem(c, p) : null;
@@ -151,6 +162,9 @@ function painelClaude(ch){
      (ts.length ? ts.map(t=>linhaTarefa(t,false)).join('') : `<p class="muted">Nenhuma tarefa sua nesta conversa.</p>`)+`</div>`;
   const ag=a.aguardando_de||[];
   if(ag.length) h+=`<div class="rs"><h3>Esperando dos outros <span class="n">${ag.filter(x=>!feito(chaveAg(c.k,x))).length}</span></h3>${ag.map(x=>linhaAguardo(c,x)).join('')}</div>`;
+  // as de quem é da sua equipe primeiro; depois por prazo
+  const ou=(a.outros||[]).slice().sort((x,y)=>(liderOn()&&naEquipe(y.quem_id)?1:0)-(liderOn()&&naEquipe(x.quem_id)?1:0) || prazoInfo(x.prazo).ord-prazoInfo(y.prazo).ord);
+  if(ou.length) h+=`<div class="rs"><h3>Tarefas de outras pessoas <span class="n">${ou.filter(x=>!feito(chaveTar(c.k,x))).length}</span></h3>${ou.map(x=>linhaOutro(c,x)).join('')}</div>`;
   const fs=a.feitas||[];
   if(fs.length){
     const todas=!!UI.todas['feitas:'+c.k], lim=3;
@@ -175,11 +189,11 @@ function painelClaude(ch){
 function pararHTML(c){
   const arm=armado('reler:'+c.k);
   const reler = !c.analise ? '' : arm ? `<button class="btn sm ghost" data-reler="${esc(c.k)}" style="color:var(--warn)">${ICON.refresh} Clique de novo para reler</button>`
-    : `<button class="btn sm ghost" data-reler="${esc(c.k)}" title="O Claude lê de novo as últimas mensagens e refaz o resumo, o assunto e as decisões. As tarefas continuam como estão.">${ICON.refresh} Reler do zero</button>`;
+    : `<button class="btn sm ghost" data-reler="${esc(c.k)}" title="O Claude lê de novo as últimas mensagens, refaz o resumo, o assunto e as decisões e anota as tarefas que faltarem. As que já estão continuam.">${ICON.refresh} Reler do zero</button>`;
   const parar = armado('parar:'+c.k) ? `<button class="btn sm ghost" data-parar="${esc(c.k)}" style="color:var(--warn)">${ICON.stop} Clique de novo para parar</button>`
     : `<button class="btn sm ghost" data-parar="${esc(c.k)}" title="O Claude deixa de ler esta conversa. O resumo e as tarefas somem do Fio.">${ICON.stop} Parar de acompanhar</button>`;
   return `<div class="rs"><div class="row" style="margin-left:-9px">${reler}${parar}</div>
-    ${arm?'<p class="nota">Refaz o resumo, o assunto e as decisões lendo as últimas mensagens de novo. As tarefas continuam.</p>':''}</div>`;
+    ${arm?'<p class="nota">Lê as últimas mensagens de novo: refaz o resumo, o assunto e as decisões e anota as tarefas que faltarem. As que já estão continuam.</p>':''}</div>`;
 }
 
 // ---------- detalhes da conversa ----------

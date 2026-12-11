@@ -280,10 +280,10 @@ _TAREFA_NOVA = {
     "properties": {
         "texto": {"type": "string", "description": "a tarefa, curta, começando por verbo"},
         "dono": {"type": "string", "description": "quem faz: 'eu' para o dono do Fio, senão o nome da pessoa como aparece nas mensagens"},
-        "tipo": {"type": "string", "enum": ["pediram", "prometi", "minha", "pedi", "equipe"]},
+        "tipo": {"type": "string", "enum": ["pediram", "prometi", "minha", "pedi", "outros"]},
         "prazo": {"type": ["string", "null"], "description": "ISO absoluto (YYYY-MM-DD ou YYYY-MM-DDTHH:MM) ou null"},
         "bloqueante": {"type": "boolean"},
-        "para": {"type": ["string", "null"], "description": "quem espera por isso (nome) ou null"},
+        "para": {"type": ["string", "null"], "description": "quem espera por isso (nome, ou o cliente) ou null"},
         "msg": {"type": ["integer", "null"], "description": "número (#) da mensagem de onde a tarefa saiu"},
     },
     "required": ["texto", "dono", "tipo", "prazo", "bloqueante", "para", "msg"],
@@ -329,12 +329,19 @@ _CADERNO_SCHEMA = {
 def ler_conversa(me_nome: str, canal: str, caderno_txt: str, contexto_txt: str, novas_txt: str,
                  equipe: list[str], primeira: bool = False) -> dict:
     """Lê as novidades de uma conversa acompanhada a partir do caderno dela e devolve só o que mudou."""
-    quem = f"Registre as tarefas de {me_nome} (tipo pediram, prometi ou minha; dono 'eu') e o que {me_nome} pediu a alguém e ainda não veio (tipo pedi; dono = a pessoa)"
-    if equipe:
-        quem += (f", e também as tarefas das pessoas da equipe dele ({', '.join(equipe)}): tipo equipe, dono = a pessoa"
-                 ". Ignore tarefas entre outras pessoas.")
-    else:
-        quem += ". Ignore tarefas entre outras pessoas."
+    # todas as tarefas da conversa, de qualquer pessoa: ele acompanha a conversa para não perder nada
+    # (quem é da equipe dele a janela vê pelo dono; a equipe muda e o caderno não precisa ser relido)
+    quem = (
+        "Registre TODAS as tarefas e compromissos abertos da conversa, de qualquer pessoa: o que alguém pediu a"
+        " alguém, o que alguém prometeu ou assumiu, entregas combinadas com o cliente. Ele acompanha esta conversa"
+        " para não perder nada. Tipos: de " + me_nome + ", dono 'eu' e tipo pediram (pediram a ele), prometi (ele"
+        " prometeu) ou minha; o que " + me_nome + " pediu a alguém e ainda não veio: tipo pedi, dono = a pessoa;"
+        " qualquer outra (entre outras pessoas): tipo outros, dono = quem tem que fazer, para = quem espera."
+        " Compromisso dito no plural ('we can deliver the migration by Tuesday', 'a gente entrega sexta') é tarefa"
+        " de quem escreveu, com o prazo e para = quem vai receber. Pedido a alguém ('could you set up the QA?') é"
+        " tarefa de quem recebeu o pedido, para = quem pediu. O dono é o nome como aparece nas mensagens."
+        " Não é tarefa: cumprimento, agradecimento, o que a própria conversa já mostra feito."
+    )
     system = _sistema(me_nome, escrever=False) + (
         " Você mantém o CADERNO de uma conversa do Slack: do que se trata, decisões e tarefas numeradas (T1, T2…)."
         " Leia as mensagens NOVAS e devolva SÓ o que mudou. "
@@ -346,7 +353,8 @@ def ler_conversa(me_nome: str, canal: str, caderno_txt: str, contexto_txt: str, 
         " decisoes_novas: o que foi combinado, curto. Prazos: converta 'quinta 17h', 'amanhã' para ISO absoluto a partir"
         " da data de cada mensagem. pendente_resposta: true só se alguém claramente espera resposta de "
         f"{me_nome} e ele não respondeu depois. resumo: o estado atual, juntando o caderno e as novas."
-        + (" É a PRIMEIRA leitura: registre só as tarefas que continuam abertas no fim da conversa." if primeira else "")
+        + (" Desta vez as mensagens NOVAS são a conversa inteira (ou o fim dela): registre as tarefas que continuam"
+           " abertas no fim da conversa e ainda não estão no caderno." if primeira else "")
     )
     partes = [f"Conversa: {canal}.", "CADERNO:\n" + caderno_txt]
     if equipe:

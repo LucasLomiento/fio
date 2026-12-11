@@ -17,7 +17,7 @@ import time
 from typing import Callable, Optional
 
 SETE_DIAS = 7 * 86400
-JANELA_PROMESSAS = 3 * 86400
+JANELA_PROMESSAS = 21 * 86400   # mensagem de até 3 semanas: o que vale é o prazo (vencido há 2 dias sai)
 RAJADA = 1800  # mensagens com menos de 30 min entre si contam como uma cobrança só
 
 
@@ -66,14 +66,29 @@ _VERBO = re.compile(
     r"publico|testo|preparo|resolvo|aviso|falo|retorno|respondo|ligo|agendo|marco|consigo|cubro|"
     r"mandar|enviar|passar|subir|rodar|fazer|fechar|terminar|entregar|revisar|olhar|ver|conferir|ajustar|"
     r"corrigir|publicar|testar|preparar|resolver|avisar|retornar|responder|ligar|agendar|marcar)\b"
-    r"|\b(?:i'?ll|i will|will send|will do|will have|going to)\b", re.I)
+    r"|\b(?:entregamos|mandamos|enviamos|subimos|terminamos|fechamos|passamos|publicamos|rodamos|resolvemos)\b"
+    r"|\b(?:deliver|send|share|finish|fix|review|check|update|push|deploy|publish|ship|migrate|prepare|test|"
+    r"set up|get back|follow up|have (?:it|this|that|them|everything) (?:ready|done))\b"
+    r"|\b(?:i'?ll|i will|we'?ll|we will|will send|will do|will have|going to)\b", re.I)
 # pedido a outra pessoa ("consegue me mandar até 17h?") não é promessa sua
 _PEDIDO = re.compile(r"\b(?:consegue|conseguem|pode|podem|poderia|poderiam|voc[êe]|vc|can you|could you|would you)\b", re.I)
-_MINHA = re.compile(r"\b(?:eu|te|vou|j[áa]|i'?ll|i will|consigo)\b", re.I)
+_MINHA = re.compile(r"\b(?:eu|te|vou|j[áa]|consigo|vamos|a gente|n[óo]s|conseguimos|"
+                    r"i'?ll|i will|i can|we|we'?ll|we will|we can)\b", re.I)
 
 _DIAS = {"segunda": 0, "terça": 1, "terca": 1, "quarta": 2, "quinta": 3, "sexta": 4, "sábado": 5, "sabado": 5,
          "domingo": 6, "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5,
          "sunday": 6}
+_MESES = {"janeiro": 1, "january": 1, "jan": 1, "fevereiro": 2, "february": 2, "fev": 2, "feb": 2,
+          "março": 3, "marco": 3, "march": 3, "abril": 4, "april": 4, "abr": 4, "apr": 4, "maio": 5,
+          "junho": 6, "june": 6, "jun": 6, "julho": 7, "july": 7, "jul": 7, "agosto": 8, "august": 8, "ago": 8,
+          "aug": 8, "setembro": 9, "september": 9, "sep": 9, "sept": 9, "outubro": 10, "october": 10, "oct": 10,
+          "novembro": 11, "november": 11, "nov": 11, "dezembro": 12, "december": 12, "dez": 12, "dec": 12}
+# (sem "mar", "set", "out", "may", "mai": são palavras comuns — "carry out 3 tests" não é 3 de outubro)
+_MES = "|".join(sorted(_MESES, key=len, reverse=True))
+_RE_DATA_MES = re.compile(r"\b(?:(\d{1,2})(?:st|nd|rd|th)?\s+(?:de\s+|of\s+)?(" + _MES + r")\b\.?"
+                          r"|(" + _MES + r")\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b)", re.I)
+_RE_DATA_NUM = re.compile(r"(?<![\d/.:#])(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?(?![\d/])")
+_RE_DIA_N = re.compile(r"\b(?:at[ée] o |no |at[ée] )?dia (\d{1,2})\b", re.I)
 _RE_DIA = re.compile(r"\b(" + "|".join(sorted(_DIAS, key=len, reverse=True)) + r")(?:-feira)?\b", re.I)
 _RE_REL = re.compile(r"\b(?:daqui|em|in)\s+(?:a\s+|uns\s+|umas\s+|about\s+)?(\d{1,3})\s*(min|minutos|minutes|h|horas?|hours?)\b", re.I)
 _RE_HORA = re.compile(r"(?<![\d/.,])(\d{1,2})\s*(?:h|:)\s*(\d{2})?(?![\d%])", re.I)
@@ -85,6 +100,54 @@ _PERIODOS = [
     (re.compile(r"\b(?:de|pela) manh[ãa]\b|\bthis morning\b|\bin the morning\b", re.I), (12, 0)),
     (re.compile(r"\b(?:[àa]|de|pela) tarde\b|\bthis afternoon\b|\bin the afternoon\b", re.I), (18, 0)),
 ]
+
+
+def _data_plausivel(base: dt.datetime, dia: int, mes: int, ano: Optional[int]) -> Optional[dt.date]:
+    """Uma data citada como prazo: de ontem até uns 4 meses à frente (o resto é outra coisa: "24/7", versão)."""
+    anos = [ano] if ano else [base.year, base.year + 1]
+    for a in anos:
+        try:
+            d = dt.date(a, mes, dia)
+        except ValueError:
+            continue
+        if base.date() - dt.timedelta(days=1) <= d <= base.date() + dt.timedelta(days=120):
+            return d
+    return None
+
+
+def _data_explicita(t: str, base: dt.datetime) -> tuple[Optional[dt.date], Optional[str]]:
+    """'December 15', '15 de dezembro', '15/12', '12/15' (jeito americano), 'dia 15'."""
+    m = _RE_DATA_MES.search(t)
+    if m:
+        if m.group(1):
+            dia, mes = int(m.group(1)), _MESES[m.group(2).lower()]
+        else:
+            dia, mes = int(m.group(4)), _MESES[m.group(3).lower()]
+        d = _data_plausivel(base, dia, mes, None)
+        if d:
+            return d, m.group(0)
+    for m in _RE_DATA_NUM.finditer(t):
+        a, b = int(m.group(1)), int(m.group(2))
+        ano = int(m.group(3)) if m.group(3) else None
+        if ano and ano < 100:
+            ano += 2000
+        # dd/mm (o nosso); mm/dd só quando dd/mm não existe ("12/15")
+        d = _data_plausivel(base, a, b, ano) if b <= 12 else None
+        if not d and a <= 12 < b:
+            d = _data_plausivel(base, b, a, ano)
+        if d:
+            return d, m.group(0)
+    m = _RE_DIA_N.search(t)
+    if m:
+        n = int(m.group(1))
+        for mes_ano in ((base.month, base.year), ((base.month % 12) + 1, base.year + (base.month == 12))):
+            try:
+                d = dt.date(mes_ano[1], mes_ano[0], n)
+            except ValueError:
+                continue
+            if d >= base.date():
+                return d, m.group(0)
+    return None, None
 
 
 def prazo_de(texto: str, quando: float) -> tuple[Optional[str], Optional[str]]:
@@ -101,7 +164,10 @@ def prazo_de(texto: str, quando: float) -> tuple[Optional[str], Optional[str]]:
     dia: Optional[dt.date] = None
     trecho = None
     low = t.lower()
-    if re.search(r"\b(?:amanh[ãa]|tomorrow)\b", low):
+    explicita, tr = _data_explicita(t, base)
+    if explicita:
+        dia, trecho = explicita, tr
+    elif re.search(r"\b(?:amanh[ãa]|tomorrow)\b", low):
         dia, trecho = base.date() + dt.timedelta(days=1), "amanhã"
     elif re.search(r"\b(?:hoje|hj|today|tonight)\b", low):
         dia, trecho = base.date(), "hoje"
@@ -168,9 +234,18 @@ def promessas(minhas: list[dict], agora: Optional[float] = None) -> list[dict]:
         txt = m.get("text") or ""
         if not _VERBO.search(txt):
             continue
-        if _PEDIDO.search(txt) and not _MINHA.search(txt):
-            continue
-        prazo, trecho = prazo_de(txt, ts)
+        # frase a frase (e duas seguidas, para "Vou mandar o relatório. Até sexta."): a mesma mensagem pode
+        # trazer uma promessa e um pedido ("We can deliver by Tuesday. Could you add me to the repo?")
+        frases = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n+", txt) if p.strip()]
+        cands = frases + [frases[i] + " " + frases[i + 1] for i in range(len(frases) - 1)]
+        prazo = trecho = frase = None
+        for f in cands:
+            if not _VERBO.search(f) or (_PEDIDO.search(f) and not _MINHA.search(f)):
+                continue
+            prazo, trecho = prazo_de(f, ts)
+            if prazo:
+                frase = f
+                break
         if not prazo:
             continue
         # prazo vencido há mais de 2 dias: já não é o que importa hoje
@@ -178,10 +253,35 @@ def promessas(minhas: list[dict], agora: Optional[float] = None) -> list[dict]:
         if agora - fim > 2 * 86400:
             continue
         out.append({
-            "key": f"pr:{m.get('channel')}:{m.get('ts')}", "texto": _frase(txt, trecho), "mensagem": txt[:400],
+            "key": f"pr:{m.get('channel')}:{m.get('ts')}",
+            "texto": frase[:160] if len(frase) >= 40 else _frase(txt, trecho), "mensagem": txt[:400],
             "prazo": prazo, "label": m.get("label"), "channel": m.get("channel"), "thread_ts": m.get("thread_ts"),
             "ts": m.get("ts"), "permalink": m.get("permalink"), "origem": "mensagem",
         })
+    return out
+
+
+def _fim_prazo(prazo: Optional[str]) -> Optional[float]:
+    try:
+        return dt.datetime.fromisoformat(prazo if "T" in prazo else prazo + "T23:59").timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def juntar_promessas(antigas: list[dict], novas: list[dict], agora: Optional[float] = None) -> list[dict]:
+    """A busca só traz as últimas 100 mensagens da pessoa: uma promessa de dias atrás (com prazo ainda
+    pela frente) some dela. Fica até o prazo passar há 2 dias, como as que a busca ainda acha."""
+    agora = agora or time.time()
+    chaves = {p.get("key") for p in novas}
+    out = list(novas)
+    for p in antigas or []:
+        if not isinstance(p, dict) or p.get("key") in chaves:
+            continue
+        fim = _fim_prazo(p.get("prazo"))
+        if fim is None or agora - fim > 2 * 86400 or agora - _f(p.get("ts")) > JANELA_PROMESSAS:
+            continue
+        out.append(p)
+        chaves.add(p.get("key"))
     return out
 
 

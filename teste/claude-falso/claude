@@ -139,6 +139,7 @@ def ler_prompt(p):
     texto_cad = "\n".join(r["caderno"])
     r["vazio"] = not r["caderno"] or "(vazio" in texto_cad
     r["zero"] = not r["vazio"] and "Do que se trata" not in texto_cad and "Decisões:" not in texto_cad
+    r["inteira"] = not r["vazio"] and "conversa inteira" in system
     return r
 
 
@@ -201,10 +202,10 @@ def caderno():
     todas = r["ctx"] + r["novas"]
     conv = r["conversa"].lower()
     eu = r["eu"]
-    # tarefa da equipe: a Bia está na equipe E aparece na conversa (escreveu ou foi citada)
-    bia = next((x for x in r["equipe"] if primeiro(x) == "bia"), None)
-    if bia and not any(primeiro(x["de"]) == "bia" or re.search(r"\bbia\b", x["texto"], re.I) for x in todas):
-        bia = None
+    # tarefa de outra pessoa (regras 2: anotada esteja ela na equipe ou não): a Bia aparece na conversa
+    bia = next((x["de"] for x in todas if primeiro(x["de"]) == "bia"), None)
+    if not bia and any(re.search(r"\bbia\b", x["texto"], re.I) for x in todas):
+        bia = "Bia Nunes"
     if "aurora" in conv or ("sales" not in conv and "aurora" in prompt.lower()):
         base = {"titulo": "Migração do GitBook da Aurora",
                 "resumo": "A migração trava na sexta. Rui pediu que você revise a seção de onboarding até quinta 17h (bloqueia o deploy) e a Ana quer o link quando terminar.",
@@ -217,7 +218,7 @@ def caderno():
                    "bloqueante": False, "para": "Ana Prado"}]
         pedi = {"texto": "Revisar o PR #12", "dono": "Rui Campos", "tipo": "pedi", "prazo": None,
                 "bloqueante": False, "para": None}
-        dela = {"texto": "Recolocar os diagramas que sumiram na importação", "tipo": "equipe", "prazo": quando(0, 18),
+        dela = {"texto": "Recolocar os diagramas que sumiram na importação", "tipo": "outros", "prazo": quando(0, 18),
                 "bloqueante": True, "para": "Rui Campos"}
         decisoes = ["Deploy da migração na sexta às 10h", "A revisão do onboarding é bloqueante para o deploy"]
     elif "sales" in conv or "db/23" in prompt.lower():
@@ -230,7 +231,7 @@ def caderno():
                    "bloqueante": True, "para": "Bia Nunes"}]
         pedi = {"texto": "Rodar o db/23 se eu não conseguir até as 18h", "dono": "Rui Campos", "tipo": "pedi",
                 "prazo": quando(0, 18), "bloqueante": False, "para": None}
-        dela = {"texto": "Validar a página de budget depois do db/23", "tipo": "equipe", "prazo": quando(0, 18),
+        dela = {"texto": "Validar a página de budget depois do db/23", "tipo": "outros", "prazo": quando(0, 18),
                 "bloqueante": False, "para": None}
         decisoes = ["Fase 8 do dashboard publicada; falta rodar o db/23", "O Rui roda o db/23 se você não puder"]
     else:
@@ -242,7 +243,7 @@ def caderno():
                    "prazo": quando(1, 12), "bloqueante": False, "para": "Ana Prado"}]
         pedi = {"texto": "Confirmar o escopo do orçamento com o cliente", "dono": "Ana Prado", "tipo": "pedi",
                 "prazo": None, "bloqueante": False, "para": None}
-        dela = {"texto": "Mandar o relatório de horas de novembro para o Rui", "tipo": "equipe",
+        dela = {"texto": "Mandar o relatório de horas de novembro para o Rui", "tipo": "outros",
                 "prazo": quando(1, 17), "bloqueante": False, "para": "Rui Campos"}
         decisoes = ["Orçamento do GitBook vai para a Ana até amanhã", "A planilha do cliente é a base do orçamento"]
 
@@ -253,8 +254,13 @@ def caderno():
         novas = minhas + [pedi] + ([{**dela, "dono": bia}] if bia else [])
         out["tarefas_novas"] = [{**t, "msg": melhor(t["texto"], todas)} for t in novas]
         responder(out)
-    if r["zero"]:
-        responder(out)        # "Reler do zero": refaz assunto e decisões; as tarefas ficam como estão
+    if r["zero"] or r["inteira"]:
+        # "Reler do zero" ou caderno de regras antigas relido: as tarefas que estão ficam, as que faltam entram
+        ja = [t["texto"] for t in r["abertas"] + r["feitas"]]
+        novas = minhas + [pedi] + ([{**dela, "dono": bia}] if bia else [])
+        out["tarefas_novas"] = [{**t, "msg": melhor(t["texto"], todas)} for t in novas
+                                if not any(parecida(t["texto"], j) for j in ja)]
+        responder(out)
 
     # leituras seguintes: só o que as mensagens novas mudaram
     extra = []

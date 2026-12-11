@@ -92,6 +92,36 @@ def rodar() -> int:
     ok("tarefas com número fixo", bool(tarefas) and all(isinstance(t.get("id"), int) for t in tarefas),
        f"{len(tarefas)} tarefas")
     ok("tarefas com a mensagem de origem", any(t.get("origem") for t in tarefas))
+    # sem modo líder e sem equipe: a tarefa de outra pessoa na conversa é anotada mesmo assim (regras 2)
+    dela = [(k, t) for k, c in seg.items() for t in (c.get("caderno") or {}).get("tarefas") or []
+            if t.get("dono_id") == "U0BIA01" and t.get("tipo") == "outros"]
+    ok("tarefa de outra pessoa anotada sem ela estar na equipe", bool(dela), str(len(dela)))
+    ok("e aparece na conversa", any(x.get("quem_id") == "U0BIA01" for k, _ in dela
+                                    for x in (seg[k].get("analise") or {}).get("outros") or []))
+    ok("cadernos com as regras novas", all((c.get("caderno") or {}).get("regras") == 2 for c in seg.values()))
+
+    # 1b) caderno feito pelas regras antigas (o caso da thread da Nimbus): uma releitura só, que anota
+    # o que faltou e mantém o resto; depois disso, nada de Claude sem novidade
+    if dela:
+        k0, t0 = dela[0]
+        cad0 = seg[k0]["caderno"]
+        cad0["tarefas"] = [t for t in cad0["tarefas"] if t["id"] != t0["id"]]
+        cad0["regras"] = 1
+        ids_antes = sorted(t["id"] for t in cad0["tarefas"])
+        base = len([x for x in chamadas() if x.get("tipo") == "caderno"])
+        fim = time.time() + 20
+        while time.time() < fim and cad0.get("regras") != 2:
+            b.ciclo()
+            time.sleep(0.3)
+        ok("caderno antigo relido uma vez", len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base == 1
+           and cad0.get("regras") == 2)
+        de_novo = [t for t in cad0["tarefas"] if t.get("dono_id") == "U0BIA01" and t["status"] == "aberta"]
+        ok("a tarefa que faltava entrou", len(de_novo) == 1, str([t["texto"] for t in de_novo]))
+        ok("as que já estavam ficaram com o mesmo número",
+           sorted(t["id"] for t in cad0["tarefas"] if t["id"] in ids_antes) == ids_antes)
+        for _ in range(2):
+            b.ciclo()
+        ok("releitura só uma vez", len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base == 1)
 
     # 2) ciclos sem novidade: o Claude não é chamado
     antes = len(chamadas())
@@ -102,6 +132,7 @@ def rodar() -> int:
     # 3) uma mensagem nova: espera a conversa acalmar e o espaço entre leituras, e lê UMA vez
     k = next(k for k in seg if k.startswith("C0SALES"))
     th_sales = seg[k].get("thread_ts")   # o Slack falso marca a thread da "fase 8"
+    base3 = len([x for x in chamadas() if x.get("tipo") == "caderno"])
     injetar("C0SALES", "U0RUI01", "pessoal, a reunião de amanhã mudou para as 10h", th_sales)
     c = seg[k]
     fim = time.time() + 15   # thread acompanhada: o Fio olha a cada minuto (aqui, segundos)
@@ -109,14 +140,14 @@ def rodar() -> int:
         b.ciclo()
         time.sleep(0.5)
     ok("mensagem nova fica pendente", len(c.get("pendentes") or []) >= 1, str(c.get("pendentes")))
-    ok("não lê na hora (conversa acabou de mexer)", len([x for x in chamadas() if x.get("tipo") == "caderno"]) == 3,
+    ok("não lê na hora (conversa acabou de mexer)", len([x for x in chamadas() if x.get("tipo") == "caderno"]) == base3,
        str((c.get("ritmo") or {}).get("motivo")))
     fim = time.time() + 40
     while time.time() < fim and c.get("pendentes"):
         time.sleep(1)
         b.ciclo()
     ok("leu depois de acalmar", not c.get("pendentes"))
-    ok("só uma leitura a mais", len([x for x in chamadas() if x.get("tipo") == "caderno"]) == 4)
+    ok("só uma leitura a mais", len([x for x in chamadas() if x.get("tipo") == "caderno"]) == base3 + 1)
 
     # 4) rajada de mensagens: nenhuma leitura durante a rajada, uma só depois
     kp = next(k for k in seg if k.startswith("C0AURO1"))
@@ -194,6 +225,9 @@ def rodar() -> int:
     ok("modo líder: esperam dela", len(d.get("esperam") or []) >= 1, str(len(d.get("esperam") or [])))
     ok("modo líder: ela espera de alguém", len(d.get("espera") or []) >= 1, str(len(d.get("espera") or [])))
     ok("modo líder: sem Claude", len(chamadas()) == base)
+    ok("modo líder: a entrega dela que o Claude já tinha anotado", any(
+        t.get("dono_id") == "U0BIA01" and t["status"] == "aberta"
+        for c in seg.values() for t in (c.get("caderno") or {}).get("tarefas") or []))
     b.resumo_pessoa("U0BIA01")
     d = store.data["equipe_dados"]["U0BIA01"]
     ok("resumo da semana por clique", bool((d.get("resumo") or {}).get("texto")))

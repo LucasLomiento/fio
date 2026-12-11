@@ -18,6 +18,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from fio import caderno as C  # noqa: E402
+from fio import pendencias as PD  # noqa: E402
 
 K = "C0AURO1"
 ME, ME_NOME = "U0ME001", "Lucas Lomiento"
@@ -155,7 +156,7 @@ def texto_lista_abertas_e_feitas():
         "- 10/12: Deploy na sexta às 10h",
         "Tarefas abertas:",
         f"T1 · eu · Revisar a seção de onboarding (pediram a ele, para Rui Campos, prazo 2026-12-12T17:00, bloqueante, desde {d})",
-        f"T2 · Bia Nunes · Recolocar os diagramas (da equipe, desde {d})",
+        f"T2 · Bia Nunes · Recolocar os diagramas (de outra pessoa, desde {d})",
         f"T4 · Rui Campos · Revisar o PR #12 (ele pediu, desde {d})",
         "Tarefas já feitas (não recrie):",
         "T3 · eu · Mandar o link para a Ana",
@@ -330,8 +331,9 @@ def aplicar_resolve_o_dono():
 @teste
 def aplicar_normaliza_o_tipo():
     casos = [("eu", "equipe", "minha"), ("eu", "pedi", "minha"), ("eu", None, "minha"), ("eu", "prometi", "prometi"),
-             ("eu", "pediram", "pediram"), ("Bia Nunes", "pediram", "equipe"), ("Bia Nunes", "prometi", "equipe"),
-             ("Bia Nunes", "minha", "equipe"), ("Bia Nunes", "pedi", "pedi"), ("Bia Nunes", "equipe", "equipe")]
+             ("eu", "pediram", "pediram"), ("Bia Nunes", "pediram", "outros"), ("Bia Nunes", "prometi", "outros"),
+             ("Bia Nunes", "minha", "outros"), ("Bia Nunes", "pedi", "pedi"), ("Bia Nunes", "equipe", "outros"),
+             ("Bia Nunes", "outros", "outros"), ("eu", "outros", "minha")]
     cad = C.novo()
     aplicar(cad, {"tarefas_novas": [{"texto": f"tarefa{i} alfa{i} beta{i}", "dono": d, "tipo": tp}
                                     for i, (d, tp, _) in enumerate(casos)]})
@@ -383,6 +385,26 @@ def alterar_o_dono_reclassifica_o_tipo():
     certo(cad["tarefas"][0]["tipo"] in C.TIPOS_MEUS, f"tipo ficou {cad['tarefas'][0]['tipo']!r}")
 
 
+@teste
+def aplicar_anota_tarefa_entre_outras_pessoas():
+    # o caso da thread da Nimbus: o Caio assume a entrega com prazo e pede algo à Lara
+    nomes = {**NOMES, "caio moreira lima": ("Caio Moreira Lima", "U0CAI01"),
+             "lara mendes": ("Lara Mendes", "U0LAR01")}
+    cad = C.novo()
+    igual(cad["regras"], 0, "caderno novo ainda não foi lido")
+    C.aplicar(cad, {"tarefas_novas": [
+        {"texto": "Entregar a migração da Nimbus para o portal novo", "dono": "Caio Moreira Lima", "tipo": "outros",
+         "prazo": "2026-12-15", "bloqueante": False, "para": "Lara Mendes", "msg": None},
+        {"texto": "Configurar o QA da Nimbus", "dono": "Lara", "tipo": "outros", "prazo": None,
+         "bloqueante": False, "para": "Caio Moreira Lima", "msg": None}]}, {}, K, {}, ME, ME_NOME, nomes, AGORA)
+    igual([(t["dono"], t["dono_id"], t["tipo"], t["prazo"]) for t in cad["tarefas"]],
+          [("Caio Moreira Lima", "U0CAI01", "outros", "2026-12-15"), ("Lara Mendes", "U0LAR01", "outros", None)])
+    igual(cad["regras"], C.REGRAS, "lido com as regras de agora")
+    v = C.visao(cad, K, ME, {})
+    igual([(x["quem_id"], x["para"]) for x in v["outros"]], [("U0CAI01", "Lara Mendes"), ("U0LAR01", "Caio Moreira Lima")])
+    igual((v["tarefas"], v["aguardando_de"]), ([], []), "não vira tarefa sua nem 'esperando dos outros'")
+
+
 # ---------------------------------------------------------------------------
 # visao (o "analise" que a janela entende)
 # ---------------------------------------------------------------------------
@@ -411,6 +433,12 @@ def visao_so_as_minhas_abertas():
                             "bloqueante": True, "tipo": "pediram", "para": "Rui Campos", "origem": {"ts": "1.1"}})
     igual(v["tarefas"][2]["tipo"], "minha", "tipo que não é seu aparece como 'minha'")
     igual((v["titulo"], v["permalink"]), ("Migração", "p"), "o resto do base fica")
+
+
+@teste
+def visao_outros_abertas_de_outras_pessoas():
+    v = C.visao(_cad_visao(), K, ME, {})
+    igual([x["id"] for x in v["outros"]], [3], "a da Bia (nome antigo 'equipe'); a feita e as suas ficam fora")
 
 
 @teste
@@ -586,6 +614,49 @@ def ritmo_depois_de_falhar_espera_5_min():
     r = _ritmo([_m(T0)], [0], T0 + 2000, falhou=T0 + 1900)
     igual((r["ler"], r["motivo"]), (False, "falhou"))
     igual(_ritmo([_m(T0)], [0], T0 + 2000, falhou=T0 + 1600)["ler"], True, "passaram 5 min")
+
+
+# ---------------------------------------------------------------------------
+# promessas sem o Claude (pendencias.py): a busca do modo líder e o "Você prometeu"
+# ---------------------------------------------------------------------------
+QUI = dt.datetime(2026, 12, 10, 20, 46).timestamp()   # quinta à noite
+
+
+def _prom(txt, agora=None):
+    return PD.promessas([{"ts": str(QUI), "text": txt, "channel": "C1"}], agora or QUI + 3600)
+
+
+@teste
+def promessa_em_ingles_no_meio_de_um_pedido():
+    r = _prom("Hi @Lara Mendes ! We can deliver the migration by Tuesday, December 15.\n\nOne more thing: "
+              "I still can't see the GitHub repo. Could you add `CaioMoreiraLima` to the org or repo?")
+    igual([(x["prazo"], x["texto"]) for x in r], [("2026-12-15", "We can deliver the migration by Tuesday, December 15.")])
+
+
+@teste
+def promessa_datas_escritas():
+    casos = {"entregamos dia 15": "2026-12-15", "I can review it 12/15": "2026-12-15",
+             "Vamos entregar até 18/12": "2026-12-18", "te mando até 20 de dezembro": "2026-12-20",
+             "I'll send it on Dec 14th": "2026-12-14", "Vou mandar o relatório. Até sexta.": "2026-12-11"}
+    for txt, esperado in casos.items():
+        igual([x["prazo"] for x in _prom(txt)], [esperado], txt)
+
+
+@teste
+def promessa_nao_confunde():
+    for txt in ("Could you check it by Friday?", "we'll carry out 3 tests", "a gente fecha 24/7 isso",
+                "Can you send it by Dec 18?", "o build 1.12 saiu"):
+        igual(_prom(txt), [], txt)
+
+
+@teste
+def promessa_fica_ate_o_prazo():
+    velha = {"key": "pr:C1:1", "texto": "We can deliver by Tuesday", "prazo": "2026-12-15", "ts": str(QUI)}
+    sexta = QUI + 86400
+    igual([p["key"] for p in PD.juntar_promessas([velha], [], sexta)], ["pr:C1:1"], "saiu da busca, prazo pela frente")
+    igual(PD.juntar_promessas([velha], [], dt.datetime(2026, 12, 18, 9).timestamp()), [], "prazo passou há mais de 2 dias")
+    nova = {**velha, "texto": "outra frase"}
+    igual(PD.juntar_promessas([velha], [nova], sexta), [nova], "a busca ainda acha: fica a nova")
 
 
 def main() -> int:

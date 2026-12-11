@@ -653,6 +653,14 @@ class Bridge(ChatMixin, ExtrasMixin):
         self.store.coletou(k, max(float(m["ts"]) for m in msgs), novas)
         return len(novas)
 
+    def _pode_tentar(self, c: dict, agora: float) -> bool:
+        """Depois de falhar: espera 5/10/20 min…; depois de FALHAS_MAX seguidas, só pelo clique."""
+        falhas = int(c.get("falhas") or 0)
+        if falhas >= FALHAS_MAX:
+            return False
+        espera = min(FALHOU * 2 ** max(0, falhas - 1), 7200) * RITMO_ESCALA
+        return agora - float(c.get("falhou_em") or 0) >= espera
+
     def _ritmo(self, c: dict, agora: float) -> dict:
         """Decide se o Claude lê esta conversa agora (ver o topo de docs/caderno-ritmo-lider.md)."""
         pend = set(c.get("pendentes") or [])
@@ -755,6 +763,15 @@ class Bridge(ChatMixin, ExtrasMixin):
                 continue
             if r.get("ler") and not self._marcado(k):
                 fila.append((0 if r.get("urgente") else 1, r.get("primeira", agora), k))
+        if auto and not pausado and len(fila) < LEITURAS_POR_CICLO:
+            # caderno lido com regras antigas: uma releitura, uma vez (a leitura em _ler_ vira "rever")
+            na_fila = {k for _, _, k in fila}
+            for k, c in list(seg.items()):
+                cad = c.get("caderno")
+                if (k in na_fila or not cad or int(cad.get("regras") or 1) >= caderno.REGRAS
+                        or not c.get("mensagens") or self._marcado(k) or not self._pode_tentar(c, agora)):
+                    continue
+                fila.append((2, float(c.get("adicionado") or 0), k))
         for _, _, k in sorted(fila)[:LEITURAS_POR_CICLO]:
             try:
                 if self._ler(k, "novas"):
@@ -805,8 +822,12 @@ class Bridge(ChatMixin, ExtrasMixin):
             if cad is None:
                 cad, modo = caderno.novo(), ("zero" if modo == "zero" else "primeira")
         msgs = c.get("mensagens") or []
+        if modo == "novas" and int(cad.get("regras") or 1) < caderno.REGRAS and msgs:
+            # caderno feito com regras antigas (só as suas tarefas, ou só as da equipe da época):
+            # esta leitura vê a conversa inteira de novo, com o caderno como está, e anota o que faltou
+            modo = "rever"
         pend = set(c.get("pendentes") or [])
-        if modo in ("primeira", "zero"):
+        if modo in ("primeira", "zero", "rever"):
             novas, contexto = msgs[-caderno.PRIMEIRA:], []
         else:
             novas = [m for m in msgs if m["ts"] in pend]
@@ -858,6 +879,10 @@ class Bridge(ChatMixin, ExtrasMixin):
         nome = c.get("name", k)
         if modo == "primeira":
             self.store.evento(f"Claude leu {nome}", k)
+        elif modo == "rever":
+            n = len(res["novas"])
+            self.store.evento(f"Claude releu {nome} com as regras novas"
+                              + (f": {n} tarefa(s) que faltavam" if n else ": nenhuma tarefa faltando"), k)
         elif modo == "zero":
             self.store.evento(f"Claude releu {nome} do zero", k)
         else:
@@ -992,7 +1017,8 @@ class Bridge(ChatMixin, ExtrasMixin):
                     "info": info if info.get("ok") else (velho.get("info") or {"id": uid, "nome": p["nome"],
                                                                                 "avatar": p.get("avatar")}),
                     "atualizado": time.time(),
-                    "promessas": v["promessas"], "esperam": v["voce"], "espera": v["outros"],
+                    "promessas": pendencias.juntar_promessas(velho.get("promessas") or [], v["promessas"]),
+                    "esperam": v["voce"], "espera": v["outros"],
                     "ultima": ({"ts": ult["ts"], "label": ult.get("label"), "channel": ult.get("channel"),
                                 "thread_ts": ult.get("thread_ts"), "texto": (ult.get("text") or "")[:160]}
                                if ult else None),
@@ -1131,6 +1157,8 @@ class Bridge(ChatMixin, ExtrasMixin):
         v = pendencias.Varredura(me, ler, cache, orcamento=25 if len(cache) < 5 else 8)
         p = v.rodar(self.store.data.get("recentes") or [], self.store.data.get("mencoes") or [], minhas,
                     set(self.store.data["seguidas"].keys()))
+        p["promessas"] = pendencias.juntar_promessas(
+            (self.store.data.get("pendencias") or {}).get("promessas") or [], p["promessas"])
         novas = {x["key"] for x in p["voce"]}
         limite = time.time() - pendencias.SETE_DIAS + 600
         seg = self.store.data["seguidas"]
