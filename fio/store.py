@@ -61,7 +61,7 @@ CONFIG_PADRAO = {
     "avisar_adiado": True,   # item adiado voltou
     "avisar_cobrar": True,   # você pediu "me lembre se ninguém responder" e ninguém respondeu
     "claude_auto": True,     # o Haiku lê sozinho as novidades das conversas acompanhadas
-    "estilo_auto": True,     # aprende o seu jeito de escrever sozinho na primeira vez (as boas-vindas perguntam)
+    "estilo_auto": False,    # aprender o seu jeito sozinho: desligado (o Claude só por clique, em "Aprender agora")
     "texto": "normal",       # normal | grande
     "expediente": [9, 18],   # para as janelas livres da linha do dia
     "modo_lider": False,     # acompanhar as entregas das pessoas da sua equipe

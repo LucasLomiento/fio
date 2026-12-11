@@ -122,7 +122,7 @@ window.__resultado = function(json){
   if(r.acao==='checar'){
     CHK=r;
     if(UI.sel==='ajustes') renderAjustes($('#main'));
-    if($('#bv').classList.contains('on') && BV.passo===1){ const t=BV.timer; BV.timer=null; pintarBV(); if(!t){} }
+    if($('#bv').classList.contains('on') && BV.passo===1) pintarBV(false);
     return;
   }
 };

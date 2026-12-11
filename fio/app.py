@@ -46,6 +46,8 @@ class FioApp(Gtk.Application):
         self.store = Store()
         self.webview = None
         self.win = None
+        self._checar_trava = threading.Lock()
+        self._checar_ultimo = None
         self.bridge = None
         self._tema = tema_mod.carregar()
         self._pronto = False
@@ -370,6 +372,17 @@ class FioApp(Gtk.Application):
 
     # ---- boas-vindas: o que já está pronto nesta máquina ---------------------
     def _checar(self) -> dict:
+        """Estado do Claude e do Slack para as boas-vindas e os Ajustes. Uma conferência por vez e no máximo
+        uma a cada 2 s (a tela pode pedir de novo enquanto a anterior roda)."""
+        with self._checar_trava:
+            agora = time.time()
+            if self._checar_ultimo and agora - self._checar_ultimo[0] < 2:
+                return dict(self._checar_ultimo[1])
+            out = self._checar_()
+            self._checar_ultimo = (time.time(), out)
+            return dict(out)
+
+    def _checar_(self) -> dict:
         out = {"claude": False, "claude_logado": False, "claude_plano": None,
                "slack": bool(shutil.which("slack") or os.path.exists("/usr/bin/slack")),
                "slack_aberto": False, "slack_porta": False, "slack_logado": False,
@@ -520,6 +533,7 @@ class FioApp(Gtk.Application):
         data["ocupado"] = dict(self.bridge.ocupado) if self.bridge else {}
         data["estilo"] = self.store.get_estilo()
         data["agora"] = __import__("time").time()
+        data["tem_lembrete"] = bool(shutil.which("lembrete"))   # o "lembrar" das tarefas usa o lembrete da barra
         if com_tema:
             data["theme"] = self._tema
         payload = json.dumps(data, ensure_ascii=False)

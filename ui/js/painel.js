@@ -51,7 +51,7 @@ function linhaTarefa(t, mostrarConv){
     <div class="tx"><div class="tt">${esc(t.texto)}</div><div class="meta">
     ${pi.txt&&!done?`<span class="${pi.cls}">${pi.txt}</span>`:''}${t.bloqueante&&!done?'<span class="warn">bloqueante</span>':''}
     ${al?`<a ${attrAlvo(al)}>${esc(label(t.conv))}</a>`:''}
-    ${t.prazo&&!done?`<a data-lembrar="${esc(t.key)}" title="Criar um lembrete no sino da barra">lembrar</a>`:''}
+    ${t.prazo&&!done&&D.tem_lembrete?`<a data-lembrar="${esc(t.key)}" title="Criar um lembrete no sino da barra">lembrar</a>`:''}
     ${ao?`<a ${attrAlvo(ao)} title="Ver a mensagem: ${esc(curto(textoPlano(t.origem.texto),140))}">${esc(origemTxt(t))}</a>`:''}</div></div></div>`;
 }
 // de onde saiu a tarefa: "pedido de Rui · ontem 23:50", "você prometeu · 14:32"

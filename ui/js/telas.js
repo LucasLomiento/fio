@@ -418,9 +418,10 @@ function fecharBoasVindas(){
   send({action:'config', mudancas:{boas_vindas:true}}); if(D&&D.config) D.config.boas_vindas=true;
 }
 function irBV(p){ BV.passo=p; pintarBV(); $('#bv').scrollTop=0; }
-function pintarBV(){
+// checar=false: só redesenha (a resposta do "checar" chegou); o relógio de 3 s continua o mesmo
+function pintarBV(checar=true){
   const B=$('#bv'); if(!B.classList.contains('on')) return;
-  clearInterval(BV.timer); BV.timer=null;
+  if(checar){ clearInterval(BV.timer); BV.timer=null; }
   const total=5, barra=`<div class="passos-bv">${Array.from({length:total},(_,i)=>`<span class="${i<=BV.passo?'on':''}"></span>`).join('')}</div>`;
   let h='';
   if(BV.passo===0){
@@ -439,8 +440,7 @@ function pintarBV(){
       <div class="rodape"><button class="btn ghost pular" data-bv="0">Voltar</button>
         ${ok?'':'<span class="muted" style="font-size:12.5px">Esperando o Slack… confere a cada 3 segundos</span>'}
         <button class="btn ${ok?'primary':'ghost'} lg" data-bv="2">${ok?'Continuar':'Continuar sem o Slack'}</button></div>`;
-    send({action:'checar'});
-    BV.timer=setInterval(()=>send({action:'checar'}), 3000);
+    if(checar){ send({action:'checar'}); BV.timer=setInterval(()=>send({action:'checar'}), 3000); }
   } else if(BV.passo===2){
     const e=D.estilo, apr=(D.ocupado||{}).__estilo;
     h=`<h1>Seu jeito de escrever</h1><p class="lead">O Fio pode ler as <b>suas</b> mensagens do Slack para o Claude aprender como você escreve: tamanho, emojis, expressões, o tom com a equipe e com cliente. Assim o <b>“Escrever pra mim”</b> sai com a sua cara.</p>
