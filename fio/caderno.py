@@ -24,6 +24,8 @@ MAX_TEXTO = 1000     # caracteres por mensagem no que vai para o Claude
 CONTEXTO = 8         # mensagens já lidas que vão junto com as novas
 PRIMEIRA = 150       # a primeira leitura (e "Reler do zero") vê até tantas mensagens
 FEITAS_NO_CADERNO = 10
+ABERTAS_NO_CADERNO = 40   # o Claude vê no máximo tantas abertas (as mais recentes)
+PARADA = 30 * 86400       # tarefa aberta sem nenhum sinal há tanto tempo sai do caderno
 
 TIPOS_MEUS = ("pediram", "prometi", "minha")
 
@@ -107,7 +109,8 @@ def texto(cad: dict, k: str, feitos: dict, me_nome: str, zero: bool = False) -> 
     feitas = [t for t in cad.get("tarefas", []) if feita(k, t, feitos)]
     if abertas:
         linhas.append("Tarefas abertas:")
-        for t in abertas:
+        abertas.sort(key=_mexida)
+        for t in abertas[-ABERTAS_NO_CADERNO:]:
             dono = "eu" if t.get("dono") == "eu" else t.get("dono") or "?"
             extra = [_DESC.get(t.get("tipo"), t.get("tipo") or "")]
             if t.get("para"):
@@ -125,6 +128,11 @@ def texto(cad: dict, k: str, feitos: dict, me_nome: str, zero: bool = False) -> 
             dono = "eu" if t.get("dono") == "eu" else t.get("dono") or "?"
             linhas.append(f"T{t['id']} · {dono} · {t['texto']}")
     return "\n".join(linhas) if linhas else "(vazio: é a primeira leitura desta conversa)"
+
+
+def _mexida(t: dict) -> float:
+    """Último sinal de vida de uma tarefa: criada, alterada pelo Claude ou reaberta por você."""
+    return max(float(t.get("criada") or 0), float(t.get("visto") or 0))
 
 
 def numerar(contexto: list[dict], novas: list[dict]) -> tuple[str, str, dict]:
@@ -152,13 +160,15 @@ def resolver_dono(nome: str, nomes: dict, me_id: Optional[str], me_nome: str) ->
     if not n or nl in ("eu", "mim", "me", "você", "voce") or nl == meu or (meu and nl == meu.split()[0]):
         return "eu", me_id
     if nl in nomes:
-        return nomes[nl][0], nomes[nl][1]
-    primeiro = nl.split()[0]
-    cands = {v for kk, v in nomes.items() if kk.strip() and kk.split()[0] == primeiro}
-    if len(cands) == 1:
+        nm, uid = nomes[nl]
+    else:
+        primeiro = nl.split()[0]
+        cands = {v for kk, v in nomes.items() if kk.strip() and kk.split()[0] == primeiro}
+        if len(cands) != 1:
+            return n, None
         nm, uid = next(iter(cands))
-        return nm, uid
-    return n, None
+    # o Claude escreveu o seu nome completo ("Lucas Lomiento"): é você
+    return ("eu", me_id) if me_id and uid == me_id else (nm, uid)
 
 
 def _origem(m: Optional[dict]) -> Optional[dict]:
@@ -174,7 +184,14 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
     agora = agora or time.time()
     tarefas = cad.setdefault("tarefas", [])
     por_id = {t["id"]: t for t in tarefas}
-    res = {"novas": [], "concluidas": []}
+    res = {"novas": [], "concluidas": [], "paradas": 0}
+    if not isinstance(delta, dict):
+        delta = {}
+
+    def itens(campo):
+        """Só os itens bem formados (o Claude às vezes devolve um número solto no lugar do objeto)."""
+        v = delta.get(campo)
+        return [x for x in v if isinstance(x, dict)] if isinstance(v, list) else []
 
     def msg(n):
         try:
@@ -182,12 +199,12 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
         except (TypeError, ValueError):
             return None
 
-    if (delta.get("assunto") or "").strip():
+    if isinstance(delta.get("assunto"), str) and delta["assunto"].strip():
         cad["assunto"] = delta["assunto"].strip()[:600]
     if zero:
         cad["decisoes"] = []
-    for d in delta.get("decisoes_novas") or []:
-        if not (d.get("texto") or "").strip():
+    for d in itens("decisoes_novas"):
+        if not isinstance(d.get("texto"), str) or not d["texto"].strip():
             continue
         m = msg(d.get("msg"))
         ts = float(m["ts"]) if m else agora
@@ -197,7 +214,7 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
     cad["decisoes"] = sorted(cad.get("decisoes", []), key=lambda x: x.get("ts", 0))[-MAX_DECISOES:]
 
     # concluídas: só com a mensagem que mostra (e não uma que você já disse que não conta)
-    for x in delta.get("tarefas_concluidas") or []:
+    for x in itens("tarefas_concluidas"):
         t = por_id.get(x.get("id"))
         m = msg(x.get("msg"))
         if not t or t.get("status") != "aberta" or not m or m.get("ts") in (t.get("nao_por") or []):
@@ -207,15 +224,16 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
         t["status"], t["feita_em"], t["prova"] = "feita", agora, _origem(m)
         res["concluidas"].append(t)
 
-    for x in delta.get("tarefas_alteradas") or []:
+    for x in itens("tarefas_alteradas"):
         t = por_id.get(x.get("id"))
         if not t or t.get("status") != "aberta":
             continue
-        if (x.get("texto") or "").strip():
+        t["visto"] = agora
+        if isinstance(x.get("texto"), str) and x["texto"].strip():
             t["texto"] = x["texto"].strip()[:200]
         if x.get("prazo"):
             t["prazo"] = x["prazo"]
-        if (x.get("dono") or "").strip():
+        if isinstance(x.get("dono"), str) and x["dono"].strip():
             antes = t.get("dono")
             t["dono"], t["dono_id"] = resolver_dono(x["dono"], nomes, me_id, me_nome)
             if t["dono"] != antes:
@@ -224,12 +242,12 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
 
     # novas: sem repetir o que já está no caderno (aberto, ou feito há pouco), mesmo com outras palavras
     recentes = [t for t in tarefas if t.get("status") == "aberta" or agora - (t.get("feita_em") or 0) < 14 * 86400]
-    for x in delta.get("tarefas_novas") or []:
-        txt = (x.get("texto") or "").strip()
+    for x in itens("tarefas_novas"):
+        txt = x.get("texto").strip() if isinstance(x.get("texto"), str) else ""
         w = palavras(txt)
         if not any(len(p) > 2 for p in w):
             continue   # "ok", "isso": não é tarefa
-        dono, dono_id = resolver_dono(x.get("dono") or "eu", nomes, me_id, me_nome)
+        dono, dono_id = resolver_dono(x.get("dono") if isinstance(x.get("dono"), str) else "eu", nomes, me_id, me_nome)
         tipo = x.get("tipo") or "minha"
         if dono == "eu" and tipo not in TIPOS_MEUS:
             tipo = "minha"
@@ -249,11 +267,13 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
         recentes.append(t)
         res["novas"].append(t)
 
-    # guarda só as últimas feitas
+    # guarda só as últimas feitas; aberta sem sinal nenhum há 30 dias sai (a conversa seguiu em frente)
     feitas = sorted((t for t in tarefas if feita(k, t, feitos)), key=lambda t: t.get("feita_em") or t.get("criada") or 0)
-    if len(feitas) > MAX_FEITAS:
-        fora = {t["id"] for t in feitas[:-MAX_FEITAS]}
-        cad["tarefas"] = [t for t in tarefas if t["id"] not in fora]
+    fora = {t["id"] for t in feitas[:-MAX_FEITAS]} if len(feitas) > MAX_FEITAS else set()
+    paradas = {t["id"] for t in tarefas if not feita(k, t, feitos) and agora - _mexida(t) > PARADA}
+    res["paradas"] = len(paradas)
+    if fora or paradas:
+        cad["tarefas"] = [t for t in tarefas if t["id"] not in fora | paradas]
     cad["atualizado"] = agora
     cad["leituras"] = cad.get("leituras", 0) + 1
     return res
@@ -277,9 +297,19 @@ def visao(cad: dict, k: str, me_id: Optional[str], base: dict) -> dict:
             "decisoes": (cad.get("decisoes") or [])[-6:], "assunto": cad.get("assunto") or ""}
 
 
-def migrar(c: dict, k: str, feitos: dict, js_hash: Callable[[str], str], me_id: Optional[str]) -> Optional[dict]:
+def migrar(c: dict, k: str, feitos: dict, js_hash: Callable[[str], str], me_id: Optional[str],
+           outras: Optional[list] = None) -> Optional[dict]:
     """Conversa lida pelo Fio antigo (análise inteira a cada vez): o que já existia vira o caderno,
-    com as marcações de feito que você já tinha feito."""
+    com as marcações de feito que você já tinha feito. outras = [(dicionário, prefixo)] que também
+    guardam a chave antiga (adiados "…", avisados "prom:…" / "adiado:…") e passam para a nova."""
+
+    def levar(velho: str, novo_: str):
+        if velho in feitos:
+            feitos[novo_] = feitos[velho]
+        for d, pre in outras or []:
+            if pre + velho in d and pre + novo_ not in d:
+                d[pre + novo_] = d[pre + velho]
+
     a = c.get("analise") or {}
     if not a or a.get("_erro"):
         return None
@@ -294,8 +324,7 @@ def migrar(c: dict, k: str, feitos: dict, js_hash: Callable[[str], str], me_id: 
         nt = {"id": tid, "texto": t["texto"], "dono": "eu", "dono_id": me_id, "tipo": t.get("tipo") or "minha",
               "prazo": t.get("prazo"), "bloqueante": bool(t.get("bloqueante")), "para": t.get("para"),
               "status": "aberta", "criada": c.get("atualizado") or agora, "visto": agora, "origem": None}
-        if velho in feitos:
-            feitos[chave_tarefa(k, nt)] = feitos[velho]
+        levar(velho, chave_tarefa(k, nt))
         cad["tarefas"].append(nt)
     for x in a.get("aguardando_de") or []:
         tid = cad["prox"]; cad["prox"] += 1
@@ -303,7 +332,6 @@ def migrar(c: dict, k: str, feitos: dict, js_hash: Callable[[str], str], me_id: 
         nt = {"id": tid, "texto": x.get("o_que") or "?", "dono": x.get("quem") or "?", "dono_id": None, "tipo": "pedi",
               "prazo": None, "bloqueante": False, "para": "eu", "status": "aberta",
               "criada": c.get("atualizado") or agora, "visto": agora, "origem": None}
-        if velho in feitos:
-            feitos[chave_aguardo(k, nt)] = feitos[velho]
+        levar(velho, chave_aguardo(k, nt))
         cad["tarefas"].append(nt)
     return cad

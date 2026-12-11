@@ -8,6 +8,10 @@ import uuid
 from typing import Optional
 
 
+# a mensagem (ou a conversa) não existe mais para você: o lembrete não tem como valer
+_SUMIU = {"thread_not_found", "message_not_found", "channel_not_found", "not_in_channel", "is_archived"}
+
+
 class ExtrasMixin:
     # ---- busca ------------------------------------------------------------------
     def buscar(self, q: str, pagina: int = 1):
@@ -94,18 +98,33 @@ class ExtrasMixin:
                     d.pop(key, None)
                     mudou = True
                 continue
+            if agora - float(x.get("tentou") or 0) < 60:
+                continue
             raiz = x.get("thread_ts") or x["ts"]
             try:
                 r = self._call(f"window.__FIO.ler({json.dumps(x['channel'])}, {json.dumps(raiz)}, null, 100)",
                                timeout=30) or {}
             except Exception:
-                continue
+                r = {"ok": False, "error": "sem Slack"}
             if not r.get("ok"):
+                x["tentou"], x["falhas"] = agora, int(x.get("falhas") or 0) + 1
+                mudou = True
+                if r.get("error") in _SUMIU:
+                    d.pop(key, None)
+                    self.store.evento("Lembrete cancelado: a mensagem não está mais lá — " + (x.get("texto") or "")[:50])
+                elif x["falhas"] >= 5:
+                    # não deu para conferir: lembra assim mesmo (foi você que pediu)
+                    x["avisado"] = agora
+                    self._notificar("Lembrete: confira se responderam", (x.get("texto") or "")[:100]
+                                    + (f" · {x['onde']}" if x.get("onde") else ""), "cobrar",
+                                    abrir=f"{x['channel']}:{x['thread_ts']}" if x.get("thread_ts") else x["channel"])
                 continue
             me = self._me.get("userId")
             respostas = [m for m in r.get("messages") or [] if m.get("user") != me and not m.get("bot")
                          and float(m["ts"]) > float(x["ts"])]
-            if not respostas and not x.get("thread_ts") and x["channel"][:1] in "DG":
+            tipo = next((c.get("tipo") for c in self.store.data.get("recentes") or [] if c.get("id") == x["channel"]),
+                        "dm" if x["channel"].startswith("D") else None)
+            if not respostas and not x.get("thread_ts") and tipo in ("dm", "grupo"):
                 # DM ou grupo: vale resposta solta na conversa também
                 try:
                     r2 = self._call(f"window.__FIO.ler({json.dumps(x['channel'])}, null, {json.dumps(x['ts'])}, 20)",

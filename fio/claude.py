@@ -84,7 +84,11 @@ def _cmd(system: str, prompt: str, modelo: str, schema: Optional[dict]) -> list[
            "--output-format", "json"]
     if schema:
         cmd += ["--json-schema", json.dumps(schema)]
-    return cmd + [prompt]
+    # um argumento só aguenta 128 KiB no Linux: prompt grande vai pela entrada padrão (ver _run)
+    return cmd if len(prompt.encode("utf-8")) > GRANDE else cmd + [prompt]
+
+
+GRANDE = 100_000
 
 
 _LIMITE = re.compile(r"usage limit|limit reached|rate.?limit|hit your limit|out of extra usage|limite de uso", re.I)
@@ -112,7 +116,8 @@ def _run(system: str, prompt: str, schema: Optional[dict], timeout: float = 120,
          modelo: str = MODELO) -> Optional[dict]:
     """Com schema devolve o objeto; sem schema, {"texto": ...}. Erro: {"_erro": ...}."""
     try:
-        p = subprocess.run(_cmd(system, prompt, modelo, schema),
+        grande = len(prompt.encode("utf-8")) > GRANDE
+        p = subprocess.run(_cmd(system, prompt, modelo, schema), input=prompt if grande else "",
                            capture_output=True, text=True, timeout=timeout, env=_env())
         if p.returncode != 0:
             return {"_erro": _erro_de(p)}

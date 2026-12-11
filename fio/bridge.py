@@ -24,7 +24,7 @@ from .store import Store
 
 PORT = int(os.environ.get("FIO_SLACK_PORT", "9271"))
 AGENT_JS = os.path.join(os.path.dirname(__file__), "pagejs", "agent.js")
-VERSAO_AGENTE = 10
+VERSAO_AGENTE = 11   # mudou o agent.js? suba aqui e o V de lá (o Slack aberto só troca o agente se mudar)
 
 _MENTION = re.compile(r"<@([A-Z0-9]+)>")
 _CHAN = re.compile(r"<#[A-Z0-9]+\|([^>]*)>")
@@ -40,6 +40,11 @@ ESPACO = 600       # entre duas leituras da mesma conversa
 TETO = 1200        # a conversa não acalma: lê assim mesmo
 URGENTE = 60       # DM ou te marcaram: basta 1 min de calma
 LEITURAS_POR_CICLO = 2
+EQUIPE_POR_RODADA = 4   # pessoas da equipe atualizadas por rodada (2 buscas no Slack cada)
+EQUIPE_ESPACO = 6       # segundos entre uma pessoa e a próxima
+URGENTE_ESPACO = 180   # mesmo em DM/menção, no mínimo 3 min entre leituras da mesma conversa
+FALHOU = 300           # depois de uma falha espera 5 min, 10, 20… (até 2 h)
+FALHAS_MAX = 3         # tantas falhas seguidas: para de tentar sozinho (o "Ler agora" ainda tenta)
 
 
 def _quando(prazo: str) -> str:
@@ -105,7 +110,9 @@ class Bridge(ChatMixin, ExtrasMixin):
         self._lendo: set = set()               # conversas que o Claude está lendo agora
         self.apresentar: Optional[Callable[[], None]] = None   # o app traz a janela para a frente
         self._buscado: dict[str, float] = {}  # conversa acompanhada -> quando o Fio olhou por último
+        self._latest_visto: dict = {}           # conversa -> o "latest" do canal na última busca
         self._quer_equipe = True
+        self._equipe_tentou: dict = {}         # pessoa -> quando o Fio tentou atualizar por último
         self._equipe_so: set = set()           # só estas pessoas na próxima atualização (acabaram de entrar)
         self._equipe_rodando = False
         self._con_lock = threading.RLock()     # uma conexão por vez (ciclo, chat e imagens disputam)
@@ -607,7 +614,7 @@ class Bridge(ChatMixin, ExtrasMixin):
                 prova = (t.get("prova") or {}).get("ts")
                 if prova:
                     t.setdefault("nao_por", []).append(prova)
-                t["status"], t["feita_em"], t["prova"] = "aberta", None, None
+                t["status"], t["feita_em"], t["prova"], t["visto"] = "aberta", None, None, time.time()
                 self._recalcular_visao(k)
                 self.store.evento(f"Reaberta: {t['texto'][:80]}", k)
                 self.store.save()
@@ -664,18 +671,22 @@ class Bridge(ChatMixin, ExtrasMixin):
         ch = c.get("channel") or ""
         urgente = ch.startswith("D") or any(m.get("mencionaMe") for m in outros)
         r = {"n": len(outros), "urgente": urgente, "primeira": primeira}
-        if agora - float(c.get("falhou_em") or 0) < 300 * e:
-            return {**r, "ler": False, "motivo": "falhou", "ate": float(c["falhou_em"]) + 300 * e}
+        falhas = int(c.get("falhas") or 0)
+        if falhas >= FALHAS_MAX:
+            return {**r, "ler": False, "motivo": "parou"}
+        espera = min(FALHOU * 2 ** max(0, falhas - 1), 7200) * e
+        if agora - float(c.get("falhou_em") or 0) < espera:
+            return {**r, "ler": False, "motivo": "falhou", "ate": float(c["falhou_em"]) + espera}
         if agora - primeira >= TETO * e:
             return {**r, "ler": True, "motivo": "teto"}
-        if urgente and quieto >= URGENTE * e:
+        if urgente and quieto >= URGENTE * e and agora - lido >= URGENTE_ESPACO * e:
             return {**r, "ler": True, "motivo": "urgente"}
         calma = quieto >= CALMA * e and taxa <= 2
         if calma and agora - lido >= ESPACO * e:
             return {**r, "ler": True, "motivo": "calma"}
         ate = min(primeira + TETO * e, max(ultimo + CALMA * e, lido + ESPACO * e))
         if urgente:
-            ate = min(ate, ultimo + URGENTE * e)
+            ate = min(ate, max(ultimo + URGENTE * e, lido + URGENTE_ESPACO * e))
         return {**r, "ler": False, "motivo": "espaco" if calma else "agitada", "ate": ate}
 
     def _acompanhar(self) -> bool:
@@ -697,15 +708,23 @@ class Bridge(ChatMixin, ExtrasMixin):
                 continue
             if c.get("caderno") is None and c.get("analise") and not c["analise"].get("_erro"):
                 # conversa lida pelo Fio antigo: as tarefas ganham número já (as marcações de feito vão junto)
-                cad = caderno.migrar(c, k, feitos, js_hash, self._me.get("userId"))
+                cad = caderno.migrar(c, k, feitos, js_hash, self._me.get("userId"), self._chaves_antigas())
                 if cad:
                     c["caderno"] = cad
+                    if c.get("analise_pendente") and not c.get("pendentes"):
+                        # o Fio antigo guardou mensagens sem ler (leitura automática desligada): continuam na fila
+                        ate = float(c.get("analisado_ts") or 0)
+                        c["pendentes"] = [m["ts"] for m in c.get("mensagens") or [] if float(m["ts"]) > ate]
                     self._recalcular_visao(k)
                     mudou = True
             ch = c.get("channel") or k.split(":")[0]
             intervalo = 60 if c.get("thread_ts") else 120
-            mexeu = ultimas is None or float((ultimas or {}).get(ch) or 0) > float(c.get("last_ts") or 0) + 1e-6
+            # o "latest" do Slack é a última mensagem do canal (resposta em thread não mexe nele):
+            # thread acompanhada só pelo intervalo; canal quando o latest mudou desde a última busca
+            latest = (ultimas or {}).get(ch)
+            mexeu = (not c.get("thread_ts")) and (ultimas is None or latest != self._latest_visto.get(k))
             if not c.get("mensagens") or mexeu or agora - self._buscado.get(k, 0) >= intervalo * min(1, RITMO_ESCALA * 4):
+                self._latest_visto[k] = latest
                 try:
                     if self._coletar(k):
                         mudou = True
@@ -774,14 +793,15 @@ class Bridge(ChatMixin, ExtrasMixin):
         c = self.store.data["seguidas"].get(k)
         if not c:
             return False
-        if not forcar and modo != "zero" and not self.store.config().get("claude_auto", True):
-            c["analise_pendente"] = True
+        pausa = float((self.store.data.get("claude_pausa") or {}).get("ate") or 0)
+        if not forcar and modo != "zero" and (not self.store.config().get("claude_auto", True) or pausa > time.time()):
+            c["analise_pendente"] = True   # leitura automática desligada, ou o plano no limite: espera o clique
             return True
         feitos = self.store.data.setdefault("feitos", {})
         me_id, me_nome = self._me.get("userId"), self._nome()
         cad = c.get("caderno")
         if cad is None:
-            cad = caderno.migrar(c, k, feitos, js_hash, me_id)
+            cad = caderno.migrar(c, k, feitos, js_hash, me_id, self._chaves_antigas())
             if cad is None:
                 cad, modo = caderno.novo(), ("zero" if modo == "zero" else "primeira")
         msgs = c.get("mensagens") or []
@@ -808,31 +828,33 @@ class Bridge(ChatMixin, ExtrasMixin):
             if self.ocupado.get(k) == "lendo":
                 self._marcar(k, None)
         agora = time.time()
-        maxts = max(float(m["ts"]) for m in msgs)
         if not isinstance(delta, dict) or delta.get("_erro"):
-            c["falhou_em"] = agora
             erro = (delta or {}).get("_erro", "sem resposta") if isinstance(delta, dict) else "resposta estranha"
-            ate = claude.limite_ate(str(erro))
-            if ate:
-                # limite do plano: para de tentar sozinho até voltar (clique em "Ler agora" ainda tenta)
-                self.store.data["claude_pausa"] = {"ate": ate, "t": agora}
-                self.store.evento("O Claude chegou no limite do plano; o Fio volta a ler sozinho às "
-                                  + time.strftime("%H:%M", time.localtime(ate)), k)
-            else:
-                self.store.evento(f"Claude não leu {c.get('name', k)}: {str(erro)[:80]}", k)
-            self.store.save()
+            self._falhou(c, k, str(erro), agora)
             return True
-        res = caderno.aplicar(cad, delta, mapa, k, feitos, me_id, me_nome, self._nomes(msgs), agora, zero=(modo == "zero"))
-        c["caderno"] = cad
-        base = {x: delta.get(x) for x in ("titulo", "resumo", "me_envolve", "pendente_resposta", "pergunta", "prioridade")}
-        ultima = msgs[-1]
-        base.update({"permalink": ultima.get("permalink"), "ultima_msg": (ultima.get("text") or "")[:160],
-                     "ultima_de": ultima.get("userName")})
-        analise = caderno.visao(cad, k, me_id, base)
+        try:
+            res = caderno.aplicar(cad, delta, mapa, k, feitos, me_id, me_nome, self._nomes(msgs), agora,
+                                  zero=(modo == "zero"))
+            c["caderno"] = cad
+            base = {x: delta.get(x) for x in ("titulo", "resumo", "me_envolve", "pendente_resposta", "pergunta",
+                                              "prioridade")}
+            ultima = novas[-1]
+            base.update({"permalink": ultima.get("permalink"), "ultima_msg": (ultima.get("text") or "")[:160],
+                         "ultima_de": ultima.get("userName")})
+            analise = caderno.visao(cad, k, me_id, base)
+        except Exception as e:
+            # resposta fora do formato: conta como falha (senão a conversa seria lida de novo a cada ciclo)
+            self._falhou(c, k, f"resposta que o Fio não entendeu ({type(e).__name__})", agora)
+            return True
         lidas = {m["ts"] for m in novas}
-        c["pendentes"] = [t for t in (c.get("pendentes") or []) if t not in lidas] if modo == "novas" else []
-        c["lido_claude_em"], c["analise_pendente"], c["ritmo"], c["falhou_em"] = agora, False, None, 0
-        self.store.atualizar_conversa(k, maxts, analise, len(novas))
+        lido_ate = max(float(m["ts"]) for m in novas)
+        # tira da fila só o que o Claude leu (o que chegou enquanto ele pensava fica para a próxima)
+        c["pendentes"] = [t for t in (c.get("pendentes") or [])
+                          if t not in lidas and (modo == "novas" or float(t) > lido_ate)]
+        c["lido_claude_em"], c["analise_pendente"], c["ritmo"], c["falhou_em"], c["falhas"] = agora, False, None, 0, 0
+        if res.get("paradas"):
+            self.store.evento(f"{res['paradas']} tarefa(s) parada(s) há mais de 30 dias saíram de {c.get('name', k)}", k)
+        self.store.atualizar_conversa(k, lido_ate, analise, len(novas))
         nome = c.get("name", k)
         if modo == "primeira":
             self.store.evento(f"Claude leu {nome}", k)
@@ -847,6 +869,35 @@ class Bridge(ChatMixin, ExtrasMixin):
             self._avisar_tarefas_novas(k, c, res["novas"])
         self.store.save()
         return True
+
+    def _chaves_antigas(self) -> list:
+        """Onde mais a chave antiga de uma tarefa aparece (adiar e lembretes já dados)."""
+        d = self.store.data
+        av, ad = d.setdefault("avisados", {}), d.setdefault("adiados", {})
+        return [(ad, ""), (av, "prom:"), (av, "adiado:")]
+
+    def _falhou(self, c: dict, k: str, erro: str, agora: float):
+        """O Claude não leu: espera cada vez mais; depois de FALHAS_MAX seguidas, só pelo clique."""
+        c["falhou_em"] = agora
+        nome = c.get("name", k)
+        ate = claude.limite_ate(erro)
+        if ate:
+            # limite do plano: para de tentar sozinho até voltar (clique em "Ler agora" ainda tenta)
+            self.store.data["claude_pausa"] = {"ate": ate, "t": agora}
+            self.store.evento("O Claude chegou no limite do plano; o Fio volta a ler sozinho às "
+                              + time.strftime("%H:%M", time.localtime(ate)), k)
+        else:
+            c["falhas"] = int(c.get("falhas") or 0) + 1
+            if c["falhas"] >= FALHAS_MAX:
+                c["analise_pendente"] = True
+                self.store.evento(f"O Claude não conseguiu ler {nome} ({erro[:60]}); o Fio parou de tentar sozinho. "
+                                  "Clique em Ler agora para tentar de novo.", k)
+            else:
+                self.store.evento(f"Claude não leu {nome}: {erro[:80]}", k)
+        try:
+            self.store.save()
+        except Exception:
+            pass
 
     def _avisar_tarefas_novas(self, k: str, c: dict, novas: list[dict]):
         """Aviso na área de trabalho só para tarefa nova que outra pessoa te passou."""
@@ -899,11 +950,21 @@ class Bridge(ChatMixin, ExtrasMixin):
         """Para cada pessoa da equipe: status, promessas dela, o que pedem a ela e o que ela espera. Sem Claude."""
         try:
             me = self._me.get("userId")
-            pessoas = [p for p in self.store.equipe() if p["id"] != me and (not so or p["id"] in so)][:15]
+            dados = self.store.data.get("equipe_dados") or {}
+            pessoas = [p for p in self.store.equipe() if p["id"] != me and (not so or p["id"] in so)]
+            # poucas por rodada, as mais desatualizadas primeiro: a busca do Slack aguenta ~20 por minuto
+            # (e é a mesma sessão que você usa no Slack)
+            def visto(uid):   # última vez que tentou (deu certo ou não): quem falha não volta na hora
+                return max(float((dados.get(uid) or {}).get("atualizado") or 0), self._equipe_tentou.get(uid, 0))
+            pessoas.sort(key=lambda p: visto(p["id"]))
+            pessoas = pessoas[:EQUIPE_POR_RODADA]
             caches = self.store.data.setdefault("equipe_cache", {})
             mudou = False
-            for p in pessoas:
+            for n, p in enumerate(pessoas):
                 uid = p["id"]
+                self._equipe_tentou[uid] = time.time()
+                if n:
+                    time.sleep(EQUIPE_ESPACO * min(1, RITMO_ESCALA * 10))
                 try:
                     info = self._call(f"window.__FIO.pessoa({json.dumps(uid)})", timeout=30) or {}
                     t = self._call(f"window.__FIO.textosDe({json.dumps(uid)}, 1)", timeout=60) or {}
@@ -916,7 +977,6 @@ class Bridge(ChatMixin, ExtrasMixin):
                     if info.get("ok") and velho:
                         self.store.set_equipe_dados(uid, {**velho, "info": info})
                         mudou = True
-                    time.sleep(3)
                     continue
                 textos = t.get("mensagens", [])
                 for m in textos:
@@ -939,7 +999,14 @@ class Bridge(ChatMixin, ExtrasMixin):
                     "msgs_hoje": v["minhas_hoje"],
                 })
                 mudou = True
-                time.sleep(1.0)   # a busca do Slack tem limite por minuto
+            # quem saiu da equipe enquanto a rodada andava não deixa sobra
+            na_equipe = {p["id"] for p in self.store.equipe()}
+            for uid in [u for u in caches if u not in na_equipe]:
+                caches.pop(uid, None)
+            # ainda tem gente sem dados ou com dados velhos: a próxima rodada vem no próximo ciclo
+            dados = self.store.data.get("equipe_dados") or {}
+            if not so and any(time.time() - visto(u) > 300 for u in na_equipe if u != me):
+                self._quer_equipe = True
             if mudou:
                 self.store.data["reunioes"] = self._donos_agenda(self.store.data.get("reunioes") or [])
                 self.store.save()
@@ -999,6 +1066,8 @@ class Bridge(ChatMixin, ExtrasMixin):
                 entregas.append(f"- ela espera resposta de {e.get('quem') or 'alguém'} em {e.get('label') or '?'}: "
                                 f"{(e.get('texto') or '')[:160]}")
             r = claude.resumo_pessoa(self._nome(), p["nome"], "\n".join(linhas), "\n".join(entregas))
+            if not any(x["id"] == uid for x in self.store.equipe()):
+                return   # saiu da equipe enquanto o Claude escrevia
             d = self.store.data.setdefault("equipe_dados", {}).setdefault(uid, {})
             d["resumo"] = {"texto": r.get("texto"), "erro": r.get("_erro"), "t": time.time()}
             self.store.save()
@@ -1162,7 +1231,7 @@ class Bridge(ChatMixin, ExtrasMixin):
         def esperar():
             try:
                 r = subprocess.run(cmd + ["-A", "abrir=Abrir no Fio", titulo, corpo],
-                                   capture_output=True, text=True, timeout=6 * 3600)
+                                   capture_output=True, text=True, timeout=2 * 3600)
                 if "abrir" in (r.stdout or ""):
                     self.store.data["foco"] = {"chave": abrir, "t": time.time()}
                     self.on_change()

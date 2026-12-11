@@ -17,7 +17,7 @@
  * Tudo com try/catch: se o Slack mudar um seletor, o resto continua.
  */
 (function () {
-  const V = 10;
+  const V = 11; // mudou este arquivo? suba aqui e o VERSAO_AGENTE da ponte
   if (window.__FIO && window.__FIO.v === V) return;
 
   const origin = location.origin.endsWith("/") ? location.origin : location.origin + "/";
@@ -126,11 +126,25 @@
     }));
   }
 
+  // Respostas de uma thread depois de oldestTs (com páginas: thread com mais de 200 respostas não trava)
   async function replies(channel, threadTs, oldestTs) {
-    const r = await api("conversations.replies", { channel, ts: threadTs, limit: 100 });
-    if (!r.ok) return { ok: false, error: r.error };
     const old = parseFloat(oldestTs || 0);
-    return { ok: true, messages: (r.messages || []).filter((x) => useful(x) && parseFloat(x.ts) > old) };
+    let todas = [], cursor = null;
+    for (let n = 0; n < 3; n++) {
+      const q = { channel, ts: threadTs, limit: 200 };
+      if (old) q.oldest = tsSlack(String(oldestTs));
+      if (cursor) q.cursor = cursor;
+      const r = await api("conversations.replies", q);
+      if (!r.ok) {
+        if (!n) return { ok: false, error: r.error };
+        break;
+      }
+      todas = todas.concat(r.messages || []);
+      cursor = r.has_more && r.response_metadata && r.response_metadata.next_cursor;
+      if (!cursor) break;
+    }
+    const vistas = new Set();
+    return { ok: true, messages: todas.filter((x) => useful(x) && parseFloat(x.ts) > old && !vistas.has(x.ts) && vistas.add(x.ts)) };
   }
 
   // Mensagens novas (depois de oldestTs) de uma conversa acompanhada.

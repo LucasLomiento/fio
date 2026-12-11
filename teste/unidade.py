@@ -523,9 +523,56 @@ def ritmo_espaco_entre_leituras():
 
 @teste
 def ritmo_dm_e_mencao_sao_urgentes():
-    igual(_ritmo([_m(T0)], [0], T0 + 70, lido=T0 - 60, ch="D1")["motivo"], "urgente", "DM")
-    igual(_ritmo([_m(T0, men=True)], [0], T0 + 70, lido=T0 - 60)["motivo"], "urgente", "menção")
-    igual(_ritmo([_m(T0)], [0], T0 + 70, lido=T0 - 60)["ler"], False, "canal sem menção espera")
+    igual(_ritmo([_m(T0)], [0], T0 + 70, lido=T0 - 200, ch="D1")["motivo"], "urgente", "DM")
+    igual(_ritmo([_m(T0, men=True)], [0], T0 + 70, lido=T0 - 200)["motivo"], "urgente", "menção")
+    igual(_ritmo([_m(T0)], [0], T0 + 70, lido=T0 - 200)["ler"], False, "canal sem menção espera")
+
+
+@teste
+def ritmo_dm_lenta_nao_le_mensagem_por_mensagem():
+    r = _ritmo([_m(T0)], [0], T0 + 70, lido=T0 - 30, ch="D1")
+    igual(r["ler"], False, "leu há 100 s: espera")
+    igual(round(r["ate"] - T0), 150, "3 min depois da última leitura")
+
+
+def _ritmo_falhas(falhas, falhou, agora):
+    from fio.bridge import Bridge
+    b = Bridge.__new__(Bridge)
+    c = {"channel": "C1", "mensagens": [_m(T0)], "pendentes": [_m(T0)["ts"]], "lido_claude_em": 0,
+         "falhou_em": falhou, "falhas": falhas}
+    return b._ritmo(c, agora)
+
+
+@teste
+def ritmo_falhas_seguidas_esperam_mais_e_param():
+    igual(_ritmo_falhas(1, T0 + 2000, T0 + 2000 + 301)["ler"], True, "1 falha: 5 min")
+    igual(_ritmo_falhas(2, T0 + 2000, T0 + 2000 + 301)["ler"], False, "2 falhas: 10 min")
+    igual(_ritmo_falhas(2, T0 + 2000, T0 + 2000 + 601)["ler"], True, "2 falhas: passou 10 min")
+    igual(_ritmo_falhas(3, T0 + 2000, T0 + 90000)["motivo"], "parou", "3 falhas: só pelo clique")
+
+
+@teste
+def aplicar_ignora_resposta_fora_do_formato():
+    cad = caderno(tarefa(1, "Rodar a migração do banco"))
+    res = aplicar(cad, {"tarefas_concluidas": [3, "x"], "tarefas_novas": ["solta"], "decisoes_novas": [None],
+                        "tarefas_alteradas": [{"id": 1, "dono": 7}]})
+    igual((res["novas"], res["concluidas"]), ([], []))
+
+
+@teste
+def seu_nome_completo_e_voce():
+    nomes = {"lucas lomiento": ("Lucas Lomiento", ME), "bia nunes": ("Bia Nunes", "U0BIA01")}
+    igual(C.resolver_dono("Lucas Lomiento", nomes, ME, "Lucas"), ("eu", ME))
+    igual(C.resolver_dono("lucas", nomes, ME, "Lucas"), ("eu", ME))
+    igual(C.resolver_dono("Bia", nomes, ME, "Lucas"), ("Bia Nunes", "U0BIA01"))
+
+
+@teste
+def tarefa_parada_ha_30_dias_sai():
+    velha = tarefa(1, "Conferir o forecast de novembro", criada=AGORA - 31 * 86400, visto=AGORA - 31 * 86400)
+    cad = caderno(velha, tarefa(2, "Revisar o PR #12"))
+    res = aplicar(cad, {})
+    igual(([t["id"] for t in cad["tarefas"]], res["paradas"]), ([2], 1))
 
 
 @teste

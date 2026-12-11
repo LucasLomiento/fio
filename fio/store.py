@@ -102,8 +102,17 @@ class Store:
         with self._lock:
             os.makedirs(DATA_DIR, exist_ok=True)
             tmp = STATE_FILE + ".tmp"
+            # monta o texto inteiro de uma vez (o json.dump em pedaços quebra se outra thread mexe no meio)
+            for tentativa in range(3):
+                try:
+                    texto = json.dumps(self.data, ensure_ascii=False)
+                    break
+                except RuntimeError:
+                    if tentativa == 2:
+                        return
+                    time.sleep(0.05)
             with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.data, f, ensure_ascii=False)
+                f.write(texto)
             os.replace(tmp, STATE_FILE)
 
     # ---- acompanhar ----

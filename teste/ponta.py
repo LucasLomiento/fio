@@ -103,8 +103,11 @@ def rodar() -> int:
     k = next(k for k in seg if k.startswith("C0SALES"))
     th_sales = seg[k].get("thread_ts")   # o Slack falso marca a thread da "fase 8"
     injetar("C0SALES", "U0RUI01", "pessoal, a reunião de amanhã mudou para as 10h", th_sales)
-    b.ciclo()
     c = seg[k]
+    fim = time.time() + 15   # thread acompanhada: o Fio olha a cada minuto (aqui, segundos)
+    while time.time() < fim and not c.get("pendentes"):
+        b.ciclo()
+        time.sleep(0.5)
     ok("mensagem nova fica pendente", len(c.get("pendentes") or []) >= 1, str(c.get("pendentes")))
     ok("não lê na hora (conversa acabou de mexer)", len([x for x in chamadas() if x.get("tipo") == "caderno"]) == 3,
        str((c.get("ritmo") or {}).get("motivo")))
@@ -143,7 +146,9 @@ def rodar() -> int:
     while time.time() < fim and cp.get("pendentes"):
         time.sleep(1)
         b.ciclo()
-    ok("e lê tudo numa leitura", len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base == 1)
+    ok("e lê tudo numa leitura", len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base == 1,
+       f"{len([x for x in chamadas() if x.get('tipo') == 'caderno']) - base} leituras, "
+       f"{len(cp.get('pendentes') or [])} pendentes, ritmo {cp.get('ritmo')}, falhas {cp.get('falhas')}")
 
     # 5) quem tinha a tarefa diz que fez: o Claude conclui com a mensagem que prova; dá para desfazer
     abertas = [t for t in cp["caderno"]["tarefas"] if t["status"] == "aberta"]

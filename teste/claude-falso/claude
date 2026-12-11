@@ -21,7 +21,8 @@ if a[:2] == ["auth", "status"]:
 schema = json.loads(a[a.index("--json-schema") + 1]) if "--json-schema" in a else None
 system = a[a.index("--system-prompt") + 1] if "--system-prompt" in a else ""
 modelo = a[a.index("--model") + 1] if "--model" in a else None
-prompt = a[-1] if a else ""
+entrada = "" if sys.stdin.isatty() else sys.stdin.read()
+prompt = entrada if entrada.strip() else (a[-1] if a else "")   # prompt grande chega pela entrada padrão
 props = (schema or {}).get("properties", {})
 if schema and "guia" in props:
     tipo = "estilo"
