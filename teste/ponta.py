@@ -73,7 +73,8 @@ def rodar() -> int:
 
     store = Store()
     b = Bridge(store, on_change=lambda: None)
-    b.emit = lambda *a: None
+    emitidos: list = []
+    b.emit = lambda nome, dados: emitidos.append((nome, dados))
 
     # 1) as 3 conversas marcadas no Slack falso entram e o Claude monta o caderno de cada uma
     for _ in range(3):
@@ -177,6 +178,28 @@ def rodar() -> int:
     ok("resumo da semana por clique", bool((d.get("resumo") or {}).get("texto")))
     snap = store.snapshot()
     ok("cache da varredura fica fora da janela", "equipe_cache" not in snap)
+
+    # 8) extras: busca, agendar envio, "me lembre se ninguém responder"
+    b.buscar("hotfix")
+    r = next((d for n, d in emitidos if n == "__busca"), {})
+    ok("busca em todas as mensagens", r.get("ok") and len(r.get("itens") or []) >= 1, f"{len(r.get('itens') or [])} achadas")
+    r = b.agendar("C0GERAL", None, "lembrete agendado pelo teste", time.time() + 3600)
+    ok("agendar envio", bool(r.get("ok")), str(r.get("error") or ""))
+    itens = (store.data.get("agendadas") or {}).get("itens") or []
+    ok("lista de agendadas", any(x.get("id") == r.get("id") for x in itens), f"{len(itens)} agendadas")
+    if r.get("ok"):
+        ok("cancelar agendada", bool(b.desagendar("C0GERAL", r["id"]).get("ok")))
+    ok("agendar no passado é recusado", not b.agendar("C0GERAL", None, "x", time.time() - 10).get("ok"))
+    # cobrar: uma sem resposta (avisa) e uma que respondem (some)
+    t1 = injetar("C0GERAL", "U0ME001", "alguém consegue revisar o texto do onboarding?")
+    t2 = injetar("C0GERAL", "U0ME001", "quem fecha a pauta de sexta?")
+    injetar("C0GERAL", "U0ANA01", "eu fecho!", t2)
+    b.cobrar("C0GERAL", t1, None, time.time() - 1, "alguém consegue revisar…", "#geral")
+    b.cobrar("C0GERAL", t2, None, time.time() - 1, "quem fecha a pauta…", "#geral")
+    b._ver_cobrancas()
+    cb = store.data.get("cobrar") or {}
+    ok("lembrete: sem resposta fica avisado", bool((cb.get(f"C0GERAL:{t1}") or {}).get("avisado")))
+    ok("lembrete: respondida some", f"C0GERAL:{t2}" not in cb)
 
     print(f"\n{len(falhas)} falha(s)" if falhas else "\ntudo certo")
     return 1 if falhas else 0
