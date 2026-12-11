@@ -250,6 +250,45 @@ class FioApp(Gtk.Application):
                 except (TypeError, ValueError):
                     pass
                 self._push()
+        # ---- extras: busca, agendar, respostas prontas, cobrar ----
+        elif a == "buscar":
+            if self.bridge and (msg.get("q") or "").strip():
+                _bg(self.bridge.buscar, msg["q"], int(msg.get("pagina") or 1))
+        elif a == "agendar":
+            if self.bridge:
+                def _ag(m=msg):
+                    r = self.bridge.agendar(m.get("channel"), m.get("thread_ts"), m.get("texto", ""),
+                                            float(m.get("quando") or 0))
+                    GLib.idle_add(self._resultado, {"acao": "agendar", "pedido": m.get("pedido"), **(r or {})})
+                _bg(_ag)
+        elif a == "agendadas":
+            if self.bridge:
+                _bg(self.bridge.agendadas)
+        elif a == "desagendar":
+            if self.bridge and msg.get("channel") and msg.get("id"):
+                def _dz(m=msg):
+                    r = self.bridge.desagendar(m["channel"], m["id"])
+                    GLib.idle_add(self._resultado, {"acao": "desagendar", **(r or {})})
+                _bg(_dz)
+        elif a == "cobrar":
+            if self.bridge and msg.get("channel") and msg.get("ts") and msg.get("ate"):
+                self.bridge.cobrar(msg["channel"], msg["ts"], msg.get("thread_ts"), float(msg["ate"]),
+                                   msg.get("texto", ""), msg.get("onde", ""))
+        elif a == "descobrar":
+            if self.bridge and msg.get("key"):
+                self.bridge.descobrar(msg["key"])
+        elif a == "pronta_salvar":
+            from .extras import nova_pronta
+            if (msg.get("texto") or "").strip():
+                item = nova_pronta(msg.get("titulo", ""), msg["texto"])
+                if msg.get("id"):
+                    item["id"] = msg["id"]
+                self.store.pronta_salvar(item)
+                self._push()
+        elif a == "pronta_apagar":
+            if msg.get("id"):
+                self.store.pronta_apagar(msg["id"])
+                self._push()
         # ---- modo líder ----
         elif a == "equipe_add":
             if msg.get("id") and self.store.equipe_add(msg["id"], msg.get("nome") or msg["id"], msg.get("avatar")):

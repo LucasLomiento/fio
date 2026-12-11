@@ -347,6 +347,45 @@
     return { ok: true, mensagens: out };
   }
 
+  // Busca nas mensagens de todo o Slack (o mesmo que a busca do app; só o que você pode ver).
+  async function buscar(q, pagina) {
+    const r = await api("search.messages", { query: q, count: 30, page: pagina || 1, sort: "timestamp", sort_dir: "desc" });
+    if (!r.ok) return { ok: false, error: r.error };
+    const ms = (r.messages && r.messages.matches) || [];
+    const out = [];
+    for (const x of ms) {
+      const ch = x.channel || {};
+      const dm = !!(ch.is_im || /^D/.test(ch.id || ""));
+      let label = ch.name ? "#" + ch.name : ch.id;
+      if (dm && /^U[A-Z0-9]+$/.test(ch.name || "")) label = "@" + (await resolveUsers([ch.name]))[0];
+      else if (ch.is_mpim) label = mpimLabel(ch.name || "");
+      const tm = /[?&]thread_ts=([\d.]+)/.exec(x.permalink || "");
+      out.push({
+        ts: x.ts, user: x.user, userName: (await resolveUsers([x.user]))[0], avatar: avatarCache[x.user] || null,
+        text: textOf(x), channel: ch.id, label, tipo: dm ? "dm" : ch.is_mpim ? "grupo" : "canal",
+        thread_ts: tm ? tm[1] : null, permalink: x.permalink || permalink(ch.id, x.ts),
+      });
+    }
+    const pg = (r.messages && r.messages.paging) || {};
+    return { ok: true, itens: out, total: (r.messages && r.messages.total) || out.length, pagina: pg.page || 1, paginas: pg.pages || 1 };
+  }
+
+  // Mensagens agendadas (o mesmo "Agendar mensagem" do Slack).
+  async function agendar(channel, text, postAt, threadTs) {
+    const r = await api("chat.scheduleMessage", { channel, text, post_at: String(Math.round(postAt)), thread_ts: threadTs || null });
+    return r.ok ? { ok: true, id: r.scheduled_message_id, post_at: r.post_at } : { ok: false, error: r.error };
+  }
+  async function agendadas() {
+    const r = await api("chat.scheduledMessages.list", { limit: 100 });
+    if (!r.ok) return { ok: false, error: r.error };
+    return { ok: true, itens: (r.scheduled_messages || []).map((x) => ({
+      id: x.id, channel: x.channel_id, post_at: x.post_at, text: x.text || "", thread_ts: x.thread_ts || null })) };
+  }
+  async function desagendar(channel, id) {
+    const r = await api("chat.deleteScheduledMessage", { channel, scheduled_message_id: id });
+    return r.ok ? { ok: true } : { ok: false, error: r.error };
+  }
+
   // A última mensagem de cada conversa, numa consulta só (a mesma que a barra
   // lateral do Slack usa): o Fio só relê as conversas acompanhadas que mudaram.
   async function ultimas() {
@@ -800,6 +839,7 @@
   const API = {
     v: V, me, history, threadOf, mentions, channelName, drainPending, names,
     recentes, post, pessoas, meusTextos, textosDe, anterior, ler, ultimas, pessoa,
+    buscar, agendar, agendadas, desagendar,
     chat, reagir, editar, apagar, marcarLida, imagem, upPedir, upConcluir, upParte, upSubir,
     secoes, usuarios, emojis,
     _enqueue: enqueue, // para testes

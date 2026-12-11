@@ -84,3 +84,18 @@ Ações da janela:
 - Ações: `{action:'equipe_add', id, nome, avatar}`, `{action:'equipe_remover', id}`,
   `{action:'resumo_pessoa', id}` (Claude por clique; enquanto isso `D.ocupado['p:'+uid]='resumindo'`).
 - O Fio só vê o que você vê no Slack: canais em que você está; não as DMs dela com outras pessoas.
+
+## 4. Extras (sem Claude)
+
+- **Buscar em todas as mensagens**: `{action:'buscar', q, pagina}` → `window.__busca({q, pagina, ok,
+  itens:[{ts,user,userName,avatar,text,channel,label,tipo,thread_ts,permalink}], total, paginas, error})`.
+- **Agendar envio** (o "Agendar mensagem" do Slack; só texto, sem anexos):
+  `{action:'agendar', channel, thread_ts, texto, quando (epoch), pedido}` → `__resultado({acao:'agendar', pedido, ok, id, post_at, error})`.
+  `{action:'agendadas'}` atualiza `D.agendadas = {itens:[{id, channel, post_at, text, thread_ts}], t}`;
+  `{action:'desagendar', channel, id}` → `__resultado({acao:'desagendar', ok, error})`.
+- **Respostas prontas**: `D.prontas = [{id, titulo, texto}]`; `{action:'pronta_salvar', titulo, texto, id?}`,
+  `{action:'pronta_apagar', id}`.
+- **Me lembre se ninguém responder**: `{action:'cobrar', channel, ts, thread_ts, ate (epoch), texto, onde}`;
+  `D.cobrar = {"<canal>:<ts>": {channel, ts, thread_ts, ate, texto, onde, criado, avisado?}}`;
+  `{action:'descobrar', key}`. Na hora, se ninguém (além de você) respondeu na thread da mensagem
+  (ou na DM/grupo), o Fio avisa (tipo `cobrar`, desligável em Ajustes: `avisar_cobrar`); se responderam, some.

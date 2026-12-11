@@ -40,6 +40,9 @@ _VAZIO = {
     "rascunhos": {},   # chave de pendência -> {texto, do_claude}  (responder sem acompanhar)
     "secoes": [],      # as seções da barra lateral do seu Slack [{id,nome,tipo,emoji,ids[]}]
     "favoritos": [],   # conversas fixadas no Fio (ids)
+    "prontas": [],     # respostas prontas [{id, titulo, texto}]
+    "cobrar": {},      # "me lembre se ninguém responder": canal:ts -> {channel, ts, thread_ts, ate, texto, onde, avisado}
+    "agendadas": {},   # mensagens agendadas no Slack {itens:[{id, channel, post_at, text, thread_ts}], t}
     "equipe": [],      # modo líder: [{id, nome, avatar}]
     "equipe_dados": {},  # id -> {info, promessas, esperam, espera, ultima, msgs_hoje, resumo, atualizado}
     "equipe_cache": {},  # id -> o que a varredura da pessoa já leu (não vai para a janela)
@@ -55,6 +58,7 @@ CONFIG_PADRAO = {
     "avisar_tarefa": True,   # tarefa nova que alguém te passou numa conversa acompanhada
     "avisar_promessa": True, # 30 min antes do prazo de uma tarefa ou promessa
     "avisar_adiado": True,   # item adiado voltou
+    "avisar_cobrar": True,   # você pediu "me lembre se ninguém responder" e ninguém respondeu
     "claude_auto": True,     # o Haiku lê sozinho as novidades das conversas acompanhadas
     "estilo_auto": True,     # aprende o seu jeito de escrever sozinho na primeira vez (as boas-vindas perguntam)
     "texto": "normal",       # normal | grande
@@ -338,6 +342,19 @@ class Store:
             if sim:
                 f.append(cid)
             self.data["favoritos"] = f
+            self.save()
+
+    # ---- respostas prontas ----
+    def pronta_salvar(self, item: dict):
+        with self._lock:
+            ps = [p for p in self.data.setdefault("prontas", []) if p.get("id") != item.get("id")]
+            ps.append(item)
+            self.data["prontas"] = ps[-50:]
+            self.save()
+
+    def pronta_apagar(self, pid: str):
+        with self._lock:
+            self.data["prontas"] = [p for p in self.data.get("prontas") or [] if p.get("id") != pid]
             self.save()
 
     # ---- modo líder ----

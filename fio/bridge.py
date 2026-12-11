@@ -19,6 +19,7 @@ import datetime as dt
 from . import caderno, calendario, claude, pendencias
 from .cdp import CDP, CDPError
 from .chat import ChatMixin
+from .extras import ExtrasMixin
 from .store import Store
 
 PORT = int(os.environ.get("FIO_SLACK_PORT", "9271"))
@@ -81,7 +82,7 @@ def _expand(text: str, names: dict) -> str:
     return text
 
 
-class Bridge(ChatMixin):
+class Bridge(ChatMixin, ExtrasMixin):
     def __init__(self, store: Store, on_change: Optional[Callable[[], None]] = None):
         self.store = store
         self.on_change = on_change or (lambda: None)
@@ -516,9 +517,14 @@ class Bridge(ChatMixin):
             self._equipe_rodando = True
             threading.Thread(target=self._atualizar_equipe, args=(so,), daemon=True).start()
 
-        # 4c) lembretes: promessa perto do prazo, item adiado que voltou
+        # 4c) lembretes: promessa perto do prazo, item adiado que voltou, "me lembre se ninguém responder"
         try:
             if self._lembretes():
+                mudou = True
+        except Exception:
+            pass
+        try:
+            if self._ver_cobrancas():
                 mudou = True
         except Exception:
             pass
@@ -567,7 +573,7 @@ class Bridge(ChatMixin):
             try:
                 self._coletar(k)
                 if c.get("caderno") is None and not c.get("analise"):
-                    self._ler(k, "primeira")
+                    self._ler(k, "primeira", forcar=True)
                 else:
                     self._ler(k, "novas", forcar=True)
             finally:
@@ -683,10 +689,18 @@ class Bridge(ChatMixin):
         except Exception:
             ultimas = None
         agora = time.time()
+        feitos = self.store.data.setdefault("feitos", {})
         for k in list(seg.keys()):
             c = seg.get(k)
             if not c:
                 continue
+            if c.get("caderno") is None and c.get("analise") and not c["analise"].get("_erro"):
+                # conversa lida pelo Fio antigo: as tarefas ganham número já (as marcações de feito vão junto)
+                cad = caderno.migrar(c, k, feitos, js_hash, self._me.get("userId"))
+                if cad:
+                    c["caderno"] = cad
+                    self._recalcular_visao(k)
+                    mudou = True
             ch = c.get("channel") or k.split(":")[0]
             intervalo = 60 if c.get("thread_ts") else 120
             mexeu = ultimas is None or float((ultimas or {}).get(ch) or 0) > float(c.get("last_ts") or 0) + 1e-6
