@@ -119,7 +119,8 @@ class ExtrasMixin:
             else:
                 x["avisado"] = agora
                 self._notificar("Ninguém respondeu ainda", f"{(x.get('texto') or '')[:100]}"
-                                + (f" · {x['onde']}" if x.get("onde") else ""), "cobrar")
+                                + (f" · {x['onde']}" if x.get("onde") else ""), "cobrar",
+                                abrir=f"{x['channel']}:{x['thread_ts']}" if x.get("thread_ts") else x["channel"])
                 self.store.evento("Ninguém respondeu: " + (x.get("texto") or "")[:60])
             mudou = True
         if mudou:

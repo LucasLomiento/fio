@@ -103,6 +103,7 @@ class Bridge(ChatMixin, ExtrasMixin):
         self._estilo_tentado = 0.0
         claude.definir_estilo(self.store.get_estilo())
         self._lendo: set = set()               # conversas que o Claude está lendo agora
+        self.apresentar: Optional[Callable[[], None]] = None   # o app traz a janela para a frente
         self._buscado: dict[str, float] = {}  # conversa acompanhada -> quando o Fio olhou por último
         self._quer_equipe = True
         self._equipe_so: set = set()           # só estas pessoas na próxima atualização (acabaram de entrar)
@@ -860,10 +861,10 @@ class Bridge(ChatMixin, ExtrasMixin):
                 nome,
                 ("prazo " + _quando(t["prazo"])) if t.get("prazo") else "",
             ) if x)
-            self._notificar("Nova tarefa: " + t.get("texto", "")[:90], detalhe, "tarefa")
+            self._notificar("Nova tarefa: " + t.get("texto", "")[:90], detalhe, "tarefa", abrir=k)
         else:
             self._notificar(f"{len(novas)} tarefas novas em {nome}",
-                            " · ".join(t.get("texto", "")[:50] for t in novas[:3]), "tarefa")
+                            " · ".join(t.get("texto", "")[:50] for t in novas[:3]), "tarefa", abrir=k)
         self.store.evento(f"Tarefa nova em {nome}: " + novas[0].get("texto", "")[:80], k)
 
     # ---- modo líder ---------------------------------------------------------
@@ -1081,7 +1082,7 @@ class Bridge(ChatMixin, ExtrasMixin):
         for k, c in d["seguidas"].items():
             for t in (c.get("analise") or {}).get("tarefas") or []:
                 chave = f"tar:{k}:t{t['id']}" if t.get("id") is not None else f"tar:{k}:{js_hash(t.get('texto', ''))}"
-                proms.append({"key": chave, "texto": t.get("texto"),
+                proms.append({"key": chave, "texto": t.get("texto"), "abrir": k,
                               "prazo": t.get("prazo"), "label": c.get("name"), "tipo": t.get("tipo")})
         for pr in proms:
             prazo = pr.get("prazo") or ""
@@ -1100,7 +1101,9 @@ class Bridge(ChatMixin, ExtrasMixin):
                 mudou = True
                 self._notificar((f"Você prometeu para as {_hhmm(prazo)}" if pr.get("tipo", "prometi") == "prometi"
                                  else f"Prazo às {_hhmm(prazo)}"),
-                                f"{pr.get('texto', '')[:110]}" + (f" · {pr['label']}" if pr.get("label") else ""), "promessa")
+                                f"{pr.get('texto', '')[:110]}" + (f" · {pr['label']}" if pr.get("label") else ""), "promessa",
+                                abrir=pr.get("abrir") or (f"{pr['channel']}:{pr['thread_ts']}" if pr.get("thread_ts")
+                                                          else pr.get("channel")))
         voltaram = []
         for key, a in list(adiados.items()):
             ak = "adiado:" + key
@@ -1140,19 +1143,34 @@ class Bridge(ChatMixin, ExtrasMixin):
             pass
         return True
 
-    def _notificar(self, titulo: str, corpo: str, tipo: str = ""):
+    def _notificar(self, titulo: str, corpo: str, tipo: str = "", abrir: Optional[str] = None):
+        """Aviso na área de trabalho (só de tarefas). abrir = conversa ("C123" ou "C123:thread") que o
+        botão "Abrir no Fio" do aviso abre."""
         if os.environ.get("FIO_SEM_AVISO") == "1":   # testes: nada de notificação na tela
             return
         cfg = self.store.config()
         if not cfg.get("avisos") or (tipo and not cfg.get("avisar_" + tipo, True)):
             return
-        try:
-            subprocess.Popen(
-                ["notify-send", "-a", "Fio", "-i", "fio", "-h", "string:desktop-entry:fio", "-u", "normal", titulo, corpo],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-        except Exception:
-            pass
+        cmd = ["notify-send", "-a", "Fio", "-i", "fio", "-h", "string:desktop-entry:fio", "-u", "normal"]
+        if not abrir:
+            try:
+                subprocess.Popen(cmd + [titulo, corpo], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception:
+                pass
+            return
+
+        def esperar():
+            try:
+                r = subprocess.run(cmd + ["-A", "abrir=Abrir no Fio", titulo, corpo],
+                                   capture_output=True, text=True, timeout=6 * 3600)
+                if "abrir" in (r.stdout or ""):
+                    self.store.data["foco"] = {"chave": abrir, "t": time.time()}
+                    self.on_change()
+                    if self.apresentar:
+                        self.apresentar()
+            except Exception:
+                pass
+        threading.Thread(target=esperar, daemon=True).start()
 
     # ---- laço ---------------------------------------------------------------
     def rodar(self):

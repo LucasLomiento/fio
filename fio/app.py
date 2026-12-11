@@ -83,6 +83,7 @@ class FioApp(Gtk.Application):
         # inicia a ponte (FIO_SEM_PONTE=1 só mostra o estado guardado — usado em teste)
         self.bridge = Bridge(self.store, on_change=self._agendar_push)
         self.bridge.emit = lambda nome, dados: GLib.idle_add(self._js, nome, dados)
+        self.bridge.apresentar = lambda: GLib.idle_add(lambda: (self.win.present() if self.win else None) and False)
         if os.environ.get("FIO_SEM_PONTE") != "1":
             threading.Thread(target=self.bridge.rodar, daemon=True).start()
 
