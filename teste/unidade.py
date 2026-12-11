@@ -474,6 +474,73 @@ def migrar_sem_analise():
     igual(C.migrar({"analise": {"_erro": "tempo esgotado"}}, K, {}, js_hash, ME), None, "análise com erro")
 
 
+# ---------------------------------------------------------------------------
+# ritmo: quando o Claude lê (Bridge._ritmo é uma função pura do estado da conversa)
+# ---------------------------------------------------------------------------
+def _ritmo(msgs, pend, agora, lido=0, ch="C1", falhou=0):
+    from fio.bridge import Bridge
+    b = Bridge.__new__(Bridge)
+    c = {"channel": ch, "mensagens": msgs, "pendentes": [msgs[i]["ts"] for i in pend],
+         "lido_claude_em": lido, "falhou_em": falhou}
+    return b._ritmo(c, agora)
+
+
+def _m(t, eu=False, men=False):
+    return {"ts": f"{t:.6f}", "eu": eu, "mencionaMe": men}
+
+
+T0 = 1_800_000_000.0
+
+
+@teste
+def ritmo_conversa_calma_le():
+    r = _ritmo([_m(T0)], [0], T0 + 200)
+    igual((r["ler"], r["motivo"]), (True, "calma"))
+
+
+@teste
+def ritmo_acabou_de_mexer_espera():
+    r = _ritmo([_m(T0)], [0], T0 + 60)
+    igual(r["ler"], False)
+    igual(round(r["ate"] - T0), 180, "lê quando completar 3 min de calma")
+
+
+@teste
+def ritmo_agitada_espera_e_teto_le():
+    msgs = [_m(T0 + i * 15) for i in range(20)]
+    igual(_ritmo(msgs, range(20), T0 + 330)["ler"], False, "20 mensagens em 5 min: espera")
+    msgs = [_m(T0 - 21 * 60)] + msgs
+    r = _ritmo(msgs, range(21), T0 + 330)
+    igual((r["ler"], r["motivo"]), (True, "teto"), "a primeira tem 21 min: lê assim mesmo")
+
+
+@teste
+def ritmo_espaco_entre_leituras():
+    r = _ritmo([_m(T0)], [0], T0 + 240, lido=T0 - 60)
+    igual((r["ler"], r["motivo"]), (False, "espaco"))
+    igual(round(r["ate"] - T0), 540, "10 min depois da última leitura")
+
+
+@teste
+def ritmo_dm_e_mencao_sao_urgentes():
+    igual(_ritmo([_m(T0)], [0], T0 + 70, lido=T0 - 60, ch="D1")["motivo"], "urgente", "DM")
+    igual(_ritmo([_m(T0, men=True)], [0], T0 + 70, lido=T0 - 60)["motivo"], "urgente", "menção")
+    igual(_ritmo([_m(T0)], [0], T0 + 70, lido=T0 - 60)["ler"], False, "canal sem menção espera")
+
+
+@teste
+def ritmo_suas_mensagens_nao_disparam():
+    r = _ritmo([_m(T0, eu=True)], [0], T0 + 5000)
+    igual((r["ler"], r["n"]), (False, 0))
+
+
+@teste
+def ritmo_depois_de_falhar_espera_5_min():
+    r = _ritmo([_m(T0)], [0], T0 + 2000, falhou=T0 + 1900)
+    igual((r["ler"], r["motivo"]), (False, "falhou"))
+    igual(_ritmo([_m(T0)], [0], T0 + 2000, falhou=T0 + 1600)["ler"], True, "passaram 5 min")
+
+
 def main() -> int:
     falhas = 0
     for f in TESTES:

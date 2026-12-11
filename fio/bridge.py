@@ -909,18 +909,24 @@ class Bridge(ChatMixin, ExtrasMixin):
                     mn = self._call(f"window.__FIO.mentions(0, 30, {json.dumps(uid)})", timeout=60) or {}
                 except Exception:
                     continue
-                textos = t.get("mensagens", []) if t.get("ok") else []
+                velho = (self.store.data.get("equipe_dados") or {}).get(uid) or {}
+                if not t.get("ok") or not mn.get("ok"):
+                    # busca recusada (limite por minuto do Slack, desconectou): fica com o que já tinha
+                    if info.get("ok") and velho:
+                        self.store.set_equipe_dados(uid, {**velho, "info": info})
+                        mudou = True
+                    time.sleep(3)
+                    continue
+                textos = t.get("mensagens", [])
                 for m in textos:
                     m["raw"] = m.get("text", "")
                 textos = self._preparar(textos)
                 for m in textos:
                     m["eu"] = m.get("user") == uid
-                mencoes = [m for m in self._preparar(mn.get("matches", []) if mn.get("ok") else [])
-                           if m.get("user") != uid]
+                mencoes = [m for m in self._preparar(mn.get("matches", [])) if m.get("user") != uid]
                 v = pendencias.Varredura(uid, self._ler_como(uid), caches.setdefault(uid, {}), orcamento=4) \
                     .rodar([], mencoes, textos, set())
                 ult = max(textos, key=lambda m: float(m["ts"]), default=None)
-                velho = (self.store.data.get("equipe_dados") or {}).get(uid) or {}
                 self.store.set_equipe_dados(uid, {
                     "info": info if info.get("ok") else (velho.get("info") or {"id": uid, "nome": p["nome"],
                                                                                 "avatar": p.get("avatar")}),
