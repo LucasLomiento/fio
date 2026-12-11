@@ -155,11 +155,16 @@ conta Empresa, como quando você cola uma conversa no chat.
 
 ## Instalar
 
-Do pacote (`fio-<versão>-linux.tar.gz`, na página de versões do GitHub):
+**Windows** (10 ou 11): baixe o `Fio-<versão>-setup.exe` na página de versões do GitHub e abra. Instala só
+para o seu usuário, sem pedir administrador, e põe o Fio no menu Iniciar. Use o Slack baixado do site do
+Slack (o da Microsoft Store pode não aceitar a ligação com o Fio). Os dados ficam em `%LOCALAPPDATA%\Fio`;
+o Slack aberto pelo Fio usa o perfil `%APPDATA%\Slack-fio`.
+
+**Linux**: do pacote (`fio-<versão>-linux.tar.gz`, na página de versões do GitHub):
 
 ```bash
-tar -xzf fio-0.1.0-linux.tar.gz
-cd fio-0.1.0-linux
+tar -xzf fio-0.2.0-linux.tar.gz
+cd fio-0.2.0-linux
 ./instalar.sh
 ```
 
@@ -173,7 +178,9 @@ reabrir o Fio). Depois, uma vez:
 
 Para desfazer: `~/.local/lib/fio/instalar.sh --remover` (os dados em `~/.local/share/fio` ficam).
 
-Para montar o pacote: `pacote/montar.sh` (sai em `dist/`, só com o que está salvo no git).
+Para montar o pacote: `pacote/montar.sh` (sai em `dist/`, só com o que está salvo no git). O instalador do
+Windows se monta no Windows, com o Python 3.12 e o Inno Setup 6:
+`powershell -ExecutionPolicy Bypass -File pacote\windows\montar.ps1` (sai em `dist\`).
 
 ## Experimentar sem a conta real
 
@@ -215,8 +222,9 @@ limite do plano; `CLAUDE_REAL=1 teste/rodar.sh` usa o de verdade.
   Thunderbird com a cópia que vem nele, `fio/agenda_thunderbird.py`, ou com o
   plugin do relógio do Omarchy, se existir).
 
-Ainda não roda no **Windows** nem no **macOS**: a janela é GTK + WebKitGTK, que
-só existem no Linux.
+No **Windows** a janela é o WebView2 (o motor do Edge, que já vem no Windows 10 e 11) e o resto do Fio é o
+mesmo; o `claude` vem do instalador oficial (`irm https://claude.ai/install.ps1 | iex` no PowerShell).
+Ainda não roda no **macOS**.
 
 ## Conferido no Slack de verdade (09/12/2026, Slack 4.53)
 

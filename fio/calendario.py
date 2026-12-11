@@ -23,7 +23,17 @@ def _tem_thunderbird() -> bool:
                ("~/.config/thunderbird/profiles.ini", "~/.thunderbird/profiles.ini"))
 
 
+def _falsa() -> dict:
+    """FIO_AGENDA_FALSA=1 (os testes): uma reunião de mentira hoje, para a agenda real nunca aparecer num print."""
+    hoje = dt.datetime.combine(dt.date.today(), dt.time(10, 30))
+    ms = int(hoje.timestamp() * 1000)
+    return {"ok": True, "events": [{"title": "Daily da equipe", "start": ms, "end": ms + 15 * 60000,
+                                    "calendarName": "Trabalho"}]}
+
+
 def _ler() -> dict:
+    if os.environ.get("FIO_AGENDA_FALSA") == "1":
+        return _falsa()
     if sys.platform == "win32" or SCRIPT == PROPRIO and getattr(sys, "frozen", False):
         # no Windows não há outro Python para chamar: lê aqui mesmo
         from . import agenda_thunderbird
@@ -33,7 +43,7 @@ def _ler() -> dict:
 
 
 def reunioes_hoje() -> list[dict]:
-    if not os.path.exists(SCRIPT) or not _tem_thunderbird():
+    if not disponivel():
         return []
     try:
         data = _ler()
@@ -83,4 +93,6 @@ if __name__ == "__main__":
 
 def disponivel() -> bool:
     """Há de onde ler a agenda? (o Thunderbird com o calendário em modo offline)"""
+    if os.environ.get("FIO_AGENDA_FALSA") == "1":
+        return True
     return os.path.exists(SCRIPT) and _tem_thunderbird()

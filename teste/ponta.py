@@ -29,7 +29,7 @@ ESCALA = 0.02   # calma 3,6 s · espaço 12 s · teto 24 s · urgente 1,2 s
 
 os.environ.update({
     "PATH": os.path.join(AQUI, "teste", "claude-falso") + os.pathsep + os.environ["PATH"],
-    "FIO_SEM_AVISO": "1", "FIO_SLACK_PORT": str(PORT), "XDG_DATA_HOME": os.path.join(DIR, "data"),
+    "FIO_SEM_AVISO": "1", "FIO_AGENDA_FALSA": "1", "FIO_SLACK_PORT": str(PORT), "XDG_DATA_HOME": os.path.join(DIR, "data"),
     "FIO_RITMO_ESCALA": str(ESCALA), "FAKE_CLAUDE_LOG": LOG, "FIO_CADENCIA": "2",
 })
 sys.path.insert(0, AQUI)
