@@ -188,7 +188,8 @@ document.addEventListener('click', e=>{
   // ações gerais
   if(ds.act){
     const a=ds.act;
-    if(a==='pal') abrirPal();
+    if(a==='voltar') voltar();
+    else if(a==='pal') abrirPal();
     else if(a==='pal-pessoas') abrirPal('pessoas');
     else if(a==='slack'){ send({action:'abrir_slack'}); toast('Abrindo o Slack…'); setTimeout(()=>send({action:'checar'}),4000); }
     else if(a==='reabrir-slack'){ send({action:'reabrir_slack'}); toast('Fechando o Slack e abrindo pelo Fio…'); }
@@ -445,3 +446,6 @@ $('#btn-ajustes').innerHTML=ICON.gear;
 setInterval(()=>{ if(!D) return; renderStatus(); renderSide(); renderTop();
   if(!UI.sel || UI.sel.startsWith('lista:') || UI.sel.startsWith('p:') || UI.sel==='dia') if(!$('#menu').classList.contains('on')) renderMain(); }, 30000);
 send({action:'pronto'});
+
+// o botão "voltar" do mouse (o de trás, do lado) também volta
+document.addEventListener('mouseup', e=>{ if(e.button===3){ e.preventDefault(); voltar(); } });

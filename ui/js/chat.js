@@ -12,6 +12,7 @@ function chatAberto(){ return UI.sel && UI.sel.startsWith('c:') ? UI.sel.slice(2
 
 function abrirChat(ch, opts={}){
   if(!ch) return;
+  marcarVolta('c:'+ch, opts.thread||(UI.sel==='c:'+ch && UI.thread ? UI.thread.ts : null));
   const mudou = UI.sel !== 'c:'+ch;
   UI.sel='c:'+ch; guardar();
   if(mudou){ UI.thread=null; UI.editando=null; if(CH[ch]) CH[ch].lidoAoAbrir=undefined; }

@@ -373,9 +373,11 @@ def ler_conversa(me_nome: str, canal: str, caderno_txt: str, contexto_txt: str, 
 def resumo_pessoa(me_nome: str, nome: str, mensagens_txt: str, entregas_txt: str) -> dict:
     """Clique em "Resumo da semana" de alguém da equipe. Devolve {"texto"} ou {"_erro"}."""
     system = _sistema(me_nome, escrever=False) + (
-        f" {me_nome} lidera uma equipe e quer saber como está {nome}. Use só o que está abaixo. Responda em tópicos"
-        " curtos começando com '- ': no que a pessoa trabalhou, o que entregou, o que está atrasado ou travado (e por"
-        " quem ela espera), e o que pedem a ela sem resposta. Sem julgamento pessoal; fatos e prazos."
+        f" {me_nome} lidera uma equipe e quer saber como está {nome}. Use só o que está abaixo. Responda em quatro partes,"
+        " nesta ordem, cada uma com o título em negrito numa linha só: '**Trabalhou em:**', '**Entregou:**',"
+        " '**Atrasado ou travado:**' (e por quem espera) e '**Pedidos sem resposta:**'. Embaixo de cada título, itens"
+        " curtos começando com '- ', com a data no começo quando houver ('- 04/12: …'). Parte sem nada: '- nada'."
+        " Sem julgamento pessoal; fatos e prazos."
     )
     prompt = "\n\n".join([f"Pessoa: {nome}.", "Entregas e promessas registradas:\n" + (entregas_txt or "(nenhuma)"),
                            "Mensagens dela nos últimos dias (canais que você vê):\n" + (mensagens_txt or "(nenhuma)")])

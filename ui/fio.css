@@ -356,39 +356,59 @@ body.arr-pessoa .zona-dica{display:flex}
 .home.pessoa > .sec-t:first-child{margin-top:2px}
 .home.pessoa .tgrp{margin:10px 0 0}
 .pres{line-height:1.6}
-/* frentes: a conversa (título), as entregas dela com a etapa e a linha do tempo do que aconteceu */
-.frente{margin:14px 0 18px}
-.frente .fh{display:flex;align-items:baseline;gap:8px;min-width:0;margin-bottom:2px}
-.frente .fh b{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
-.frente .fh .muted{font-size:12.5px;white-space:nowrap;flex:none}
-.frente .fh .lk{margin-left:auto;flex:none;font-size:12.5px;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+/* frentes: a conversa (rosto + título), e embaixo, recuadas, as entregas dela: o nome da entrega, a etapa,
+   o que aconteceu (quando · quem · o que disse) e os botões. Uma conversa separada da outra por um fio inteiro. */
+.frente{padding:14px 0 12px}
+.frente + .frente{border-top:1px solid var(--hair)}
+.frente .fh{display:flex;align-items:center;gap:11px;min-width:0;cursor:pointer;padding:4px 10px;margin:0 -10px;border-radius:10px}
+.frente .fh:hover{background:var(--ghostHover)}
+.frente .fh .tx{flex:1;min-width:0}
+.frente .fh .a{font-weight:700;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.frente .fh .b{color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.frente .fh .lk{flex:none;font-size:12.5px;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;gap:5px}
 .frente .fh .lk:hover{color:var(--fg)}
 .frente .fh .lk svg{width:13px;height:13px}
-.ent{padding:9px 10px 10px;margin:2px -10px 0;border-radius:10px;cursor:pointer}
+.frente .fc{padding-left:41px}
+.ent{padding:10px 10px 10px;margin:6px -10px 0;border-radius:10px;cursor:pointer}
+.ent + .ent{margin-top:10px}
 .ent:hover{background:var(--ghostHover)}
 .ent .et{display:flex;gap:12px;align-items:baseline}
-.ent .et .a{flex:1;min-width:0;line-height:1.4}
+.ent .et .a{flex:1;min-width:0;line-height:1.4;font-weight:600;font-size:13.5px}
 .ent .et .w{flex:none;font-size:12px;color:var(--muted);text-align:right}
 .ent .et .w.quente{color:var(--warn)} .ent .et .w.fervendo{color:var(--err)} .ent .et .w.ok{color:var(--ok)}
-.ent.feita .et .a{color:var(--muted)}
-.etapas{display:flex;align-items:center;flex-wrap:wrap;row-gap:4px;margin:7px 0 7px;font-size:12px;color:var(--muted)}
+.ent.feita .et .a{color:var(--muted);font-weight:500}
+.etapas{display:flex;align-items:center;flex-wrap:wrap;row-gap:4px;margin:8px 0 12px;font-size:12px;color:var(--muted)}
 .etapas .st{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .etapas .st .dot{width:7px;height:7px;background:transparent;box-shadow:inset 0 0 0 1.5px var(--border)}
 .etapas .st .dot.cheio{box-shadow:none;background:var(--fg)}
 .etapas .st.feito{color:var(--fg)}
 .etapas .st.agora{color:var(--fg);font-weight:600}
-.etapas .st.agora .dot.cheio{background:var(--fg)}
 .etapas .st.agora.warn{color:var(--warn)} .etapas .st.agora.warn .dot{background:var(--warn)}
 .etapas .st.agora.err{color:var(--err)} .etapas .st.agora.err .dot{background:var(--err)}
 .ent.feita .etapas .st .dot.cheio{background:var(--ok)} .ent.feita .etapas .st:last-child{color:var(--ok)}
 .etapas .ln{width:20px;height:1px;background:var(--border);margin:0 8px;flex:none}
-.tl{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;row-gap:3px;font-size:12.5px;color:var(--muted);line-height:1.45}
-.tl .tq{white-space:nowrap;font-variant-numeric:tabular-nums}
+.tl{display:grid;grid-template-columns:auto 18px minmax(0,1fr);column-gap:9px;row-gap:6px;align-items:start;font-size:12.5px;color:var(--muted);line-height:1.45}
+.tl .tl-t{grid-column:1/-1;font-size:11.5px;font-weight:600;color:var(--muted);margin-bottom:-1px}
+.tl .tq{white-space:nowrap;font-variant-numeric:tabular-nums;padding-top:1px}
+.tl .av.xs{margin-top:1px}
+.tl .vazio-av{background:transparent}
 .tl .tx2{min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
 .tl .tx2 .cita{color:var(--fg);opacity:.82}
-.tl .tq[data-abrir]:hover+.tx2,.tl .tx2[data-abrir]:hover{color:var(--fg)}
-.tl.avulsa{margin:6px 0 0}
-.ent .acts{display:flex;gap:4px;margin:8px 0 0 -9px}
+.tl .tq[data-abrir]:hover~.tx2,.tl .tx2[data-abrir]:hover{color:var(--fg)}
+.tl.avulsa{margin:10px 0 2px}
+.ent .acts{display:flex;gap:4px;margin:10px 0 0 -9px}
+/* resumo da semana: títulos, itens com a data numa coluna */
+.rsm{font-size:13px;line-height:1.55}
+.rsm-t{font-weight:600;font-size:13px;margin:14px 0 5px}
+.rsm-t:first-child{margin-top:2px}
+.rsm-t.warn{color:var(--warn)}
+.rsm-l{display:flex;flex-direction:column;gap:4px}
+.rsm-i{display:flex;gap:12px}
+.rsm-i .d{flex:none;min-width:44px;white-space:nowrap;font:11.5px/1.75 var(--mono);color:var(--muted);display:flex;justify-content:flex-start}
+.rsm-i .d .pt{width:4px;height:4px;border-radius:50%;background:var(--muted);margin:9px 0 0 4px}
+.rsm-i .t{flex:1;min-width:0}
+#btn-voltar{color:var(--muted)} #btn-voltar:hover{color:var(--fg)}
+.tbtn[hidden]{display:none}
 .pfim{margin-top:30px;padding-top:12px;border-top:1px solid var(--hair);color:var(--muted);font-size:12.5px;line-height:1.6;display:flex;flex-direction:column;gap:3px}
 .pfim .row{margin:8px 0 0 -9px}
 /* ajustes */

@@ -258,56 +258,92 @@ function etapasHTML(e, pn){
   return `<div class="etapas">${st(1,t1,e.etapa.cls)}<span class="ln"></span>${st(2,t2,e.etapa.cls)}<span class="ln"></span>${st(3,'Entregue','ok')}</div>`;
 }
 // uma linha da linha do tempo: quando · quem/como · "o que disse"
-function tlLinha(ts, quando, txt, cita, alvo, extra){
-  return `<div class="tq"${alvo?' '+attrAlvo(alvo):''}>${esc(quando||quandoCurto(ts))}</div><div class="tx2"${alvo?' '+attrAlvo(alvo):''}>${txt}${cita?` <span class="cita">“${esc(curto(cita,140))}”</span>`:''}${extra||''}</div>`;
+function tlLinha(ts, quando, txt, cita, alvo, extra, quem){
+  const at=alvo?' '+attrAlvo(alvo):'';
+  const av=quem ? avatar(quem.avatar, quem.nome, 'xs') : '<div class="av xs vazio-av"></div>';
+  return `<div class="tq"${at}>${esc(quando||quandoCurto(ts))}</div>${av}<div class="tx2"${at}>${txt}${cita?` <span class="cita">“${esc(curto(cita,140))}”</span>`:''}${extra||''}</div>`;
 }
-function entregaHTML(e, g, pn, sozinha){
+// o rosto de alguém pelo nome (da equipe, do espaço ou o da própria pessoa da página)
+function rostoDe(nome, pess){
+  if(pess && mesmoNome(nome, pess.nome)) return pess;
+  const u=pessoaPorNome(nome); return {nome, avatar:u&&u.avatar||null};
+}
+function entregaHTML(e, g, pn, sozinha, pess){
   const ct=e.feita ? {txt:'entregue '+(e.quando?quandoCurto(e.quando):''), cls:'ok'} : contagem(e.prazo);
   const k=registrar('frente', {key:'fr:'+e.keys[0], oks:e.keys, texto:e.texto, alvo:e.alvo, porVoce:e.porVoce});
   const o=e.origem||{}, linhas=[];
   // como começou
-  if(e.prom) linhas.push(tlLinha(e.prom.ts, null, esc(nomeCurtoDe(pn,true))+' assumiu:', e.prom.texto, {channel:e.prom.channel, thread:e.prom.thread_ts||null, msg:e.prom.ts}));
+  if(e.prom) linhas.push(tlLinha(e.prom.ts, null, esc(nomeCurtoDe(pn,true))+' assumiu:', e.prom.texto, {channel:e.prom.channel, thread:e.prom.thread_ts||null, msg:e.prom.ts}, '', pess));
   else if(o.ts){
     const sr=e.semResposta, desde=sr?Number(sr.desde||sr.ultima_ts||o.ts):0, cl=sr?calor(desde, sr.n||1):'';
     linhas.push(tlLinha(o.ts, null, esc(mesmoNome(o.de,pn)?nomeCurtoDe(pn,true)+' disse:':(nomeCurtoDe(o.de,true)||'Alguém')+' pediu:'), textoPlano(o.texto), e.alvo,
-      sr?` <span class="${cl||'warn'}">· sem resposta ${esc(daNome(nomeCurtoDe(pn)))} ${esc(espera(desde))}${(sr.n||1)>1?' · '+esc(cobrou({n:sr.n, pessoas:sr.pessoas})):''}</span>`:''));
+      sr?` <span class="${cl||'warn'}">· sem resposta ${esc(daNome(nomeCurtoDe(pn)))} ${esc(espera(desde))}${(sr.n||1)>1?' · '+esc(cobrou({n:sr.n, pessoas:sr.pessoas})):''}</span>`:'', rostoDe(o.de, pess)));
   }
   // o que está parando (com uma entrega só na conversa, fica junto dela)
-  if(sozinha && !e.feita) for(const x of g.espera) linhas.push(esperaLinha(x, pn));
+  if(sozinha && !e.feita) for(const x of g.espera) linhas.push(esperaLinha(x, pn, pess));
   // como acabou
-  if(e.feita) linhas.push(e.prova ? tlLinha(e.prova.ts, null, esc(nomeCurtoDe(e.prova.de,true)||'Alguém')+':', textoPlano(e.prova.texto), e.alvoProva, ' <span class="ok">· o Claude viu que foi entregue</span>')
-    : tlLinha(e.quando, null, 'Você marcou como entregue', '', null));
+  if(e.feita) linhas.push(e.prova ? tlLinha(e.prova.ts, null, esc(nomeCurtoDe(e.prova.de,true)||'Alguém')+':', textoPlano(e.prova.texto), e.alvoProva, ' <span class="ok">· o Claude viu que foi entregue</span>', rostoDe(e.prova.de, pess))
+    : tlLinha(e.quando, null, 'Você marcou como entregue', '', null, '', {nome:(D.me||{}).nomeCompleto, avatar:(D.me||{}).avatar}));
   return `<div class="ent${e.feita?' feita':''}" data-item="${esc(k)}" data-it="abrir">
     <div class="et"><div class="a">${esc(e.texto)}${e.bloqueante&&!e.feita?' <span class="warn">· bloqueante</span>':''}</div><div class="w ${ct.cls}">${esc(ct.txt)}</div></div>
     ${etapasHTML(e, pn)}
-    ${linhas.length?`<div class="tl">${linhas.join('')}</div>`:''}
+    ${linhas.length?`<div class="tl"><div class="tl-t">O que aconteceu</div>${linhas.join('')}</div>`:''}
     <div class="acts"><button class="btn sm" data-it="abrir">Ver conversa</button>${e.feita ? (e.porVoce?`<button class="btn sm ghost" data-it="desfazer">Desfazer</button>`:'')
       : `<button class="btn sm ghost" data-it="resolver" title="Marcar como entregue (o Claude também marca sozinho quando vê a entrega numa conversa que ele acompanha)">${ICON.check} Entregue</button>`}</div></div>`;
 }
-function esperaLinha(x, pn){
+function esperaLinha(x, pn, pess){
   const desde=Number(x.desde||agora()), quente=agora()-desde>4*3600;
   const oque=x.tarefa ? esc(x.tarefa.charAt(0).toLowerCase()+x.tarefa.slice(1)) : '';
   const q=x.quem?nomeCurtoDe(x.quem):'';
   return tlLinha(desde, null, `${esc(nomeCurtoDe(pn,true))} pediu ${q?(ehA(q)?'à ':'a ')+esc(q):''}${oque?': '+oque:''}`, oque?'':x.texto, x.alvo,
-    ` <span class="${quente?'warn':'muted'}">· sem resposta ${esc(espera(desde).replace(/^há /,'há '))}</span>`);
+    ` <span class="${quente?'warn':'muted'}">· sem resposta ${esc(espera(desde))}</span>`, pess);
 }
-function esperamLinha(x, pn){
+function esperamLinha(x, pn, pess){
   const desde=Number(x.desde||x.ultima_ts||agora()), eu=x.de_id && x.de_id===meId();
   const quem=eu?'Você':(nomeCurtoDe(x.de,true)||'Alguém'), cl=calor(desde, x.n||1);
   return tlLinha(desde, null, `${esc(quem)} espera resposta ${esc(daNome(pn))}:`, textoPlano(x.texto), {channel:x.channel, thread:alvoAw(x).thread, msg:x.ultima_ts||null},
-    ` <span class="${cl||'muted'}">· ${esc(espera(desde))}${(x.n||1)>1?' · '+esc(cobrou({n:x.n, pessoas:x.pessoas})):''}</span>`);
+    ` <span class="${cl||'muted'}">· ${esc(espera(desde))}${(x.n||1)>1?' · '+esc(cobrou({n:x.n, pessoas:x.pessoas})):''}</span>`, {nome:x.de, avatar:x.avatar||null});
 }
-function frenteHTML(g, pn){
+function frenteHTML(g, pn, pess){
   const seguir = !g.conv && g.entregas.some(e=>!e.feita) && g.channel
     ? `<a class="lk" data-seguir-frente="${esc(g.channel+'|'+(g.thread||''))}" title="O Claude passa a ler esta conversa e marca a entrega sozinho quando ela acontecer">${ICON.spark} Acompanhar com o Claude</a>` : '';
   const al={channel:g.channel, thread:g.thread||null};
-  let x=`<div class="frente${g.feita?' feita':''}"><div class="fh"><b ${attrAlvo(al)}>${esc(g.titulo||g.onde)}</b><span class="muted">${g.titulo?esc(g.onde)+(g.thread?' · thread':''):g.thread?'thread':''}</span>${seguir}</div>`;
+  const av=g.conv ? avatarConversa(g.conv) : {url:null, tipo:g.tipo==='dm'?'dm':String(g.channel||'').startsWith('D')?'dm':'canal'};
+  const onde=[g.titulo?g.onde:'', g.thread?'thread':'', g.conv?'o Claude acompanha':''].filter(Boolean).join(' · ');
+  let x=`<div class="frente${g.feita?' feita':''}"><div class="fh" ${attrAlvo(al)}>${avatar(av.url, g.onde, '', av.tipo)}
+    <div class="tx"><div class="a">${esc(g.titulo||g.onde)}</div>${onde?`<div class="b">${esc(onde)}</div>`:''}</div>${seguir}</div><div class="fc">`;
   const sozinha=g.entregas.filter(e=>!e.feita).length===1;
-  x+=g.entregas.map(e=>entregaHTML(e, g, pn, sozinha)).join('');
+  x+=g.entregas.map(e=>entregaHTML(e, g, pn, sozinha, pess)).join('');
   // o que não é entrega: quem espera resposta dela, e o que ela espera (quando não cabe numa entrega só)
-  const soltas=[...g.esperam.map(xx=>esperamLinha(xx, pn)), ...(sozinha?[]:g.espera.map(xx=>esperaLinha(xx, pn)))];
-  if(soltas.length) x+=`<div class="tl avulsa">${soltas.join('')}</div>`;
-  return x+'</div>';
+  const soltas=[...g.esperam.map(xx=>esperamLinha(xx, pn, pess)), ...(sozinha?[]:g.espera.map(xx=>esperaLinha(xx, pn, pess)))];
+  if(soltas.length) x+=`<div class="tl avulsa">${g.entregas.length?'<div class="tl-t">Também nesta conversa</div>':''}${soltas.join('')}</div>`;
+  return x+'</div></div>';
+}
+// resumo da semana: o Claude escreve em tópicos ("**Entregou:**" e itens "- 04/12: …");
+// vira títulos, itens com a data numa coluna, e o que está travado em destaque
+function resumoHTML(t){
+  const inl=x=>fmtSlack(String(x||'').replace(/\*\*(.+?)\*\*/g,'*$1*'));
+  let h='', lista=false;
+  const abre=()=>{ if(!lista){ h+='<div class="rsm-l">'; lista=true; } }, fecha=()=>{ if(lista){ h+='</div>'; lista=false; } };
+  for(const l0 of String(t||'').replace(/\r/g,'').split('\n')){
+    if(!l0.trim()) continue;
+    const recuo=/^\s{2,}/.test(l0), l=l0.trim();
+    let m=!recuo && (l.match(/^(?:[-*•]\s*)?(?:#{1,4}\s*)?\*\*(.+?)\*\*\s*:?\s*(.*)$/) || l.match(/^#{1,4}\s+(.+?)\s*:?\s*()$/));
+    if(m){
+      fecha();
+      const tit=m[1].replace(/:$/,''), alerta=/atras|trav|bloque|sem resposta|risco/i.test(semAcento(tit));
+      h+=`<div class="rsm-t${alerta?' warn':''}">${esc(tit)}</div>`;
+      if(m[2]) { abre(); h+=`<div class="rsm-i"><span class="d"></span><span class="t">${inl(m[2])}</span></div>`; }
+      continue;
+    }
+    const it=l.replace(/^[-*•]\s+/, '');
+    const d=it.match(/^((?:\d{1,2}\/\d{1,2})(?:\s*(?:e|a|,)\s*\d{1,2}\/\d{1,2})*)\s*[:–-]\s*(.*)$/);
+    abre();
+    h+= d ? `<div class="rsm-i"><span class="d">${esc(d[1])}</span><span class="t">${inl(d[2])}</span></div>`
+          : `<div class="rsm-i"><span class="d"><span class="pt"></span></span><span class="t">${inl(it)}</span></div>`;
+  }
+  fecha();
+  return `<div class="rsm">${h}</div>`;
 }
 function renderPessoa(M, uid){
   if(!liderOn()){ UI.sel=null; guardar(); return renderInicio(M); }
@@ -332,11 +368,13 @@ function renderPessoa(M, uid){
   if(!d) x+=`<div class="busy-line"><span class="spin"></span>O Fio está lendo os canais em que vocês dois estão. Leva alguns minutos.</div>`;
   // frentes: cada conversa com as entregas dela e a etapa de cada uma
   const frs=frentesDe(uid), abertas=frs.filter(g=>!g.feita);
-  x+=`<div class="sec-t">Entregas e pendências <span class="n">${abertas.length||''}</span></div>`;
+  const nAbertas=abertas.reduce((n,g)=>n+Math.max(1, g.entregas.filter(e=>!e.feita).length), 0);
+  x+=`<div class="sec-t">Entregas e pendências <span class="n">${nAbertas||''}</span></div>`;
   if(!abertas.length) x+=`<div class="vazio">Nada aberto ${esc(daNome(pn))}. Quando alguém pede algo para ${esc(aNome(pn))}, ou ${esc(aNome(pn))} promete algo com prazo, aparece aqui junto com a conversa e a etapa: assumiu, esperando alguém, entregue.</div>`;
-  x+=abertas.map(g=>frenteHTML(g, pn)).join('');
+  const pess={nome:i.nome, avatar:i.avatar};
+  x+=abertas.map(g=>frenteHTML(g, pn, pess)).join('');
   const feitas=frs.filter(g=>g.feita);
-  if(feitas.length) x+=`<div class="sec-t">Entregues nos últimos 7 dias <span class="n">${feitas.reduce((n,g)=>n+g.entregas.length,0)}</span></div>`+feitas.map(g=>frenteHTML(g, pn)).join('');
+  if(feitas.length) x+=`<div class="sec-t">Entregues nos últimos 7 dias <span class="n">${feitas.reduce((n,g)=>n+g.entregas.length,0)}</span></div>`+feitas.map(g=>frenteHTML(g, pn, pess)).join('');
   // agenda
   const reun=(D.reunioes||[]).filter(r=>r.pessoa===uid).map(r=>({...r,t:new Date(r.inicio_iso||0).getTime()/1000})).sort((a,b)=>a.t-b.t);
   x+=`<div class="sec-t">Hoje na agenda <span class="n">${reun.length||''}</span></div>`;
@@ -348,7 +386,7 @@ function renderPessoa(M, uid){
   const rs=d&&d.resumo;
   if(oc==='resumindo') x+=`<div class="sec-t">Resumo da semana</div><div class="busy-line"><span class="spin"></span>O Claude está lendo a semana ${esc(daNome(pn))}…</div>`;
   else if(rs && (rs.texto||rs.erro)) x+=`<div class="sec-t">Resumo da semana <span class="n">${rs.t?haQuanto(rs.t):''}</span></div>`+
-    (rs.erro?`<div class="vazio err">${esc(rs.erro)}</div>`:`<div class="body pres">${fmtSlack(String(rs.texto||'').replace(/\*\*(.+?)\*\*/g,'*$1*'))}</div>`);
+    (rs.erro?`<div class="vazio err">${esc(rs.erro)}</div>`:resumoHTML(rs.texto));
   // rodapé
   const u=d&&d.ultima;
   const linhaUlt=[u&&u.ts?`Última mensagem ${haQuanto(u.ts)}${u.label?' em '+esc(label(u.label)):''}`:'', d&&d.msgs_hoje!=null?d.msgs_hoje+(d.msgs_hoje===1?' mensagem hoje':' mensagens hoje'):'',

@@ -5,6 +5,7 @@
 const ITENS = {};   // chave -> item mostrado agora (para os botões das linhas)
 function selecionar(sel){
   if(sel && sel.startsWith('c:')) return abrirChat(sel.slice(2));
+  marcarVolta(sel||null, null);
   UI.sel=sel||null; UI.thread=null; UI.editando=null; guardar();
   if(UI.rtab==='thread') UI.rtab='claude';
   avisarVivos();

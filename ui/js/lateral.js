@@ -10,6 +10,9 @@ function renderTop(){
   $('#btn-estilo').classList.toggle('on', UI.sel==='estilo');
   $('#btn-ajustes').classList.toggle('on', UI.sel==='ajustes');
   $('#btn-painel').classList.toggle('on', UI.painel);
+  const bv=$('#btn-voltar'), ult=UI.hist[UI.hist.length-1];
+  bv.hidden=!ult;
+  if(ult){ bv.innerHTML=ICON.voltar+' Voltar'; bv.title='Voltar para '+lugarNome(ult); }
   $('#app').classList.toggle('sem-painel', !UI.painel);
   // texto grande: zoom na página toda; a altura da janela é dividida pelo zoom para a barra de baixo não sair da tela
   const z = cfg().texto==='grande' ? 1.12 : 1;
