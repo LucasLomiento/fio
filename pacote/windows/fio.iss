@@ -45,4 +45,14 @@ Name: "{userprograms}\Fio"; Filename: "{app}\Fio.exe"; AppUserModelID: "WriteCho
 Name: "{userdesktop}\Fio"; Filename: "{app}\Fio.exe"; AppUserModelID: "WriteChoice.Fio"; Tasks: atalho
 
 [Run]
-Filename: "{app}\Fio.exe"; Description: "Abrir o Fio"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Fio.exe"; Description: "Abrir o Fio"; Flags: nowait postinstall skipifsilent; Check: not Reabrir
+; a atualização pelo próprio Fio (Ajustes > Atualizações) roda calada com /REABRIR=1: o Fio fechou para instalar e
+; abre de novo no fim, mesmo sem janelas
+Filename: "{app}\Fio.exe"; Flags: nowait; Check: Reabrir
+
+[Code]
+{ /REABRIR=1: aberto pelo Fio para atualizar; abre o Fio de novo no fim }
+function Reabrir(): Boolean;
+begin
+  Result := ExpandConstant('{param:REABRIR|0}') = '1';
+end;

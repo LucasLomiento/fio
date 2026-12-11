@@ -582,6 +582,8 @@ body.arr-pessoa .zona-dica{display:flex}
 #status .ev{color:var(--muted);overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
 #status .ev span{color:var(--fg)}
 #status .r{display:flex;gap:14px;color:var(--muted);flex:none;align-items:center}
+#status .atu{display:flex;gap:8px;align-items:center;color:var(--fg)}
+#status .atu .btn{padding-top:1px;padding-bottom:1px}
 #status .r .dot{margin-right:4px}
 #status a{color:var(--fg);cursor:pointer}
 
