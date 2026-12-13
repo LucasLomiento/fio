@@ -156,9 +156,9 @@ conta Empresa, como quando você cola uma conversa no chat.
 ## Instalar
 
 **Windows** (10 ou 11): baixe o `Fio-<versão>-setup.exe` na página de versões do GitHub e abra. Instala só
-para o seu usuário, sem pedir administrador, e põe o Fio no menu Iniciar. Use o Slack baixado do site do
-Slack (o da Microsoft Store pode não aceitar a ligação com o Fio). Os dados ficam em `%LOCALAPPDATA%\Fio`;
-o Slack aberto pelo Fio usa o perfil `%APPDATA%\Slack-fio`.
+para o seu usuário, sem pedir administrador, e põe o Fio no menu Iniciar. Serve o Slack do site e o da
+Microsoft Store (o da Store 4.53 aceita a porta e o perfil próprio, conferido num Windows 11). Os dados ficam
+em `%LOCALAPPDATA%\Fio`; o Slack aberto pelo Fio usa o perfil `%APPDATA%\Slack-fio`.
 
 **Linux**: do pacote (`fio-<versão>-linux.tar.gz`, na página de versões do GitHub):
 
@@ -179,8 +179,29 @@ reabrir o Fio). Depois, uma vez:
 Para desfazer: `~/.local/lib/fio/instalar.sh --remover` (os dados em `~/.local/share/fio` ficam).
 
 Para montar o pacote: `pacote/montar.sh` (sai em `dist/`, só com o que está salvo no git). O instalador do
-Windows se monta no Windows, com o Python 3.12 e o Inno Setup 6:
-`powershell -ExecutionPolicy Bypass -File pacote\windows\montar.ps1` (sai em `dist\`).
+Windows se monta no Windows, com o Python 3.12 (o `py` do python.org, o do `uv`, ou outro em
+`$env:FIO_PYTHON`) e o Inno Setup 6:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File pacote\windows\montar.ps1                     # sai em dist\
+powershell -ExecutionPolicy Bypass -File pacote\windows\montar.ps1 -SubirVersao patch  # sobe a versão antes (ou minor, major)
+```
+
+Fica só o instalador mais novo em `dist\` (com o `.sha256`).
+
+**Atualizar a partir de uma pasta (Windows).** O Fio instalado não procura versões na internet: ele olha uma
+pasta, ao abrir e a cada 30 minutos (ou em *Procurar agora*, em Ajustes > Atualizações), e oferece o
+`Fio-<versão>-setup.exe` mais novo que a versão dele, só se ele conferir com o `.sha256` ao lado. A pasta,
+de saída, é o `dist\` do clone que montou o instalador (o `montar.ps1` grava o caminho no `atualizacoes.txt`,
+ao lado do `Fio.exe`); em Ajustes dá para escolher outra. O ciclo:
+
+1. mude o código e rode `montar.ps1 -SubirVersao patch` (sem subir a versão, o Fio instalado não vê o
+   instalador novo como atualização);
+2. o Fio avisa na barra de baixo: "Versão X disponível", com **Instalar** e **Depois** (Depois: não avisa de
+   novo dessa versão até o Fio fechar);
+3. Instalar: o Fio fecha e, assim que ele fecha, o instalador roda calado (`/VERYSILENT /SUPPRESSMSGBOXES
+   /CURRENTUSER /NORESTART /REABRIR=1`; ele desiste se o Fio estiver aberto, pelo `AppMutex`); no fim abre o
+   Fio de novo, já na versão nova (uns 5 segundos).
 
 ## Experimentar sem a conta real
 
@@ -190,6 +211,15 @@ teste/rodar.sh --offscreen  # roda escondido e salva teste/ultimo-print.png
 FOTOS=/tmp/f teste/fotos.sh preparar                  # para tirar prints de telas específicas
 FOTOS=/tmp/f teste/fotos.sh foto chat "abrirChat('C0AURO1')"
 FOTOS=/tmp/f teste/fotos.sh parar
+```
+
+No Windows (o mesmo Slack e Claude de mentira, com o Edge no lugar do Chromium; a janela WebView2 abre com a
+porta do DevTools, por onde o teste confere a página). Com o Python do build, que tem o pywebview:
+
+```powershell
+build\windows\venv\Scripts\python.exe teste\rodar_windows.py            # abre o Fio contra o Slack de mentira
+build\windows\venv\Scripts\python.exe teste\rodar_windows.py --print    # confere e salva teste\ultimo-print-windows.png
+build\windows\venv\Scripts\python.exe teste\rodar_windows.py --print --exe build\windows\dist\Fio\Fio.exe  # o Fio.exe montado
 ```
 
 Testes automáticos (sem a conta real, sem gastar o Claude):
@@ -223,7 +253,9 @@ limite do plano; `CLAUDE_REAL=1 teste/rodar.sh` usa o de verdade.
   plugin do relógio do Omarchy, se existir).
 
 No **Windows** a janela é o WebView2 (o motor do Edge, que já vem no Windows 10 e 11) e o resto do Fio é o
-mesmo; o `claude` vem do instalador oficial (`irm https://claude.ai/install.ps1 | iex` no PowerShell).
+mesmo; o `claude` vem do instalador oficial (`irm https://claude.ai/install.ps1 | iex` no PowerShell) ou do
+npm. O do npm é um `claude.cmd`, que passaria o texto das conversas pelo `cmd.exe`: o Fio roda direto o
+programa que ele chama (o `claude.exe` do pacote, ou o `cli.js` com o node nos pacotes antigos).
 Ainda não roda no **macOS**.
 
 ## Conferido no Slack de verdade (09/12/2026, Slack 4.53)

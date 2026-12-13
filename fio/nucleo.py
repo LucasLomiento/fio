@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from . import calendario, sistema
+from . import atualizacao, calendario, sistema
 from . import tema as tema_mod
 from .bridge import Bridge
 from .chat import MAX_ARQUIVO, pasta_downloads
@@ -63,6 +63,9 @@ class Nucleo:
         self.bridge = None
         self._tema = tema_mod.carregar()
         self._pronto = False
+        self._atualizacao: dict = {}       # o que a última procura achou (Ajustes > Atualizações)
+        self._atualizacao_depois = None    # versão mandada para "Depois" (não avisa de novo até o Fio fechar)
+        self._atualizacao_trava = threading.Lock()
 
     def _ligar_ponte(self):
         """Liga a ponte com o Slack numa thread (FIO_SEM_PONTE=1 só mostra o estado guardado, para os testes)."""
@@ -71,6 +74,46 @@ class Nucleo:
         self.bridge.apresentar = lambda: self._na_ui(self._apresentar)
         if os.environ.get("FIO_SEM_PONTE") != "1":
             threading.Thread(target=self.bridge.rodar, daemon=True).start()
+        if atualizacao.disponivel():
+            threading.Thread(target=self._vigiar_atualizacao, daemon=True).start()
+
+    # ---- atualização a partir de uma pasta (Fio.exe instalado, no Windows) --------------------------
+    def _pasta_atualizacoes(self):
+        return self.store.config().get("atualizacoes_pasta") or atualizacao.pasta_padrao()
+
+    def _procurar_atualizacao(self):
+        with self._atualizacao_trava:
+            pasta = self._pasta_atualizacoes()
+            r = atualizacao.procurar(pasta)
+            r.update(pasta=pasta, padrao=not self.store.config().get("atualizacoes_pasta"), t=time.time())
+            self._atualizacao = r
+        self._na_ui(self._push)
+
+    def _vigiar_atualizacao(self):
+        while True:
+            try:
+                self._procurar_atualizacao()
+            except Exception:
+                pass
+            time.sleep(atualizacao.INTERVALO)
+
+    def _instalar_atualizacao(self):
+        r = self._atualizacao
+        if r.get("estado") != "nova" or not r.get("setup"):
+            return
+        try:
+            atualizacao.instalar_quando_fechar(r["setup"])
+        except Exception as e:
+            self._na_ui(self._resultado, {"acao": "atualizacao", "ok": False, "error": str(e)})
+            self._procurar_atualizacao()
+            return
+        self._na_ui(self._sair)
+
+    def _escolher_pasta_atualizacoes(self):
+        p = atualizacao.escolher_pasta(self._pasta_atualizacoes())
+        if p:
+            self.store.set_config({"atualizacoes_pasta": p})
+            self._procurar_atualizacao()
 
     # ---- o que cada janela faz do seu jeito -----------------------------------------------------
     def _na_ui(self, fn, *args):
@@ -86,6 +129,10 @@ class Nucleo:
         return False
 
     def _copiar(self, texto):
+        raise NotImplementedError
+
+    def _sair(self):
+        """Fecha o Fio (a atualização instala depois que ele fecha)."""
         raise NotImplementedError
 
     # ---- mensagens da página ------------------------------------------------
@@ -321,6 +368,23 @@ class Nucleo:
             self._entrar_claude()
         elif a == "lembrar":
             self._lembrar(msg.get("texto", ""), msg.get("prazo"))
+        # ---- atualizações (Ajustes > Atualizações; só no Fio.exe instalado) ----
+        elif a == "atualizacao_procurar":
+            if atualizacao.disponivel():
+                _bg(self._procurar_atualizacao)
+        elif a == "atualizacao_pasta":
+            if atualizacao.disponivel():
+                _bg(self._escolher_pasta_atualizacoes)
+        elif a == "atualizacao_pasta_padrao":
+            self.store.set_config({"atualizacoes_pasta": None})
+            if atualizacao.disponivel():
+                _bg(self._procurar_atualizacao)
+        elif a == "atualizacao_instalar":
+            if atualizacao.disponivel():
+                _bg(self._instalar_atualizacao)
+        elif a == "atualizacao_depois":
+            self._atualizacao_depois = self._atualizacao.get("versao")
+            self._push()
 
     # ---- chat: arquivos para mandar ------------------------------------------
     def _enviar_chat(self, m):
@@ -354,11 +418,15 @@ class Nucleo:
         _bg(_ir)
 
     def _abrir_baixado(self, caminho, pasta=False):
-        base = os.path.realpath(pasta_downloads())
+        # só o que o Fio baixou para a pasta Downloads (no Windows, maiúsculas e minúsculas tanto faz)
+        base = os.path.normcase(os.path.realpath(pasta_downloads()))
         alvo = os.path.realpath(caminho or "")
-        if not alvo.startswith(base + os.sep):   # só o que o Fio baixou para a pasta Downloads
+        if not os.path.normcase(alvo).startswith(base + os.sep):
             return
-        self._abrir(os.path.dirname(alvo) if pasta else alvo)
+        if pasta:
+            sistema.mostrar_na_pasta(alvo)
+        else:
+            self._abrir(alvo)
 
     def _js(self, nome, dados):
         if self._pronto:
@@ -518,6 +586,11 @@ class Nucleo:
         data["ocupado"] = dict(self.bridge.ocupado) if self.bridge else {}
         data["estilo"] = self.store.get_estilo()
         data["agora"] = __import__("time").time()
+        data["versao"] = atualizacao.__version__
+        if atualizacao.disponivel():
+            v = self._atualizacao.get("versao")
+            data["atualizacao"] = {**{k: x for k, x in self._atualizacao.items() if k != "setup"},
+                                   "depois": bool(v) and v == self._atualizacao_depois}
         data["tem_lembrete"] = bool(shutil.which("lembrete"))   # o "lembrar" das tarefas usa o lembrete da barra
         if com_tema:
             data["theme"] = self._tema

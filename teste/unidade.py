@@ -689,6 +689,71 @@ def promessa_nao_le_mensagem_compartilhada():
           "relida e deixou de ser promessa: sai")
 
 
+# ---- atualização a partir de uma pasta (fio/atualizacao.py) ------------------------------------------------------
+def _pasta_instaladores(arquivos: dict) -> str:
+    import atexit
+    import shutil
+    import tempfile
+    d = tempfile.mkdtemp(prefix="fio-unidade-")
+    atexit.register(shutil.rmtree, d, True)
+    for nome, conteudo in arquivos.items():
+        with open(os.path.join(d, nome), "wb") as f:
+            f.write(conteudo)
+    return d
+
+
+@teste
+def atualizacao_versoes_e_nomes():
+    from fio import atualizacao as A
+    igual(A.versao("0.1.10"), (0, 1, 10))
+    certo(A.versao("0.1.10") > A.versao("0.1.9"), "0.1.10 é mais nova que 0.1.9")
+    igual(A.versao("0.1"), None)
+    igual(A.versao_do_instalador("Fio-0.2.3-setup.exe"), (0, 2, 3))
+    igual(A.versao_do_instalador("fio-0.2.3-SETUP.EXE"), (0, 2, 3), "maiúsculas tanto faz, como no Windows")
+    igual(A.versao_do_instalador("Fio-0.2.3-setup.exe.sha256"), None)
+    igual(A.versao_do_instalador("fio-0.2.3-linux.tar.gz"), None)
+    h = "ab" * 32
+    igual(A.ler_sha256(f"{h.upper()}  Fio-0.2.3-setup.exe\r\n"), h, "formato do sha256sum (o do montar.ps1), em minúsculas")
+    igual(A.ler_sha256("nada"), None)
+
+
+@teste
+def atualizacao_oferece_so_a_mais_nova_conferida():
+    from fio import atualizacao as A
+    bom, ruim = b"instalador 0.1.3", b"instalador 0.1.4"
+    d = _pasta_instaladores({
+        "Fio-0.1.2-setup.exe": b"velho",
+        "Fio-0.1.3-setup.exe": bom,
+        "Fio-0.1.3-setup.exe.sha256": (hashlib.sha256(bom).hexdigest() + "  Fio-0.1.3-setup.exe\n").encode(),
+    })
+    r = A.procurar(d, (0, 1, 2))
+    igual((r["estado"], r.get("versao")), ("nova", "0.1.3"))
+    igual(A.procurar(d, (0, 1, 3))["estado"], "em_dia", "a mesma versão não é atualização")
+    # a mais nova sem .sha256 (ou com outro hash) não é oferecida
+    with open(os.path.join(d, "Fio-0.1.4-setup.exe"), "wb") as f:
+        f.write(ruim)
+    igual(A.procurar(d, (0, 1, 2))["estado"], "nao_confere", "sem .sha256")
+    with open(os.path.join(d, "Fio-0.1.4-setup.exe.sha256"), "w") as f:
+        f.write("0" * 64 + "  Fio-0.1.4-setup.exe\n")
+    igual(A.procurar(d, (0, 1, 2))["estado"], "nao_confere", "hash diferente")
+    igual(A.procurar(_pasta_instaladores({}), (0, 1, 0))["estado"], "vazia")
+    igual(A.procurar(os.path.join(d, "nao-existe"), (0, 1, 0))["estado"], "erro")
+    igual(A.procurar(None, (0, 1, 0))["estado"], "sem_pasta")
+
+
+@teste
+def claude_do_npm_roda_o_programa_e_nao_o_cmd():
+    # o claude.cmd do npm passaria o texto das conversas pelo cmd.exe: o Fio acha o programa que ele chama
+    from fio import sistema as S
+    d = _pasta_instaladores({
+        "claude.cmd": b'@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\n'
+                      b'CALL :find_dp0\r\n"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*\r\n'})
+    exe = os.path.join(d, "node_modules", "@anthropic-ai", "claude-code", "bin", "claude.exe")
+    os.makedirs(os.path.dirname(exe))
+    open(exe, "wb").close()
+    igual(S._alvo_do_cmd(os.path.join(d, "claude.cmd")), [exe])
+
+
 def main() -> int:
     falhas = 0
     for f in TESTES:

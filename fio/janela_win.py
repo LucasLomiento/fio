@@ -73,6 +73,13 @@ class FioWin(Nucleo):
             pass
         return False
 
+    def _sair(self):
+        try:
+            if self.janela:
+                self.janela.destroy()
+        except Exception as e:
+            _log(f"sair: {e!r}")
+
     def _copiar(self, texto):
         try:
             sistema.copiar_windows(texto)

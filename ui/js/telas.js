@@ -413,14 +413,29 @@ function renderAjustes(M, forcar){
         <div class="opt"><div class="tx"><div class="a">Expediente</div><div class="b">Usado na linha do dia para achar horários livres.</div></div>
           <div class="segm">${[[8,17],[9,18],[10,19]].map(([a,b])=>`<button class="${(c.expediente||[9,18])[0]===a?'on':''}" data-exp="${a},${b}">${a}h–${b}h</button>`).join('')}</div></div>
       </div>
+      ${D.atualizacao?atualizacoesHTML(D.atualizacao):''}
       <div class="grupo"><div class="t">Ajuda</div>
         <div class="opt"><div class="tx"><div class="a">Rever as boas-vindas</div><div class="b">O passo a passo do começo, com a explicação de cada parte da tela.</div></div><button class="btn sm" data-act="boas-vindas">${ICON.help} Abrir</button></div>
         <div class="opt"><div class="tx"><div class="a">Seu jeito de escrever</div><div class="b">O que o Claude aprendeu das suas mensagens.</div></div><button class="btn sm" data-sel="estilo">${ICON.pen} Abrir</button></div>
       </div>
-      <div class="sec-d" style="margin-top:26px">Tudo o que o Fio guarda fica neste computador. Ele lê o Slack pela sua própria sessão e nunca envia mensagem sem você clicar em Enviar.</div>
+      <div class="sec-d" style="margin-top:26px">${D.versao?`Fio ${esc(D.versao)}. `:''}Tudo o que o Fio guarda fica neste computador. Ele lê o Slack pela sua própria sessão e nunca envia mensagem sem você clicar em Enviar.</div>
     </div></div>`;
   });
   if(UI.ajFoco==='prontas'){ UI.ajFoco=null; const g=$('#aj-prontas'); if(g) g.scrollIntoView({block:'start'}); }
+}
+
+// Ajustes > Atualizações: o Fio olha uma pasta (não a internet) e oferece o instalador mais novo, conferido
+function atualizacoesHTML(a){
+  const nova=a.estado==='nova';
+  const quando=a.t?` · olhada ${haQuanto(a.t)}`:'';
+  return `<div class="grupo"><div class="t">Atualizações</div>
+    <div class="opt"><div class="tx"><div class="a">${nova?`Versão ${esc(a.versao)} disponível`:esc(a.texto||'Procurando…')}</div>
+      <div class="b">${nova?'O Fio fecha, instala e abre de novo sozinho. Nada do que ele guarda se perde.':`Você está na versão ${esc(D.versao||'')}${quando}. O Fio olha a pasta ao abrir e a cada 30 minutos; ele não procura na internet.`}</div></div>
+      ${nova?`<button class="btn sm" data-act="atu-instalar">Instalar</button>`:`<button class="btn sm ghost" data-act="atu-procurar">${ICON.refresh} Procurar agora</button>`}</div>
+    <div class="opt"><div class="tx"><div class="a">Pasta dos instaladores</div>
+      <div class="b">${a.pasta?esc(a.pasta):'Nenhuma ainda.'}${a.padrao&&a.pasta?' (a pasta onde o instalador deste Fio foi gerado)':''} Só entra um Fio-&lt;versão&gt;-setup.exe com o .sha256 ao lado, conferido.</div></div>
+      <div style="display:flex;gap:6px">${!a.padrao?`<button class="btn sm ghost" data-act="atu-padrao">Voltar à padrão</button>`:''}<button class="btn sm" data-act="atu-pasta">Escolher…</button></div></div>
+  </div>`;
 }
 
 // ======================================================================

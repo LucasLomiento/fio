@@ -138,8 +138,11 @@ function renderStatus(){
   const ev=(D.eventos||[]).slice(-1)[0];
   const ult=D.ultimo_ciclo?rel(D.ultimo_ciclo):'';
   const apr=(D.ocupado||{}).__estilo;
+  const atu=D.atualizacao, nova=atu && atu.estado==='nova' && !atu.depois;
   $('#status').innerHTML=`<b>Atividade</b><span class="ev">${apr?`<span>Aprendendo o seu jeito de escrever: ${esc(apr)}…</span>`:ev?`<span>${esc(ev.texto)}</span> · ${rel(ev.t)}`:'nada ainda'}</span>
-    <span class="r">${D.slack_ok?`<span title="O Slack está conectado ao Fio"><span class="dot ok"></span>${ult?'Slack lido '+haQuanto(D.ultimo_ciclo):'Slack conectado'}</span>`
+    <span class="r">${nova?`<span class="atu" title="${esc(atu.pasta||'')}"><span class="dot ok"></span>Versão ${esc(atu.versao)} disponível
+      <button class="btn sm" data-act="atu-instalar">Instalar</button><button class="btn sm ghost" data-act="atu-depois">Depois</button></span>`:''}
+    ${D.slack_ok?`<span title="O Slack está conectado ao Fio"><span class="dot ok"></span>${ult?'Slack lido '+haQuanto(D.ultimo_ciclo):'Slack conectado'}</span>`
       :`<span><span class="dot err"></span>Slack desconectado</span><a data-sel="ajustes">Como conectar</a>`}
     ${pausaClaude()?`<span class="warn" title="O Claude recusou por limite do plano. Até lá, “Ler agora” ainda tenta.">Claude no limite do plano até ${hhmm(pausaClaude().ate)}</span>`
       :cfg().claude_auto===false?`<span title="O Claude só lê as conversas quando você clica em “Ler agora”. Mude em Ajustes.">Claude só por clique</span>`
