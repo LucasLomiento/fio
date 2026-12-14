@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from . import atualizacao, calendario, sistema
+from . import atualizacao, calendario, releases, sistema
 from . import tema as tema_mod
 from .bridge import Bridge
 from .chat import MAX_ARQUIVO, pasta_downloads
@@ -64,9 +64,10 @@ class Nucleo:
         self.bandeja = None
         self._tema = tema_mod.carregar(self.store.config()["aparencia"])
         self._pronto = False
-        self._atualizacao: dict = {}       # o que a última procura achou (Ajustes > Atualizações)
-        self._atualizacao_depois = None    # versão mandada para "Depois" (não avisa de novo até o Fio fechar)
-        self._atualizacao_trava = threading.Lock()
+        self._atualizacao: dict = {}
+        self._atualizacao_depois = None
+        self._numero_oferta = 0
+        self._reiniciar = None
 
     def _ligar_ponte(self):
         """Liga a ponte com o Slack numa thread (FIO_SEM_PONTE=1 só mostra o estado guardado, para os testes)."""
@@ -76,45 +77,98 @@ class Nucleo:
         if os.environ.get("FIO_SEM_PONTE") != "1":
             threading.Thread(target=self.bridge.rodar, daemon=True).start()
         if atualizacao.disponivel():
-            threading.Thread(target=self._vigiar_atualizacao, daemon=True).start()
+            self._na_ui(self._vigiar_atualizacao)
 
-    # ---- atualização a partir de uma pasta (Fio.exe instalado, no Windows) --------------------------
-    def _pasta_atualizacoes(self):
-        return self.store.config().get("atualizacoes_pasta") or atualizacao.pasta_padrao()
-
-    def _procurar_atualizacao(self):
-        with self._atualizacao_trava:
-            pasta = self._pasta_atualizacoes()
-            r = atualizacao.procurar(pasta)
-            r.update(pasta=pasta, padrao=not self.store.config().get("atualizacoes_pasta"), t=time.time())
-            self._atualizacao = r
-        self._na_ui(self._push)
-
+    # ---- atualizações (GitHub ou pasta escolhida no Windows) ------------------------------------
     def _vigiar_atualizacao(self):
-        while True:
+        self._procurar_atualizacao()
+        self._depois(atualizacao.INTERVALO * 1000, self._vigiar_atualizacao)
+        return False
+
+    def _atualizacao_publica(self):
+        # A página só recebe a descrição. Pacote, caminho e hash ficam no processo do Fio.
+        estado = {k: v for k, v in self._atualizacao.items() if not k.startswith("_")}
+        estado["windows"] = sistema.WINDOWS
+        estado["depois"] = bool(estado.get("versao")) and estado["versao"] == self._atualizacao_depois
+        return estado
+
+    def _mostrar_atualizacao(self, estado):
+        self._atualizacao = estado
+        if not getattr(self, "_oculta", False):
+            self._js("__atualizacao", self._atualizacao_publica())
+        return False
+
+    def _procurar_atualizacao(self, acao="atualizacao_procurar"):
+        # As transições passam pela fila da janela. Cliques e timer não enfileiram
+        # outra busca no meio da consulta, da transferência ou da instalação.
+        anterior = self._atualizacao
+        if anterior.get("estado") in ("procurando", "baixando", "instalando"):
+            return
+        pasta = self.store.config().get("atualizacoes_pasta") if sistema.WINDOWS else None
+        self._numero_oferta += 1
+        numero = self._numero_oferta
+        self._mostrar_atualizacao({"estado": "procurando", "pasta": pasta})
+
+        def buscar():
+            fonte = pasta
             try:
-                self._procurar_atualizacao()
+                if acao == "atualizacao_pasta":
+                    fonte = atualizacao.escolher_pasta(pasta)
+                    if not fonte:
+                        self._na_ui(self._mostrar_atualizacao, anterior)
+                        return
+                elif acao == "atualizacao_pasta_padrao":
+                    fonte = None
+                if fonte != pasta:
+                    self.store.set_config({"atualizacoes_pasta": fonte})
+                resultado = atualizacao.procurar(fonte) if fonte else releases.procurar()
+                if resultado["estado"] == "nova":
+                    resultado["oferta"] = numero
+                    if not sistema.WINDOWS:
+                        from .atualizacao_linux import destino
+                        resultado["mudar_pasta"] = os.path.realpath(AQUI) != os.path.realpath(destino())
+            except releases.Erro as e:
+                resultado = {"estado": "erro", "texto": str(e)}
             except Exception:
-                pass
-            time.sleep(atualizacao.INTERVALO)
+                resultado = {"estado": "erro", "texto": "Não consegui verificar as atualizações. Tente de novo."}
+            self._na_ui(self._mostrar_atualizacao, dict(resultado, pasta=fonte, t=time.time()))
 
-    def _instalar_atualizacao(self):
-        r = self._atualizacao
-        if r.get("estado") != "nova" or not r.get("setup"):
-            return
-        try:
-            atualizacao.instalar_quando_fechar(r["setup"])
-        except Exception as e:
-            self._na_ui(self._resultado, {"acao": "atualizacao", "ok": False, "error": str(e)})
-            self._procurar_atualizacao()
-            return
-        self._na_ui(self._sair)
+        _bg(buscar)
 
-    def _escolher_pasta_atualizacoes(self):
-        p = atualizacao.escolher_pasta(self._pasta_atualizacoes())
-        if p:
-            self.store.set_config({"atualizacoes_pasta": p})
-            self._procurar_atualizacao()
+    def _instalar_atualizacao(self, numero):
+        oferta = self._atualizacao
+        if oferta.get("estado") != "nova" or not numero or numero != oferta.get("oferta"):
+            return
+        versao = oferta["versao"]
+        pasta = oferta.get("pasta")
+
+        def progresso(percentual):
+            estado = "instalando" if percentual is None else "baixando"
+            self._na_ui(self._mostrar_atualizacao, {"estado": estado, "versao": versao,
+                                                    "pasta": pasta, "percentual": percentual})
+
+        def instalar():
+            try:
+                if pasta:
+                    atualizacao.instalar_quando_fechar(oferta["_setup"], esperado=oferta["_hash"])
+                else:
+                    self._reiniciar = releases.instalar(oferta, progresso)
+            except (releases.Erro, ValueError) as e:
+                motivo = str(e)
+            except OSError:
+                motivo = "Não foi possível instalar. Verifique o espaço livre e a permissão para gravar arquivos."
+            except Exception:
+                motivo = "Não consegui instalar esta versão. Tente de novo mais tarde."
+            else:
+                self._na_ui(self._sair)
+                return
+            self._na_ui(self._mostrar_atualizacao, {"estado": "erro", "texto": motivo, "pasta": pasta,
+                                                    "falhou": True})
+
+        self._mostrar_atualizacao({"estado": "instalando" if pasta else "baixando", "versao": versao,
+                                   "pasta": pasta, "percentual": 0})
+        # Não interromper a troca de diretórios se a janela for fechada pelo sistema.
+        threading.Thread(target=instalar, daemon=False).start()
 
     # ---- o que cada janela faz do seu jeito -----------------------------------------------------
     def _na_ui(self, fn, *args):
@@ -397,23 +451,16 @@ class Nucleo:
             self._entrar_claude()
         elif a == "lembrar":
             _bg(lambda: self._na_ui(self._resultado, self._lembrar(msg.get("texto", ""), msg.get("prazo"))))
-        # ---- atualizações (Ajustes > Atualizações; só no Fio.exe instalado) ----
-        elif a == "atualizacao_procurar":
-            if atualizacao.disponivel():
-                _bg(self._procurar_atualizacao)
-        elif a == "atualizacao_pasta":
-            if atualizacao.disponivel():
-                _bg(self._escolher_pasta_atualizacoes)
-        elif a == "atualizacao_pasta_padrao":
-            self.store.set_config({"atualizacoes_pasta": None})
-            if atualizacao.disponivel():
-                _bg(self._procurar_atualizacao)
-        elif a == "atualizacao_instalar":
-            if atualizacao.disponivel():
-                _bg(self._instalar_atualizacao)
-        elif a == "atualizacao_depois":
-            self._atualizacao_depois = self._atualizacao.get("versao")
-            self._push()
+        elif a in ("atualizacao_procurar", "atualizacao_pasta", "atualizacao_pasta_padrao",
+                   "atualizacao_instalar", "atualizacao_depois") and atualizacao.disponivel():
+            if a == "atualizacao_instalar":
+                self._instalar_atualizacao(msg.get("oferta"))
+            elif a == "atualizacao_depois":
+                if self._atualizacao.get("estado") == "nova" and self._atualizacao["oferta"] == msg.get("oferta"):
+                    self._atualizacao_depois = self._atualizacao["versao"]
+                    self._mostrar_atualizacao(self._atualizacao)
+            elif a == "atualizacao_procurar" or sistema.WINDOWS:
+                self._procurar_atualizacao(a)
 
     # ---- chat: arquivos para mandar ------------------------------------------
     def _enviar_chat(self, m):
@@ -619,9 +666,7 @@ class Nucleo:
         if self.bandeja is not None:
             data["bandeja"] = self.bandeja.ativa
         if atualizacao.disponivel():
-            v = self._atualizacao.get("versao")
-            data["atualizacao"] = {**{k: x for k, x in self._atualizacao.items() if k != "setup"},
-                                   "depois": bool(v) and v == self._atualizacao_depois}
+            data["atualizacao"] = self._atualizacao_publica()
         data["tem_lembrete"] = bool(shutil.which("lembrete"))   # o "lembrar" das tarefas usa o lembrete da barra
         if com_tema:
             data["theme"] = self._tema

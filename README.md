@@ -286,19 +286,35 @@ powershell -ExecutionPolicy Bypass -File pacote\windows\montar.ps1 -SubirVersao 
 
 Fica só o instalador mais novo em `dist\` (com o `.sha256`).
 
-**Atualizar a partir de uma pasta (Windows).** O Fio instalado não procura versões na internet: ele olha uma
-pasta, ao abrir e a cada 30 minutos (ou em *Procurar agora*, em Ajustes → Geral → Atualizações), e oferece o
-`Fio-<versão>-setup.exe` mais novo que a versão dele, só se ele conferir com o `.sha256` ao lado. A pasta,
-de saída, é o `dist\` do clone que montou o instalador (o `montar.ps1` grava o caminho no `atualizacoes.txt`,
-ao lado do `Fio.exe`); em Ajustes dá para escolher outra. O ciclo:
+## Atualizações no Linux e no Windows
 
-1. mude o código e rode `montar.ps1 -SubirVersao patch` (sem subir a versão, o Fio instalado não vê o
-   instalador novo como atualização);
-2. o Fio avisa na barra de baixo: "Versão X disponível", com **Instalar** e **Depois** (Depois: não avisa de
-   novo dessa versão até o Fio fechar);
-3. Instalar: o Fio fecha e, assim que ele fecha, o instalador roda calado (`/VERYSILENT /SUPPRESSMSGBOXES
-   /CURRENTUSER /NORESTART /REABRIR=1`; ele desiste se o Fio estiver aberto, pelo `AppMutex`); no fim abre o
-   Fio de novo, já na versão nova (uns 5 segundos).
+O Fio consulta a [última versão estável no GitHub](https://github.com/LucasLomiento/fio/releases/latest)
+ao abrir e a cada 30 minutos. Para consultar na hora, vá a **Ajustes → Geral → Atualizações → Verificar agora**.
+A consulta usa a API pública do GitHub. Ela não envia mensagens, tarefas nem dados de login.
+
+Quando houver uma versão mais nova para o seu sistema, clique em **Ver atualização** na barra inferior.
+Confira a versão, o tamanho do pacote e as novidades. **Depois** esconde o aviso dessa versão até você
+reabrir o Fio. A atualização continua disponível nos Ajustes.
+
+O download só começa ao clicar em **Baixar e instalar**. Antes de confirmar, envie os anexos pendentes,
+porque eles ficam só na janela. O Fio verifica o tamanho e o SHA-256 informados pelo GitHub e reinicia
+automaticamente. Se o download ou a verificação falhar, a versão atual continua aberta.
+
+- **Linux** instala em `~/.local/lib/fio`. Se você usa um clone do Git, os atalhos do Fio passam a abrir
+  a cópia instalada. O clone fica intacto. Rode `./instalar.sh` no clone para voltar a usá-lo.
+- **Windows** usa o instalador da sua conta de usuário. Se preferir usar um instalador local, clique em
+  **Escolher pasta** nos Ajustes e coloque o `Fio-<versão>-setup.exe` e seu `.sha256` juntos. Uma pasta
+  escolhida substitui a consulta ao GitHub até você clicar em **Usar GitHub**.
+
+Para desativar o atualizador ao desenvolver, abra o aplicativo com `FIO_ATUALIZACAO=0`.
+
+### Publicar uma versão compatível
+
+Defina `__version__` em `fio/__init__.py`, salve a alteração no Git e monte os dois pacotes a partir do
+mesmo commit. Crie uma release estável com a tag `vX.Y.Z`. Anexe `fio-X.Y.Z-linux.tar.gz`,
+`Fio-X.Y.Z-setup.exe` e os arquivos `.sha256` correspondentes antes de publicar. O Fio só oferece uma versão
+maior que a atual e exige que o GitHub informe o SHA-256 do pacote. Versões anteriores à inclusão do
+atualizador precisam de uma primeira instalação manual para receber esse recurso.
 
 ## Experimentar sem a conta real
 
@@ -335,6 +351,7 @@ GDK_BACKEND=x11 GDK_SCALE=1 FIO_JANELA=electron xvfb-run -a -s '-screen 0 1920x1
 TZ=America/New_York GDK_BACKEND=x11 GDK_SCALE=1 FIO_JANELA=electron xvfb-run -a -s '-screen 0 1920x1080x24' python3 teste/interface.py
 TZ=Europe/Lisbon GDK_BACKEND=x11 GDK_SCALE=1 FIO_JANELA=webkit xvfb-run -a -s '-screen 0 1920x1080x24' python3 teste/interface.py
 python3 teste/interface.py --fluidez  # rolagem simulada no monitor com 50 e 200 mensagens
+python3 teste/atualizacao.py  # GitHub simulado, aceite, integridade dos pacotes e recuperação da instalação
 python3 teste/bandeja.py   # fechar, reabrir e sair nos dois motores com Xvfb, python-xlib e dbus-run-session
 python3 teste/unidade.py   # o caderno: numerar, aplicar o que o Claude devolve, migrar o estado antigo
 python3 teste/ponta.py     # ponta a ponta (~4 min): ritmo, caderno, limite do plano, modo líder, busca, agendar, lembrete

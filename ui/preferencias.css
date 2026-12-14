@@ -18,6 +18,19 @@
 .aj .btn,.guia-escrita .btn,.fechamento .btn{max-width:100%;white-space:normal;text-align:left;height:auto;min-height:32px}
 .aj .btn.sm,.guia-escrita .btn.sm,.fechamento .btn.sm{min-height:28px}
 
+#atu-dialogo{width:min(456px,100% - 32px)}
+#atu-dialogo .cab-editor{padding-bottom:0}
+#atu-dialogo .rodape-editor{justify-content:flex-end}
+#atu-dialogo .corpo-editor p+p:not(:empty){margin-top:12px}
+#atu-dialogo #atu-info{font-size:14px}
+#atu-dialogo #atu-aviso{color:var(--warn)}
+#atu-origem button{
+  display:inline-flex;align-items:center;gap:4px;color:var(--action);font:inherit;
+  border:none;padding:0;background:none;cursor:pointer
+}
+#atu-origem button:hover{text-decoration:underline}
+#atu-origem .ic{width:13px;height:13px}
+
 /* Mudança de seção sem alterar a largura dos títulos ao apontar ou selecionar. */
 .categorias-aj{
   position:sticky;top:0;z-index:1;background:var(--surface);display:flex;align-items:center;

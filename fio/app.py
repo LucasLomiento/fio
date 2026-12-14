@@ -189,6 +189,15 @@ class FioApp(Gtk.Application, Nucleo):
 def main():
     app = FioApp()
     app.run(None)
+    if app._reiniciar:
+        # Reusar o processo mantém o Fio na unidade de sessão que abriu a janela.
+        if app.electron:
+            try:
+                app.electron.processo.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+        os.chdir(os.path.dirname(app._reiniciar))
+        os.execv(app._reiniciar, [app._reiniciar])
 
 
 if __name__ == "__main__":

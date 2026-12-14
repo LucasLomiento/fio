@@ -333,9 +333,52 @@
   ajustarPainel();
   voltar();
   ok(UI.sel==='p:U1','voltar à pessoa');
-  D.atualizacao={estado:'nova',versao:'0.2.1'};
+  const oferta={estado:'nova',versao:'0.2.1',oferta:8,tamanho:2097152,
+    link:'https://github.com/LucasLomiento/fio/releases/tag/v0.2.1',mudar_pasta:true};
+  D.versao='0.2.0';
+  D.atualizacao=oferta;
   selecionar('ajustes');
-  ok($('#main [data-act="atu-instalar"]'),'atualizador de Windows');
+  const pedidosAtualizacao=()=>mensagens.filter(m=>m.action==='atualizacao_instalar');
+  ok($('#main [data-act="atu-instalar"]')&&!$('[data-act="atu-pasta"]'),'atualizações no Linux sem a pasta do Windows');
+  renderStatus();
+  clicar('#status [data-act="atu-instalar"]');
+  ok(dialogoAtualizacao.open && !pedidosAtualizacao().length && $('#atu-origem').textContent.includes('2,0 MB')
+    && $('#atu-origem').textContent.includes('0.2.0') && $('#atu-destino').textContent.includes('~/.local/lib/fio')
+    && $('#atu-origem button').dataset.url===oferta.link,'aviso informa a versão, o tamanho e a origem antes de baixar');
+  clicar('#atu-dialogo [data-act="atu-fechar"]');
+  ok(!dialogoAtualizacao.open && !pedidosAtualizacao().length,'fechar a confirmação não baixa');
+  clicar('#main [data-act="atu-instalar"]');
+  clicar('#atu-dialogo [data-act="atu-depois"]');
+  ok(!dialogoAtualizacao.open && !pedidosAtualizacao().length && mensagens.at(-1).action==='atualizacao_depois'
+    && mensagens.at(-1).oferta===8,'adiar dispensa só esta versão');
+  __atualizacao(JSON.stringify({...oferta,depois:true}));
+  ok(!$('#status .atu') && $('#aj-atualizacoes [data-act="atu-instalar"]'),'uma oferta adiada continua nos ajustes');
+  clicar('#main [data-act="atu-instalar"]');
+  __atualizacao({...oferta,oferta:9,versao:'0.2.2'});
+  clicar('#atu-dialogo [data-act="atu-confirmar"]');
+  ok(!pedidosAtualizacao().length,'uma oferta nova não reaproveita consentimento antigo');
+  clicar('#main [data-act="atu-instalar"]');
+  clicar('#atu-dialogo [data-act="atu-confirmar"]');
+  clicar('#atu-dialogo [data-act="atu-confirmar"]');
+  ok(pedidosAtualizacao().length===1 && pedidosAtualizacao()[0].oferta===9,'aceite único e vinculado à versão exibida');
+  __atualizacao({...oferta,estado:'baixando',percentual:35});
+  ok($('#status .atu').textContent.includes('35%') && $('#aj-atualizacoes [data-act="atu-procurar"]').disabled,
+    'andamento do download e ações desabilitadas');
+  __atualizacao({estado:'erro',falhou:true,texto:'O SHA-256 do download não confere.'});
+  ok($('#aj-atualizacoes').textContent.includes('SHA-256') && $('#toast').textContent.includes('SHA-256'),
+    'falha de instalação mostra o motivo sem fechar o Fio');
+  clicar('#aj-atualizacoes [data-act="atu-procurar"]');
+  ok(mensagens.at(-1).action==='atualizacao_procurar','é possível procurar de novo depois de uma falha');
+  __atualizacao({...oferta,windows:true,mudar_pasta:false,pasta:'C:\\meus pacotes\\Fio',tamanho:null});
+  clicar('#main [data-act="atu-instalar"]');
+  ok(!$('#atu-origem button') && $('#atu-origem').textContent.includes('Pasta local')
+    && $('[data-act="atu-confirmar"]').textContent==='Instalar e reiniciar','instalador já disponível em pasta no Windows');
+  clicar('#atu-dialogo [data-act="atu-fechar"]');
+  clicar('#aj-atualizacoes [data-act="atu-padrao"]');
+  ok(mensagens.at(-1).action==='atualizacao_pasta_padrao','Windows pode voltar a procurar no GitHub');
+  __atualizacao({estado:'em_dia',texto:'O Fio está atualizado.',windows:true});
+  ok(!$('#status .atu') && $('#aj-atualizacoes').textContent.includes('GitHub') && !$('[data-act="atu-padrao"]'),
+    'quando está em dia não tem aviso na barra');
   ok(!painelVisivel() && UI.painel,'Ajustes usa a largura de leitura sem mudar a preferência do painel');
   selecionar('dia');
   ok($('#main .fechamento'),'fechamento');

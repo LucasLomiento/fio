@@ -415,22 +415,6 @@ function renderAjustes(M, forcar){
   else if(id) document.getElementById(id)?.focus({preventScroll:true});
 }
 
-// No Windows, o Fio confere instaladores de uma pasta local.
-function atualizacoesHTML(a){
-  const nova=a.estado==='nova';
-  const quando=a.t?` Última verificação ${haQuanto(a.t)}.`:'';
-  return `<section class="grupo"><h2>Atualizações</h2>
-    <div class="opt"><div class="tx"><div class="a">${nova?`Versão ${esc(a.versao)} disponível`:esc(a.texto||'Procurando…')}</div>
-      <div class="b">${nova?'O Fio vai fechar, instalar a atualização e abrir de novo com seus dados.':`O Fio verifica a pasta local ao abrir e a cada 30 minutos.${quando}`}</div></div>
-      ${nova?`<button class="btn sm" data-act="atu-instalar">Instalar</button>`:`<button class="btn sm ghost" data-act="atu-procurar">${ICON.refresh} Procurar agora</button>`}</div>
-    <div class="opt"><div class="tx"><div class="a">Pasta dos instaladores</div>
-      <div class="b">${a.pasta?esc(a.pasta):'Nenhuma pasta escolhida.'}${a.padrao&&a.pasta?' (pasta padrão)':''}</div>
-      <div class="b">O Fio confere cada instalador Fio-&lt;versão&gt;-setup.exe usando o arquivo .sha256 na mesma pasta.</div></div>
-      <div class="row">${!a.padrao?`<button class="btn sm ghost" data-act="atu-padrao">Usar padrão</button>`:''}
-        <button class="btn sm" data-act="atu-pasta">Escolher pasta</button></div></div>
-  </section>`;
-}
-
 // Boas-vindas
 const BV = {passo:0, escolhidas:new Set(), timer:null, acompanhadas:0};
 function abrirBoasVindas(){

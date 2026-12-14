@@ -71,7 +71,7 @@ CONFIG_PADRAO = {
     "expediente": None,      # dia local inteiro, ou [hora inicial, hora final] por escolha da pessoa
     "fuso_extra": "",        # segundo relógio opcional, com o nome do fuso IANA
     "modo_lider": False,     # acompanhar as entregas das pessoas da sua equipe
-    "atualizacoes_pasta": None,  # onde procurar Fio-<versão>-setup.exe (None = a pasta que gerou o instalado)
+    "atualizacoes_pasta": None,  # Windows pode usar uma pasta local no lugar do GitHub
 }
 
 

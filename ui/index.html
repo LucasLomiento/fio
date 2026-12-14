@@ -67,6 +67,21 @@
 <div id="bv"></div>
 <div id="toast" role="status"></div>
 <div id="arrimg"></div>
+<dialog class="editor-fio" id="atu-dialogo" aria-labelledby="atu-titulo" aria-describedby="atu-info atu-aviso">
+  <div class="cab-editor"><h2 id="atu-titulo"></h2>
+    <button class="tbtn icon" data-act="atu-fechar" aria-label="Fechar"></button></div>
+  <div class="corpo-editor">
+    <p class="muted" id="atu-origem"></p>
+    <p id="atu-info">O Fio vai conferir o pacote e reiniciar para instalar a atualização. Suas tarefas e preferências ficam salvas.</p>
+    <p id="atu-destino" class="muted"></p>
+    <p id="atu-aviso"></p>
+  </div>
+  <div class="row rodape-editor">
+    <button class="btn ghost" data-act="atu-depois" autofocus>Depois</button>
+    <button class="btn primary" data-act="atu-confirmar"></button>
+  </div>
+</dialog>
+
 <dialog class="editor-fio" id="escolher-retorno" aria-labelledby="titulo-retorno">
   <div class="cab-editor"><h2 id="titulo-retorno">Adiar até</h2>
     <button class="tbtn icon" id="fechar-retorno" aria-label="Fechar"></button></div>
@@ -134,6 +149,7 @@
 <script src="js/horarios.js"></script>
 <script src="js/adiados.js"></script>
 <script src="js/inicio.js"></script>
+<script src="js/atualizacao.js"></script>
 <script src="js/telas.js"></script>
 <script src="js/painel.js"></script>
 <script src="js/equipe.js"></script>

@@ -4,7 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File pacote\windows\montar.ps1
 #   powershell -ExecutionPolicy Bypass -File pacote\windows\montar.ps1 -SubirVersao patch
 #       sobe a versão (patch, minor ou major) no fio\__init__.py antes: o Fio instalado só oferece o instalador
-#       novo (Ajustes > Atualizações, olhando o dist) se a versão for maior
+#       novo se a versão for maior
 param(
   [ValidateSet('patch', 'minor', 'major')]
   [string]$SubirVersao
@@ -72,10 +72,8 @@ $codigo = $LASTEXITCODE
 Pop-Location
 if ($codigo -ne 0) { throw 'PyInstaller falhou' }
 
-# a pasta onde o instalador vai ficar: o Fio instalado procura as atualizações nela (Ajustes > Atualizações)
 $saidaDir = Join-Path $raiz 'dist'
 New-Item -ItemType Directory -Force $saidaDir | Out-Null
-[System.IO.File]::WriteAllText("$build\dist\Fio\atualizacoes.txt", "$saidaDir`r`n", (New-Object System.Text.UTF8Encoding $false))
 
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
           "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
