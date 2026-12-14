@@ -2,7 +2,7 @@
 // ======================================================================
 // estado novo vindo do app
 // ======================================================================
-const LOGO='<svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#141414"/><path d="M16 44 C16 24, 48 40, 48 20" stroke="#e8e8e8" stroke-width="4" stroke-linecap="round" fill="none"/><circle cx="16" cy="44" r="4.4" fill="#e8e8e8"/><circle cx="48" cy="20" r="4.4" fill="#8d8d8d"/></svg>';
+const LOGO='<svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="var(--action)"/><path d="M8 23c0-10 16-4 16-14" fill="none" stroke="var(--on-action)" stroke-width="2.3"/><g fill="var(--on-action)"><circle cx="8" cy="23" r="2.7"/><circle cx="24" cy="9" r="2.7"/></g></svg>';
 let primeiraVez=true;
 function applyTheme(t){
   const r=document.documentElement.style;
@@ -10,8 +10,8 @@ function applyTheme(t){
   const map={bg:'--bg',fg:'--fg',muted:'--muted',accent:'--accent',elem:'--elem',elemHover:'--elemHover',sel:'--sel',
     border:'--border',hair:'--hair',ok:'--ok',warn:'--warn',err:'--err',elevated:'--elevated',bar:'--bar',ghostHover:'--ghostHover'};
   for(const k in map) if(t[k]) r.setProperty(map[k], t[k]);
-  if(t.uiFont) r.setProperty('--ui', `"${t.uiFont}", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif`);
-  if(t.monoFont) r.setProperty('--mono', `"${t.monoFont}", "Cascadia Mono", Consolas, ui-monospace, monospace`);
+  r.setProperty('--fonte-tema', t.uiFont?`"${t.uiFont}"`:'var(--fonte-base)');
+  r.setProperty('--mono-tema', t.monoFont?`"${t.monoFont}"`:'"Geist Mono"');
 }
 function render(data){
   D=data;
@@ -104,6 +104,7 @@ window.__resumo = function(json){
 };
 window.__resultado = function(json){
   const r=typeof json==='string'?JSON.parse(json):json;
+  if(r.acao==='lembrar'){ toast(r.ok?'Lembrete criado no sino da barra':r.error); return; }
   if(r.acao==='rascunho_chat'){ resultadoRascunho(r); return; }
   if(['adiar','dispensar','cobrar','descobrar'].includes(r.acao) && !r.ok){ toast(r.error); return; }
   if(['tarefa_salvar','tarefa_excluir','priorizar'].includes(r.acao)){ resultadoPlanejamento(r); return; }
@@ -179,7 +180,7 @@ function armar(k, repintar){ UI.armado={k, ate:Date.now()+4000}; repintar(); set
 document.addEventListener('click', e=>{
   const t=e.target.closest(SELETOR); if(!t) return;
   const ds=t.dataset;
-  if(UI.q && t.closest('#list') && (ds.abrir||ds.irItem)) limparFiltro();
+  if(UI.q && t.closest('#list') && (ds.abrir||ds.irItem)){ limparFiltro(); renderSide(); }
   // boas-vindas
   if(ds.x){ acaoExtra(ds.x, t); return; }
   if(ds.bv!==undefined){ bvAcao(ds.bv); return; }
@@ -201,6 +202,7 @@ document.addEventListener('click', e=>{
     else if(a==='mais-busca'){ UI.maisBusca=!UI.maisBusca; renderSide(); }
     else if(a==='achar-adiado'||a==='achar-concluida') irAoResultado(a,ds.key);
     else if(a==='ajustar-horarios'){ UI.ajFoco='horarios'; selecionar('ajustes'); }
+    else if(a==='aj-secao') abrirSecaoAjustes(ds.secao);
     else if(a==='ver-linha'||a==='ver-lista'){
       UI.agendaLista=a==='ver-lista';
       localStorage.setItem('fio.agendaLista',UI.agendaLista?'1':'0');
@@ -208,8 +210,14 @@ document.addEventListener('click', e=>{
     }
     else if(a==='mais-cedo'){ UI.maisCedo=UI.maisCedo===diaLocal()?null:diaLocal(); renderMain(); }
     else if(a==='dia-completo'){ UI.diaCompleto=UI.diaCompleto===diaLocal()?null:diaLocal(); renderMain(); }
+    else if(a==='ir-agenda') $('.agenda-dia')?.scrollIntoView({block:'start'});
+    else if(a==='adiar-passo'){
+      const i=filaAgora().find(x=>x.key===ds.key);
+      if(i) menuAdiar(t,i);
+    }
     else if(a==='agora-dia') $('.agora-dia')?.scrollIntoView({block:'center'});
     else if(a==='nova-tarefa') abrirEditorTarefa();
+    else if(a==='agrupar-fila') organizarFila(t);
     else if(a==='concluidas'){ UI.verConcluidas=t.getAttribute('aria-expanded')!=='true'; renderMain(); }
     else if(a==='pal') abrirPal();
     else if(a==='pal-pessoas') abrirPal('pessoas');
@@ -223,17 +231,22 @@ document.addEventListener('click', e=>{
     else if(a==='atu-pasta'){ send({action:'atualizacao_pasta'}); }
     else if(a==='atu-padrao'){ send({action:'atualizacao_pasta_padrao'}); }
     else if(a==='boas-vindas') abrirBoasVindas();
-    else if(a==='esconder-passos'){ UI.passosEscondidos=true; localStorage.setItem('fio.passos','0'); renderMain(); }
+    else if(a==='esconder-passos'){ UI.passosEscondidos=true; localStorage.setItem('fio.passos','0'); renderMain(); renderRight(); }
     else if(a==='painel') alternarPainel();
-    else if(a==='limpar-fila'){ UI.buscaFila=''; selecionar('lista:agora'); }
+    else if(a==='limpar-fila'){ UI.buscaFila=''; UI.verConcluidas=null; renderMain(); renderRight(); $('#busca-fila')?.focus(); }
     else if(a==='mais-pessoas'){ UI.limPessoas=(UI.limPessoas||60)+60; renderMain(); }
     else if(a==='fechar-thread') fecharThread();
     else if(a==='perguntar') perguntar(($('#askin')||{}).value);
-    else if(a==='adiar-tudo') adiarParaAmanha();
+    else if(a==='escolher-lote') escolherAdiamentos(ds.lote);
+    else if(a==='adiar-tudo') revisarAdiamento(t);
     return;
   }
-  if(t.id==='team'){ selecionar(UI.sel==='ajustes'?null:'ajustes'); return; }
-  if(ds.sel!==undefined){ selecionar(ds.sel||null); return; }
+  if(t.id==='team'){ UI.ajFoco='conexoes'; selecionar('ajustes'); return; }
+  if(ds.sel!==undefined){
+    if(ds.sel==='ajustes' && t.closest('.aviso,#status')) UI.ajFoco='conexoes';
+    if(UI.q && t.id==='brand') limparFiltro();
+    selecionar(ds.sel||null); return;
+  }
   if(ds.abrir){ if(t.classList.contains('bres')) limparFiltro(); abrirChat(ds.abrir, {thread:ds.thread||null, msg:ds.msg||null}); return; }
   if(ds.sec){ alternarSecao(t); return; }
   if(ds.todas){ UI.todas[ds.todas]=true; renderSide(); if(ds.todas.startsWith('feitas:')) renderRight(); return; }
@@ -301,8 +314,12 @@ document.addEventListener('click', e=>{
     return;
   }
   // painel do Claude
-  if(ds.tar){ const done=feito(ds.tar); send({action:'dispensar',key:ds.tar,desfazer:done}); D.feitos=D.feitos||{}; if(done) delete D.feitos[ds.tar]; else D.feitos[ds.tar]=agora(); render(D); return; }
-  if(ds.lembrar){ const tt=todasTarefas().find(x=>x.key===ds.lembrar); if(tt){ send({action:'lembrar',texto:tt.texto,prazo:tt.prazo}); toast('Lembrete criado no sino da barra'); } return; }
+  if(ds.tar){
+    if(feito(ds.tar)) desfazer(ds.tar);
+    else resolver(ds.tar,t.closest('.task')?.querySelector('.tt')?.textContent||'Tarefa');
+    return;
+  }
+  if(ds.lembrar){ lembrarTarefa(ds.lembrar); return; }
   if(ds.pend){ send({action:'dispensar',key:ds.pend}); D.feitos=D.feitos||{}; D.feitos[ds.pend]=agora(); render(D); return; }
   if(ds.ask){ perguntar(ds.ask); return; }
   if(ds.parar){
@@ -338,9 +355,19 @@ document.addEventListener('click', e=>{
   if(ds.analisar){ send({action:'analisar_agora', chave:ds.analisar}); D.ocupado=D.ocupado||{}; D.ocupado[ds.analisar]='lendo'; renderRight(); renderSide(); return; }
   if(ds.resumir){ const k=chaveRasc(ds.resumir,ds.raiz); delete RESUMO[k]; send({action:'resumir_chat', channel:ds.resumir,thread_ts:ds.raiz||null}); D.ocupado=D.ocupado||{}; D.ocupado[k]='resumindo'; renderRight(); return; }
   // estilo
-  if(ds.estilo==='aprender'){ send({action:'estilo_aprender'}); D.ocupado=D.ocupado||{}; D.ocupado.__estilo='começando'; if(UI.sel==='estilo') renderEstilo($('#main'),true); renderTop(); pintarBV(); return; }
+  if(ds.estilo==='aprender'){
+    if(UI.sel==='estilo' && D.estilo?.guia && D.estilo.editado && !armado('reaprender')){
+      armar('reaprender',()=>{ if(UI.sel==='estilo') renderEstilo($('#main'),true); });
+      return;
+    }
+    UI.armado=null;
+    clearTimeout(UI._gt);
+    send({action:'estilo_aprender'}); D.ocupado=D.ocupado||{}; D.ocupado.__estilo='começando';
+    if(UI.sel==='estilo') renderEstilo($('#main'),true);
+    renderTop(); pintarBV(); return;
+  }
   if(ds.estilo==='esquecer'){
-    if(armado('esquecer')){ UI.armado=null; send({action:'estilo_esquecer'}); }
+    if(armado('esquecer')){ UI.armado=null; clearTimeout(UI._gt); send({action:'estilo_esquecer'}); }
     else armar('esquecer', ()=>{ if(UI.sel==='estilo') renderEstilo($('#main'), true); });
     return;
   }
@@ -367,6 +394,7 @@ document.addEventListener('mouseover', e=>{ const b=e.target.closest && e.target
 document.addEventListener('mousedown', e=>{
   for(const s of ['#menu','#emo','#men']){ const p=$(s); if(p.classList.contains('on') && !e.target.closest(s)) p.classList.remove('on'); }
 });
+$('#fechar-pal').onclick=fecharPal;
 $('#pal').addEventListener('mousedown', e=>{ if(e.target.id==='pal') fecharPal(); });
 $('#lb').addEventListener('mousedown', e=>{ if(e.target.classList.contains('lbimg')) fecharLb(); });
 
@@ -379,8 +407,12 @@ document.addEventListener('input', e=>{
   if(t.id==='pq'){ UI.palIdx=0; renderPal(); return; }
   if(t.id==='emo-q'){ pintarEmojis(t.value); return; }
   if(t.id==='guia'){
-    t.style.height='auto'; t.style.height=Math.max(260,t.scrollHeight+4)+'px';
-    clearTimeout(UI._gt); UI._gt=setTimeout(()=>{ if(D.estilo){ D.estilo.guia=t.value; D.estilo.editado=true; } send({action:'estilo_editar',guia:t.value}); },900);
+    t.style.height='auto'; t.style.height=(t.scrollHeight+4)+'px';
+    clearTimeout(UI._gt);
+    t.setAttribute('aria-invalid',String(!t.value.trim()));
+    if(!t.value.trim()) return;
+    if(D.estilo){ D.estilo.guia=t.value; D.estilo.editado=true; }
+    UI._gt=setTimeout(()=>send({action:'estilo_editar',guia:t.value}),900);
     return;
   }
   if(t.classList.contains('resp')){ digitou(t.dataset.onde); return; }
@@ -390,6 +422,7 @@ document.addEventListener('click', e=>{ if(e.target.closest('.search .x')){ cons
 document.addEventListener('keyup', e=>{ if(e.target.classList && e.target.classList.contains('resp') && /Arrow|Home|End/.test(e.key) && !$('#men').classList.contains('on')) sugerirMencao(e.target.dataset.onde); });
 document.addEventListener('change', e=>{
   const t=e.target;
+  if(t.matches('.para-amanha') && UI.sel==='dia') renderDia($('#main'));
   if(t.type==='file' && t.dataset.onde){ adicionarArquivos(t.dataset.onde, [...t.files]); t.value=''; }
 });
 document.addEventListener('keydown', e=>{
@@ -414,8 +447,12 @@ document.addEventListener('keydown', e=>{
   }
   if($('#pal').classList.contains('on')){
     if(e.key==='Escape'){ fecharPal(); e.preventDefault(); }
-    else if(e.key==='ArrowDown'){ UI.palIdx++; renderPal(); e.preventDefault(); }
-    else if(e.key==='ArrowUp'){ UI.palIdx=Math.max(0,UI.palIdx-1); renderPal(); e.preventDefault(); }
+    else if(e.key==='ArrowDown' || e.key==='ArrowUp'){
+      UI.palIdx+=e.key==='ArrowDown'?1:-1;
+      renderPal();
+      if(t.id!=='pq') $('#plist .sel')?.focus();
+      e.preventDefault();
+    }
     return;
   }
   if(e.key==='Escape'){
@@ -461,7 +498,10 @@ document.addEventListener('paste', e=>{
 // ======================================================================
 // barra de cima e relógio
 // ======================================================================
-$('#btn-follow').onclick=abrirPal;
+$('#btn-painel').innerHTML=ICON.panel;
+$('#btn-refresh').innerHTML=ICON.refresh;
+$('.search .x').innerHTML=ICON.x;
+$('.nova-tarefa').insertAdjacentHTML('afterbegin',ICON.plus);
 $('#btn-estilo').onclick=()=>selecionar(UI.sel==='estilo'?null:'estilo');
 $('#btn-ajustes').onclick=()=>selecionar(UI.sel==='ajustes'?null:'ajustes');
 function ajustarPainel(){
@@ -490,7 +530,7 @@ document.addEventListener('input',e=>{
     UI.buscaFila=e.target.value; UI.verConcluidas=null;
     renderMain(); renderRight();
   } else if(e.target.id==='busca-pessoas'){
-    UI.buscaPessoas=e.target.value; UI.limPessoas=60; renderMain();
+    UI.buscaPessoas=e.target.value; UI.limPessoas=60; renderMain(); renderRight();
   } else return;
   const el=$('#main .home'); if(el) el.scrollTop=0;
 });

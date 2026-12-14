@@ -1103,14 +1103,32 @@ def agenda_vira_a_meia_noite_mesmo_sem_slack():
 
 
 @teste
+def lembrete_no_sino_so_confirma_horario_futuro_aceito():
+    from unittest.mock import patch
+    from fio.nucleo import Nucleo
+
+    nucleo = Nucleo()
+    with patch("fio.nucleo.subprocess.run") as executar:
+        for invalido in (None, "ontem", "2000-01-01T14:20"):
+            igual(nucleo._lembrar("Escrever", invalido)["ok"], False)
+        executar.assert_not_called()
+        amanha = (dt.date.today() + dt.timedelta(days=1)).isoformat()
+        igual(nucleo._lembrar("Escrever", amanha + "T08:30"), {"acao": "lembrar", "ok": True})
+        igual(executar.call_args.args[0], ["lembrete", "add", amanha, "08:30", "Escrever"])
+        certo(executar.call_args.kwargs["check"], "o comando precisa confirmar o lembrete")
+        executar.side_effect = OSError()
+        igual(nucleo._lembrar("Escrever", amanha + "T08:30")["ok"], False)
+
+
+@teste
 def contraste_dos_temas_de_leitura():
-    from fio.tema import CLARO, GRAFITE
+    from fio.tema import CLARO, GRAFITE, PADRAO
     def luminancia(cor):
         v = [int(cor[i:i+2], 16)/255 for i in (1, 3, 5)]
         return sum(p*(n/12.92 if n<=0.04045 else ((n+0.055)/1.055)**2.4) for n,p in zip(v,(.2126,.7152,.0722)))
-    for t in (CLARO, GRAFITE):
-        for base in ("bg","bar","elevated"):
-            for nome in ("fg","muted","ok","warn","err"):
+    for t in (CLARO, GRAFITE, PADRAO):
+        for base in ("bg","bar","elevated","sel"):
+            for nome in ("fg","muted","ok","warn","err","accent"):
                 a,b = sorted([luminancia(t[base]),luminancia(t[nome])])
                 certo((b+.05)/(a+.05)>=4.5, f"contraste de {nome} com {base}")
 

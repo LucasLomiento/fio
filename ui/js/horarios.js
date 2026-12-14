@@ -63,12 +63,14 @@ function compararHora(ts){
 function relogiosDia(d){
   const local=cidadeFuso(fusoLocal()), extra=compararHora(d.agora_);
   const modo=(k,txt,ativo)=>`<button class="${ativo?'on':''}" aria-pressed="${ativo}" data-act="${k}">${txt}</button>`;
-  return `<div class="relogios-dia"><span>${ICON.clock}${esc(local)} <strong>${hhmm(d.agora_)}</strong></span>
-    <button class="btn sm ghost" data-act="ajustar-horarios" title="Escolher o segundo fuso">${extra?esc(extra)+' '+ICON.pen:'Comparar fuso'}</button>
+  return `<div class="cab-agenda"><h3>Agenda</h3>
     <div class="modos-dia">
       ${UI.agendaLista?'':'<button class="btn sm ghost" data-act="agora-dia">Ir para agora</button>'}
-      <div class="segm" role="group" aria-label="Visualização da agenda">${modo('ver-linha','Linha do dia',!UI.agendaLista)}${modo('ver-lista','Lista',UI.agendaLista)}</div>
-    </div></div>`;
+      <div class="segm" role="group" aria-label="Visualização da agenda">${modo('ver-lista','Lista',UI.agendaLista)}${modo('ver-linha','Linha do dia',!UI.agendaLista)}</div>
+    </div></div>
+    <div class="relogios-dia"><span>${ICON.clock}${esc(local)} <strong>${hhmm(d.agora_)}</strong></span>
+      <button class="btn sm ghost" data-act="ajustar-horarios" title="Escolher o segundo fuso">${extra?esc(extra)+' '+ICON.pen:'Comparar fuso'}</button>
+    </div>`;
 }
 function situacaoAgenda(){
   const a=D.agenda;
@@ -110,22 +112,27 @@ function opcoesFuso(){
 function preferenciasVisuais(c){
   const {personalizado}=limitesDia();
   const paleta=c.aparencia||'claro';
-  const escolha=(campo,v,nome,ativa)=>`<button data-${campo}="${v}" class="${ativa?'on':''}" aria-pressed="${ativa}">${nome}</button>`;
+  const grupo=(rotulo,botoes)=>`<div class="segm" role="group" aria-label="${rotulo}">${botoes}</div>`;
+  const escolha=(campo,v,nome,ativa)=>`<button id="aj-${campo}-${v}" data-${campo}="${v}" class="${ativa?'on':''}" aria-pressed="${ativa}">${nome}</button>`;
   const horas=(ini,v,ignorar)=>Array.from({length:24},(_,i)=>i+ini).map(h=>
     `<option value="${h}"${v===h?' selected':''}${h===ignorar?' disabled':''}>${horaCheia(h)}</option>`).join('');
   const [a,b]=personalizado?c.expediente:[9,18];
-  return `<div class="grupo preferencias"><div class="t">Aparência</div>
-    <div class="opt"><div class="tx"><div class="a">Tema</div><div class="b">Escolha o contraste mais confortável para ler.</div></div>
-    <div class="segm">${[['claro','Claro'],['grafite','Grafite'],['zed','Zed']].map(([v,n])=>escolha('tema',v,n,v===paleta)).join('')}</div></div>
-    <div class="opt"><div class="tx"><div class="a">Tamanho do texto</div><div class="b">Ajusta o tamanho de toda a interface.</div></div>
-    <div class="segm">${escolha('texto','normal','Normal',c.texto!=='grande')}${escolha('texto','grande','Grande',c.texto==='grande')}</div></div></div>
-    <div class="grupo preferencias" id="aj-horarios"><div class="t">Horários</div>
-    <div class="opt"><div class="tx"><div class="a">Meu dia</div><div class="b">O Fio segue o horário deste computador em ${esc(cidadeFuso(fusoLocal()))}. Personalize o intervalo para sugerir tempo livre e a hora de retomar tarefas.</div></div>
-    <div class="segm">${escolha('exp','dia','Dia inteiro',!personalizado)}${escolha('exp','ajustar','Personalizar',personalizado)}</div></div>
-    ${personalizado?`<div class="opt"><div class="tx"><div class="a">Intervalo para sugestões</div><div class="b">${a>b?'Termina no dia seguinte.':'Você pode mudar esse horário quando quiser.'}</div></div>
-      <div class="row"><select id="exp-de" aria-label="Início do intervalo">${horas(0,a,b)}</select> até <select id="exp-ate" aria-label="Fim do intervalo">${horas(1,b,a)}</select></div></div>`:''}
-    <div class="opt"><div class="tx"><div class="a">Segundo fuso</div><div class="b">Compare horários no Início, ao criar tarefas e ao agendar mensagens.</div></div>
-    <select id="fuso-extra" aria-label="Segundo fuso">${opcoesFuso()}</select></div></div>`;
+  const temas=[['claro','Claro'],['grafite','Grafite'],['zed','Zed']].map(([v,n])=>escolha('tema',v,n,v===paleta)).join('');
+  return `<section class="grupo preferencias"><h2>Aparência</h2>
+    <div class="opt"><div class="tx"><div class="a">Tema</div><div class="b">Zed usa as cores do seu editor.</div></div>
+      ${grupo('Tema',temas)}</div>
+    <div class="opt"><div class="tx"><div class="a">Tamanho do texto</div><div class="b">Ajusta também o tamanho dos botões e ícones.</div></div>
+      ${grupo('Tamanho do texto',escolha('texto','normal','Normal',c.texto!=='grande')+escolha('texto','grande','Grande',c.texto==='grande'))}</div></section>
+    <section class="grupo preferencias" id="aj-horarios"><h2>Horários</h2>
+      <div class="opt"><div class="tx"><div class="a">Intervalo de trabalho</div>
+        <div class="b">O Fio calcula seu tempo livre no horário de ${esc(cidadeFuso(fusoLocal()))}. Pendências adiadas para amanhã voltam às ${hhmm(retornoEm())}.</div></div>
+        ${grupo('Intervalo de trabalho',escolha('exp','dia','Dia inteiro',!personalizado)+escolha('exp','ajustar','Personalizar',personalizado))}</div>
+      ${personalizado?`<div class="opt"><div class="tx"><div class="a">Início e fim</div>
+        ${a>b?'<div class="b">O intervalo termina no dia seguinte.</div>':''}</div>
+        <div class="row"><select id="exp-de" aria-label="Início do intervalo">${horas(0,a,b)}</select> até <select id="exp-ate" aria-label="Fim do intervalo">${horas(1,b,a)}</select></div></div>`:''}
+      <div class="opt"><div class="tx"><div class="a">Segundo fuso</div><div class="b">Compare horários em Meu dia, ao criar tarefas e ao agendar mensagens.</div></div>
+        <select id="fuso-extra" aria-label="Segundo fuso">${opcoesFuso()}</select></div>
+    </section>`;
 }
 function ajustarPreferencias(mudancas){
   Object.assign(D.config,mudancas);

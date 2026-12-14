@@ -28,7 +28,8 @@ function abrirMenuAqui(itens, titulo){
   const M=$('#menu'), x=M.style.left, y=M.style.top;
   abrirMenu(document.body, itens, titulo);
   M.style.left=x; M.style.top=y;
-  const r=M.getBoundingClientRect(); if(r.bottom>innerHeight-8) M.style.top=Math.max(8, innerHeight-8-r.height)+'px';
+  const r=M.getBoundingClientRect();
+  posicionarPop(M,r.left,r.top);
 }
 
 // ======================================================================
@@ -43,7 +44,9 @@ function abrirBusca(q){
     Object.assign(BUSCA, {q, pagina:0, paginas:0, total:0, itens:[], carregando:true, erro:null, t:Date.now()});
     send({action:'buscar', q, pagina:1});
   }
-  const b=$('#bq'); if(b && b.value.trim()!==q) b.value=q;
+  const b=$('#bq');
+  if(b && b.value.trim()!==q) b.value=q;
+  if(!mesma && $('#bview')) $('#bview').scrollTop=0;
   if(UI.sel==='busca'){ renderMain(true); renderSide(); } else selecionar('busca');
 }
 function buscarMais(){
@@ -98,21 +101,23 @@ function linhaBusca(x, termos){
   const th = x.thread_ts && x.thread_ts!==x.ts ? x.thread_ts : null;
   const onde = x.tipo==='dm' ? 'mensagem direta' : label(x.label);
   const eu = x.user && x.user===meId();
-  return `<div class="lin bres" ${attrAlvo({channel:x.channel, thread:th, msg:x.ts})} title="Abrir a conversa nesta mensagem">
+  return `<button class="lin bres" ${attrAlvo({channel:x.channel, thread:th, msg:x.ts})} title="Abrir a conversa nesta mensagem">
     ${avatar(x.avatar, x.userName, '', null, eu?'':attrPessoa(x.user, x.userName, x.avatar))}
     <div class="tx"><div class="a"><b>${esc(eu?'Você':x.userName||'Alguém')}</b> <span class="muted">· ${esc(onde)}${th?' · numa thread':''}</span></div>
       <div class="bt">${realce(trechoBusca(x.text, termos), termos)}</div></div>
-    <div class="w"><span>${esc(quandoCurto(x.ts))}</span></div></div>`;
+    <div class="w"><span>${esc(quandoCurto(x.ts))}</span></div></button>`;
 }
 function renderBusca(M){
   // a caixa de busca da tela fica (não perde o que você está digitando quando o Fio atualiza)
   if(!$('#bres') || M.dataset.tela!=='busca'){
     M.dataset.tela='busca';
-    M.innerHTML=`<div class="head"><div class="av lg">${ICON.search}</div><div class="tx"><h1>Buscar nas mensagens</h1>
-        <div class="sub">Em todas as conversas que você vê no Slack, das mais novas para as mais antigas</div></div>
-        <button class="btn ghost sm" data-sel="">${ICON.home} Início</button></div>
-      <div class="home" id="bview"><div class="bbar"><label class="search">${ICON.search}<input id="bq" autocomplete="off" placeholder="O que você procura?"></label>
-        <button class="btn sm primary" data-x="buscar-ir">Buscar</button></div><div id="bres"></div></div>`;
+    M.innerHTML=`<div class="home" id="bview">
+      <div class="titulo-fila"><div><h2>Buscar no Slack</h2>
+        <p class="resumo-fila">Mensagens das suas conversas, da mais recente para a mais antiga.</p></div>
+        <button class="btn ghost sm" data-sel="">${ICON.home} Meu dia</button></div>
+      <div class="bbar"><label class="search">${ICON.search}<input id="bq" type="search" autocomplete="off" placeholder="Palavras da mensagem" aria-label="Buscar nas mensagens do Slack"></label>
+        <button class="btn primary" data-x="buscar-ir">Buscar</button></div>
+      <div id="bres"></div></div>`;
     $('#bq').value=BUSCA.q;
   }
   pintarBusca();
@@ -137,7 +142,7 @@ function pintarBusca(){
       :`<button class="btn sm" data-x="buscar-mais">Mostrar mais resultados</button>`}</div>`;
     else if(BUSCA.itens.length>8) h+=`<div class="bmais muted">Fim dos resultados.</div>`;
   }
-  R.innerHTML=h;
+  if(R._html!==h){ R.innerHTML=h; R._html=h; }
 }
 
 // ======================================================================
@@ -207,8 +212,8 @@ function pintarEscolha(reposicionar){
     <div class="row"><button class="btn sm primary" data-x="agp-ok"${aviso?' disabled':''}>${ICON.clock} ${c?.doClaude?'Revisei, agendar':'Agendar'}</button><button class="btn sm ghost" data-x="agp-voltar">Voltar</button></div></div>`;
   M.classList.add('on','largo');
   if(reposicionar){
-    if(p.direita) M.style.left=Math.max(8, Math.min(innerWidth-8, p.direita)-M.offsetWidth)+'px';
-    const r=M.getBoundingClientRect(); M.style.top=Math.max(8, Math.min(r.top, innerHeight-8-r.height))+'px';
+    const r=M.getBoundingClientRect();
+    posicionarPop(M,p.direita?p.direita-r.width:r.left,r.top);
   }
 }
 function agendarEnvio(onde, quando, origem){

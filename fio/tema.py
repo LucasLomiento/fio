@@ -7,28 +7,28 @@ import re
 
 ZED = (os.path.join(os.environ.get("APPDATA", ""), "Zed") if os.name == "nt" else os.path.expanduser("~/.config/zed"))
 PADRAO = {
-    "bg": "#000000", "fg": "#ffffff", "muted": "#7b7b7b", "accent": "#8d8d8d",
+    "bg": "#000000", "fg": "#ffffff", "muted": "#a6a6a6", "accent": "#dedede",
     "elem": "rgba(255,255,255,.055)", "elemHover": "rgba(255,255,255,.1)",
-    "sel": "#383838", "border": "rgba(255,255,255,.12)", "hair": "rgba(255,255,255,.07)",
+    "sel": "#262626", "border": "rgba(255,255,255,.12)", "hair": "rgba(255,255,255,.07)",
     # cores de estado, como no Crew: verde = em dia, creme = precisa de você
     "ok": "#99d399", "warn": "#e2deba", "err": "#e08a8a",
-    "elevated": "#090909", "bar": "rgba(9,9,9,.85)", "ghostHover": "rgba(255,255,255,.07)",
-    "uiFont": "IBM Plex Sans", "monoFont": "Lilex",
+    "elevated": "#090909", "bar": "#090909", "ghostHover": "rgba(255,255,255,.07)",
+    "uiFont": "Geist", "monoFont": "Geist Mono",
 }
 
 CLARO = {
-    "bg": "#fdfdfc", "fg": "#212325", "muted": "#606469", "accent": "#505459",
-    "elem": "rgba(24,28,32,.068)", "elemHover": "rgba(24,28,32,.115)",
-    "sel": "#d9dee3", "border": "rgba(24,28,32,.18)", "hair": "rgba(24,28,32,.125)",
-    "ok": "#28704f", "warn": "#885c14", "err": "#af3838", "bar": "#f4f5f4",
-    "elevated": "#ffffff", "ghostHover": "rgba(24,28,32,.049)", "esquema": "light",
+    "bg": "#fcfdfa", "fg": "#1e2826", "muted": "#586561", "accent": "#06675b",
+    "elem": "rgba(25,54,48,.056)", "elemHover": "rgba(25,54,48,.105)",
+    "sel": "#dcefe8", "border": "rgba(25,54,48,.20)", "hair": "rgba(25,54,48,.115)",
+    "ok": "#286947", "warn": "#8d530d", "err": "#b23130", "bar": "#f1f4f1",
+    "elevated": "#ffffff", "ghostHover": "rgba(25,54,48,.052)", "esquema": "light",
 }
 GRAFITE = {
-    "bg": "#292b2e", "fg": "#f5f6f7", "muted": "#bcc1c6", "accent": "#c6cbd1",
-    "elem": "rgba(245,248,250,.087)", "elemHover": "rgba(245,248,250,.14)",
-    "sel": "#50545a", "border": "rgba(245,248,250,.19)", "hair": "rgba(245,248,250,.12)",
-    "ok": "#9adebc", "warn": "#efce8e", "err": "#ffa3a3", "bar": "#232528",
-    "elevated": "#373a3f", "ghostHover": "rgba(245,248,250,.062)", "esquema": "dark",
+    "bg": "#1b2022", "fg": "#edf2f0", "muted": "#a4b1b0", "accent": "#82dcc5",
+    "elem": "rgba(229,244,239,.072)", "elemHover": "rgba(229,244,239,.13)",
+    "sel": "#253f3b", "border": "rgba(224,241,235,.19)", "hair": "rgba(224,241,235,.102)",
+    "ok": "#90d7ac", "warn": "#efbb79", "err": "#ff9690", "bar": "#15191b",
+    "elevated": "#242b2d", "ghostHover": "rgba(229,244,239,.06)", "esquema": "dark",
 }
 
 
@@ -73,7 +73,12 @@ def carregar(aparencia="claro") -> dict:
             s = theme.get("style", {})
             g = lambda k: s.get(k)
             if g("background"):
-                t["bg"] = _hex_to_css(g("background")) or t["bg"]
+                fundo = _hex_to_css(g("background"))
+                if fundo:
+                    # Um tema claro parcial precisa de cores de texto e avisos escuras.
+                    if _claro(fundo):
+                        t.update(CLARO)
+                    t["bg"] = fundo
             if g("text"):
                 t["fg"] = _sem_alfa(g("text")) or t["fg"]
             if g("text.muted"):
@@ -98,12 +103,15 @@ def carregar(aparencia="claro") -> dict:
     except Exception:
         pass
     if aparencia == "zed":
-        bg = t["bg"]
-        rgb = ([int(bg[i:i+2], 16) for i in (1, 3, 5)] if re.fullmatch(r"#[0-9a-fA-F]{6}", bg)
-               else [int(n) for n in re.findall(r"\d+", bg)[:3]])
-        t["esquema"] = "light" if sum(rgb) > 3 * 128 else "dark"
+        t["esquema"] = "light" if _claro(t["bg"]) else "dark"
         return t
     return {**t, **(GRAFITE if aparencia == "grafite" else CLARO)}
+
+
+def _claro(bg):
+    rgb = ([int(bg[i:i+2], 16) for i in (1, 3, 5)] if re.fullmatch(r"#[0-9a-fA-F]{6}", bg)
+           else [int(n) for n in re.findall(r"\d+", bg)[:3]])
+    return sum(rgb) > 3 * 128
 
 
 def _achar_tema(nome):

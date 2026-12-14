@@ -4,65 +4,82 @@
 <meta charset="utf-8">
 <title>Fio</title>
 <link rel="stylesheet" href="fio.css">
+<link rel="stylesheet" href="pendencias.css">
+<link rel="stylesheet" href="conversa.css">
+<link rel="stylesheet" href="pessoas.css">
+<link rel="stylesheet" href="preferencias.css">
 </head>
 <body>
 <div id="app">
-  <header id="top">
-    <div class="brand" id="brand"></div>
-    <div class="navs"><button class="tbtn icon" id="btn-voltar" data-act="voltar"></button><button class="tbtn icon" id="btn-avancar" data-act="avancar"></button></div>
-    <div class="team" id="team"></div>
-    <div class="spacer"></div>
-    <button class="tbtn" id="btn-follow" title="Escolher uma conversa para o Claude acompanhar"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>Acompanhar</button>
-    <button class="tbtn" id="btn-estilo" title="O seu jeito de escrever, aprendido das suas mensagens"></button>
-    <button class="tbtn icon" id="btn-refresh" title="Ler o Slack agora"><svg class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
-    <button class="tbtn icon" id="btn-ajustes" title="Ajustes e ajuda"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg></button>
-    <button class="tbtn icon" id="btn-painel" title="Mostrar ou esconder o painel da direita"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
-  </header>
-
-  <aside id="side">
-    <label class="search"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <input id="q" placeholder="Buscar no Fio e Slack" aria-label="Buscar no Fio e no Slack" autocomplete="off"><span class="x" title="Limpar">✕</span></label>
-    <div id="list"></div>
+  <aside id="side" aria-label="Navegação">
+    <header id="top">
+      <button class="brand" id="brand" data-sel="" aria-label="Fio, meu dia"></button>
+      <div class="navs">
+        <button class="tbtn icon" id="btn-voltar" data-act="voltar" aria-label="Voltar"></button>
+        <button class="tbtn icon" id="btn-avancar" data-act="avancar" aria-label="Avançar"></button>
+        <button class="tbtn icon" id="btn-painel" aria-controls="right" aria-label="Painel de detalhes"></button>
+      </div>
+    </header>
+    <div class="comandos">
+      <div class="search">
+        <svg class="ic" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="M16 16l4.5 4.5"/></svg>
+        <input id="q" type="search" placeholder="Buscar no Fio e Slack" aria-label="Buscar no Fio e no Slack" autocomplete="off">
+        <button class="x tbtn icon" aria-label="Limpar busca" title="Limpar busca"></button>
+      </div>
+      <button class="btn nova-tarefa" data-act="nova-tarefa">Nova tarefa</button>
+    </div>
+    <nav id="list" aria-label="Trabalho e conversas"></nav>
+    <div class="ferramentas">
+      <button class="tbtn" id="btn-estilo" title="Seu jeito de escrever"></button>
+      <button class="tbtn icon" id="btn-refresh" title="Ler o Slack agora" aria-label="Ler o Slack agora"></button>
+      <button class="tbtn icon" id="btn-ajustes" title="Ajustes e ajuda" aria-label="Ajustes e ajuda"></button>
+    </div>
   </aside>
-
   <main id="main"></main>
-
-  <aside id="right">
+  <aside id="right" aria-label="Detalhes">
     <div class="tabs" id="tabs"></div>
     <div id="rbody"></div>
   </aside>
-
-  <footer id="status"></footer>
+  <div class="rodape">
+    <button class="team" id="team"></button>
+    <footer id="status"></footer>
+  </div>
 </div>
 
-<div id="pal"><div class="pbox">
-  <div class="pin"><span id="pic" style="display:flex"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg></span>
-    <input id="pq" placeholder="Qual conversa o Claude deve acompanhar?" autocomplete="off"></div>
+<dialog id="pal" aria-labelledby="titulo-pal"><div class="pbox">
+  <div class="cab-editor"><h2 id="titulo-pal"></h2>
+    <button class="tbtn icon" id="fechar-pal" aria-label="Fechar"></button></div>
+  <div class="pin">
+    <svg class="ic" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="M16 16l4.5 4.5"/></svg>
+    <input id="pq" type="search" autocomplete="off" aria-controls="plist" autofocus>
+  </div>
   <div class="plist" id="plist"></div>
-  <div class="foot" id="pfoot">O Claude lê as novidades, resume e separa as suas tarefas. Também dá para colar o link de uma mensagem do Slack para acompanhar só aquela thread.</div>
-</div></div>
+  <div class="foot" id="pfoot"></div>
+</div></dialog>
 <div class="pop" id="menu"></div>
 <div class="pop" id="emo"></div>
 <div class="pop" id="men"></div>
 <div id="lb"></div>
 <div id="bv"></div>
-<div id="toast"></div>
+<div id="toast" role="status"></div>
 <div id="arrimg"></div>
 <dialog class="editor-fio" id="escolher-retorno" aria-labelledby="titulo-retorno">
   <div class="cab-editor"><h2 id="titulo-retorno">Adiar até</h2>
     <button class="tbtn icon" id="fechar-retorno" aria-label="Fechar"></button></div>
-  <p id="item-retorno"></p>
-  <div class="row datas-rapidas">
-    <button class="btn sm" data-dia="0">Hoje</button>
-    <button class="btn sm" data-dia="1">Amanhã</button>
-    <button class="btn sm" data-dia="segunda">Segunda</button>
+  <div class="corpo-editor">
+    <p id="item-retorno"></p>
+    <div class="row datas-rapidas" role="group" aria-label="Dia de retorno">
+      <button class="btn sm" data-dia="0">Hoje</button>
+      <button class="btn sm" data-dia="1">Amanhã</button>
+      <button class="btn sm" data-dia="segunda">Segunda</button>
+    </div>
+    <div class="campos-prazo">
+      <label>Dia de retorno<input type="date" id="retorno-data" required></label>
+      <label>Hora<input type="time" id="retorno-hora" required></label>
+    </div>
+    <p id="info-retorno" class="muted" aria-live="polite"></p>
+    <p id="prazo-retorno"></p>
   </div>
-  <div class="row campos-prazo">
-    <input type="date" id="retorno-data" required aria-label="Dia de retorno">
-    <input type="time" id="retorno-hora" required aria-label="Hora de retorno">
-  </div>
-  <p id="info-retorno" class="muted" aria-live="polite"></p>
-  <p id="prazo-retorno"></p>
   <div class="row rodape-editor">
     <button id="cancelar-retorno" class="btn ghost">Cancelar</button>
     <button id="confirmar-retorno" class="btn primary">Adiar</button>
@@ -72,31 +89,35 @@
 <dialog class="editor-fio" id="editor-tarefa" aria-labelledby="titulo-editor">
   <div class="cab-editor"><h2 id="titulo-editor">Nova tarefa</h2>
     <button class="tbtn icon" id="fechar-editor" aria-label="Fechar"></button></div>
-  <div id="fonte-tarefa"></div>
-  <label for="tarefa-texto">O que você precisa fazer?</label>
-  <textarea id="tarefa-texto" rows="2" maxlength="300" placeholder="Ex. Revisar o contrato da Aurora"></textarea>
-  <label for="tarefa-passo">Próximo passo <span>opcional</span></label>
-  <textarea id="tarefa-passo" rows="2" maxlength="1000" placeholder="Por onde começar ou de onde retomar"></textarea>
-  <label for="tarefa-data">Prazo <span>opcional</span></label>
-  <div class="row datas-rapidas">
-    <button class="btn sm" data-dia="0">Hoje</button>
-    <button class="btn sm" data-dia="1">Amanhã</button>
-    <button class="btn sm" data-dia="segunda">Segunda</button>
-    <button class="btn ghost sm" data-dia="">Sem prazo</button>
+  <div class="corpo-editor">
+    <div id="fonte-tarefa"></div>
+    <label for="tarefa-texto">O que você precisa fazer?</label>
+    <textarea id="tarefa-texto" rows="2" maxlength="300" placeholder="Ex. Revisar a proposta antes da reunião" autofocus></textarea>
+    <label for="tarefa-passo">Próximo passo <span>opcional</span></label>
+    <textarea id="tarefa-passo" rows="2" maxlength="1000" placeholder="Por onde começar ou de onde retomar"></textarea>
+    <label for="tarefa-data">Prazo <span>opcional</span></label>
+    <div class="row datas-rapidas" role="group" aria-label="Escolha rápida de prazo">
+      <button class="btn sm" data-dia="0">Hoje</button>
+      <button class="btn sm" data-dia="1">Amanhã</button>
+      <button class="btn sm" data-dia="segunda">Segunda</button>
+      <button class="btn sm" data-dia="">Sem prazo</button>
+    </div>
+    <div class="campos-prazo">
+      <label>Data de entrega<input type="date" id="tarefa-data"></label>
+      <label>Hora <span>opcional</span><input type="time" id="tarefa-hora"></label>
+    </div>
+    <div id="prazo-local" class="muted" aria-live="polite"></div>
+    <label class="opcao-foco"><input type="checkbox" id="tarefa-foco"> Incluir no Foco de hoje</label>
+    <p class="muted nota-editor">A tarefa fica só neste computador.</p>
   </div>
-  <div class="row campos-prazo">
-    <input type="date" id="tarefa-data" aria-label="Data de entrega">
-    <input type="time" id="tarefa-hora" aria-label="Horário de entrega, opcional">
-  </div>
-  <div id="prazo-local" class="muted"></div>
-  <label class="opcao-foco"><input type="checkbox" id="tarefa-foco"> Incluir no Foco de hoje</label>
-  <p class="muted">Só no seu Fio. A tarefa fica neste computador.</p>
-  <p id="erro-tarefa" role="alert"></p>
-  <div class="row rodape-editor">
-    <button id="excluir-tarefa" class="btn ghost sm">Excluir</button>
-    <span class="spacer"></span>
-    <button id="cancelar-tarefa" class="btn ghost">Cancelar</button>
-    <button id="salvar-tarefa" class="btn primary">Criar tarefa</button>
+  <div class="rodape-editor">
+    <p id="erro-tarefa" role="alert"></p>
+    <div class="row">
+      <button id="excluir-tarefa" class="btn ghost sm">Excluir</button>
+      <span class="spacer"></span>
+      <button id="cancelar-tarefa" class="btn ghost">Cancelar</button>
+      <button id="salvar-tarefa" class="btn primary">Criar tarefa</button>
+    </div>
   </div>
 </dialog>
 

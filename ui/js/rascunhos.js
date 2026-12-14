@@ -60,7 +60,8 @@ function resultadoRascunho(r){
 }
 function atualizarRascunhos(){
   renderSide();
-  if(UI.sel==='lista:rascunhos'||UI.sel==='dia') renderMain();
+  if(!UI.sel){ renderMain(); renderRight(); }
+  else if(UI.sel==='lista:rascunhos'||UI.sel==='dia') renderMain();
 }
 function limparTextoEnviado(c,revisao){
   const r=rascunhoDe(c);
@@ -110,29 +111,34 @@ function descartarRascunho(chave){
 }
 function renderRascunhos(M){
   const ras=listaRascunhos(), ags=listaAgendadas();
-  const secao=(nome,lista,linha)=>!lista.length?'':`<div class="rotulo-fio">${nome} <span>${lista.length}</span></div>${lista.map(linha).join('')}`;
-  const linha=(i,meta,acao)=>{
+  const secao=(nome,lista,linha)=>!lista.length?'':`<section>
+    <h3 class="rotulo-fio">${nome} <span>${lista.length}</span></h3>${lista.map(linha).join('')}</section>`;
+  const linha=(i,meta,acao,agendada=false)=>{
     const nome=(i.thread?'Thread em ':'')+i.nome;
+    const local=conversa(i.channel), tipo=local?.tipo||tipoDe(i.nome);
     return `<div class="linha-rascunho">
-      <button class="texto-fila" ${attrAlvo(i)} title="Abrir ${esc(nome)}"><b>${esc(nome)}</b>
-        <small>${esc(meta)}</small><span>${esc(curto(i.texto,220))}</span></button>${acao}</div>`;
+      <button class="texto-fila" ${attrAlvo(i)} title="${agendada?'Abrir conversa':'Continuar escrevendo'} · ${esc(nome)}">
+        ${avatar(local?.avatar,i.nome,'',tipo)}
+        <span class="info-rascunho"><b>${esc(nome)}</b>
+        <small class="${i.erro?'err':agendada?'agendada':''}">${agendada?ICON.clock:''}${esc(meta)}</small>
+        <span class="previa-rascunho">${esc(curto(i.texto,220))}</span></span></button>${acao}</div>`;
   };
-  const textos=secao('Rascunhos',ras,i=>{
-    const meta=[i.t?quandoCurto(i.t):'',i.claude?'Sugestão do Claude para revisar':'',
+  const textos=secao('Em edição',ras,i=>{
+    const meta=[i.t?'Editado '+quandoCurto(i.t):'',i.claude?'Sugestão do Claude para revisar':'',
       i.arquivos?i.arquivos+(i.arquivos===1?' anexo':' anexos')+' só nesta janela':'',
       i.erro?'Ainda não foi salvo':''].filter(Boolean).join(' · ');
-    const acao=i.ocupado||i.arquivos?'':`<button class="btn sm ghost" data-descartar="${esc(i.k)}">${armado('descartar:'+i.k)?'Confirmar descarte':'Descartar'}</button>`;
+    const acao=i.ocupado||i.arquivos?'':`<button class="btn sm ${armado('descartar:'+i.k)?'danger':'ghost'}" data-descartar="${esc(i.k)}">${armado('descartar:'+i.k)?'Confirmar descarte':'Descartar'}</button>`;
     return linha(i,meta,acao);
   });
   const agendadas=secao('Agendadas no Slack',ags,x=>{
     const i={channel:x.channel,thread:x.thread_ts,nome:nomeConversa(x.channel),texto:textoPlano(x.text)};
     const meta=[quandoFuturo(+x.post_at),compararHora(+x.post_at)].filter(Boolean).join(' / ');
-    return linha(i,meta,`<button class="btn sm ghost" data-x="desagendar" data-id="${esc(x.id)}" data-ch="${esc(x.channel)}"
-      ${!D.slack_ok||AGD.cancelando?'disabled':''}>${armado('desag:'+x.id)?'Confirmar cancelamento':'Cancelar envio'}</button>`);
+    return linha(i,meta,`<button class="btn sm ${armado('desag:'+x.id)?'danger':'ghost'}" data-x="desagendar" data-id="${esc(x.id)}" data-ch="${esc(x.channel)}"
+      ${!D.slack_ok||AGD.cancelando?'disabled':''}>${armado('desag:'+x.id)?'Confirmar cancelamento':'Cancelar envio'}</button>`,true);
   });
-  manterRolagem(M,()=>{M.innerHTML=`<div class="home"><div class="titulo-fila"><h2>Rascunhos e agendadas</h2></div>
-    ${textos?'<p class="muted">Os rascunhos ficam neste computador. Clique em um texto para continuar escrevendo.</p>':''}
+  manterRolagem(M,()=>{M.innerHTML=`<div class="home rascunhos"><div class="titulo-fila"><div><h2>Rascunhos e agendadas</h2>
+    ${textos?'<p class="resumo-fila">Os rascunhos ficam neste computador. Abra uma conversa para continuar escrevendo.</p>':''}</div></div>
     ${textos}${agendadas}
-    ${agendadas&&!D.slack_ok?'<p class="muted">Horários da última sincronização. Reconecte o Slack para confirmar ou cancelar um envio.</p>':''}
-    ${!textos&&!agendadas?'<div class="sem-itens">Nenhuma mensagem por enviar. <button class="btn sm ghost" data-sel="lista:agora">Ver Agora</button></div>':''}</div>`;});
+    ${agendadas&&!D.slack_ok?'<p class="nota-lista">Horários da última sincronização. Reconecte o Slack para confirmar ou cancelar um envio.</p>':''}
+    ${!textos&&!agendadas?'<div class="sem-itens"><strong>Nenhuma mensagem por enviar</strong><span>Se você sair de uma conversa enquanto escreve, o rascunho fica aqui.</span><button class="btn" data-sel="lista:agora">Ver pendências</button></div>':''}</div>`;});
 }

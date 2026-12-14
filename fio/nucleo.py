@@ -395,7 +395,7 @@ class Nucleo:
         elif a == "entrar_claude":
             self._entrar_claude()
         elif a == "lembrar":
-            self._lembrar(msg.get("texto", ""), msg.get("prazo"))
+            _bg(lambda: self._na_ui(self._resultado, self._lembrar(msg.get("texto", ""), msg.get("prazo"))))
         # ---- atualizações (Ajustes > Atualizações; só no Fio.exe instalado) ----
         elif a == "atualizacao_procurar":
             if atualizacao.disponivel():
@@ -571,17 +571,16 @@ class Nucleo:
             pass
 
     def _lembrar(self, texto, prazo):
-        if not prazo:
-            return
+        resultado = {"acao": "lembrar", "ok": False}
         try:
-            if "T" in prazo:
-                d, h = prazo.split("T"); h = h[:5]
-            else:
-                d, h = prazo, "09:00"
-            subprocess.Popen(["lembrete", "add", d, h, texto],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except Exception:
-            pass
+            instante = dt.datetime.strptime(prazo, "%Y-%m-%dT%H:%M")
+            if instante <= dt.datetime.now():
+                return {**resultado, "error": "Escolha um horário futuro para o lembrete."}
+            subprocess.run(["lembrete", "add", instante.date().isoformat(), instante.strftime("%H:%M"), texto],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=True)
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+            return {**resultado, "error": "Não foi possível confirmar o lembrete. Confira o sino da barra."}
+        return {"acao": "lembrar", "ok": True}
 
     def _pedir_seguir(self, channel, ts=None, thread_ts=None, nome=None, silencioso=False):
         # a ponte descobre se é thread, dá nome e analisa no próximo ciclo (adiantado)

@@ -1,10 +1,13 @@
 "use strict";
 // Um item corresponde a uma ação. Responder e entregar podem vir da mesma mensagem
 // e têm chaves independentes: responder não dá baixa na entrega.
-const FILTROS = {agora:'Tudo', precisa:'Responder', tarefas:'Tarefas', prometeu:'Prometi', outros:'Esperando'};
-const TIPOS = {precisa:'Precisa de você', tarefas:'Tarefa', prometeu:'Você prometeu', outros:'Esperando dos outros'};
+const FILTROS = {agora:'Tudo', precisa:'Responder', tarefas:'Tarefas', prometeu:'Prometi', outros:'Aguardando'};
+const TIPOS = {precisa:'Pedido de resposta', tarefas:'Tarefa', prometeu:'Compromisso', outros:'Aguardando retorno'};
 function naFila(sel){ return !!sel && sel.startsWith('lista:') && Object.hasOwn(FILTROS,sel.slice(6)); }
-function forma(tipo){ return `<span class="forma ${tipo}" title="${TIPOS[tipo]}" aria-label="${TIPOS[tipo]}"></span>`; }
+function forma(tipo){
+  const icone={precisa:ICON.thread,tarefas:ICON.listaAberta,prometeu:ICON.diamond,outros:ICON.hourglass}[tipo];
+  return `<span class="forma ${tipo}" title="${TIPOS[tipo]}" aria-label="${TIPOS[tipo]}">${icone}</span>`;
+}
 function dadosOrigem(i, c){
   if(i.origem) return i.origem;
   if(i.p) return {ts:i.p.ts, texto:i.p.mensagem||i.texto, de:'Você'};
@@ -39,7 +42,7 @@ function itemFila(tipo, i){
     const topico=(i.titulo||texto).match(/^\[([^\]]{3,100})\]/)?.[1];
     const tituloFila=topico||curto(texto,145);
     const marca=cobrou(i);
-    const contexto=[onde,marca+(alvo.thread?' na thread':'')].filter(Boolean).join(' · ');
+    const contexto=[i.x.tipo==='dm'?'Mensagem direta':onde,marca+(alvo.thread?' na thread':'')].filter(Boolean).join(' · ');
     const recente=i.x.marcacoes?.length>1?'última menção '+quandoCurto(i.x.marcacoes.at(-1).ts):'';
     const meta=[quem,contexto,recente].filter(Boolean).join(' · ');
     return {...i,tipo,alvo,c,o,quem,onde,meta,contexto,texto,tituloFila,topico,pi,rotulo:espera(i.desde),grupo:pi.grupo};
@@ -47,10 +50,10 @@ function itemFila(tipo, i){
   const assunto=i.titulo||c?.analise?.titulo||c?.titulo;
   let origem=tipo==='precisa'?'de '+quem:esperando?(quem?'com '+quem:''):o?.de?origemTxt(i):'';
   if(tipo==='prometeu') origem=[quem?'para '+quem:'você prometeu',quandoCurto(o?.ts)].filter(Boolean).join(' · ');
-  const meta=[onde+(assunto && assunto!==onde?' › '+assunto:''), origem, i.bloqueante?'bloqueante':'', cobrou(i)].filter(Boolean).join(' · ');
+  const meta=[onde,origem,i.bloqueante?'bloqueante':'',cobrou(i)].filter(Boolean).join(' · ');
   let prazo=pi.txt || (i.desde && (i.kind!=='ag'||i.temDesde)?espera(i.desde):'sem prazo');
   if(i.ck) prazo=estadoCobranca(i);
-  return {...i,tipo,alvo,c,o,quem,onde,meta,texto,pi,rotulo:prazo,grupo:i.avisado?'Hora de conferir':esperando?TIPOS.outros:pi.grupo};
+  return {...i,tipo,alvo,c,o,quem,onde,meta,assunto,texto,pi,rotulo:prazo,grupo:i.avisado?'Hora de conferir':esperando?TIPOS.outros:pi.grupo};
 }
 function filaAgora(){
   const juntar=(tipo,itens)=>itens.map(i=>itemFila(tipo,i));
@@ -86,7 +89,7 @@ function combinarBusca(busca, texto){
 function campoFiltro(id,rotulo,valor){
   return `<label class="filtrar">${ICON.search}<input id="${id}" type="search" autocomplete="off" placeholder="${rotulo}" aria-label="${rotulo}" value="${esc(valor)}"></label>`;
 }
-// Evita perder a digitação ou repetir uma transição quando a ponte manda o mesmo estado.
+// Uma sincronização sem mudanças preserva a seleção e a digitação.
 function atualizarCentro(M,html,id){
   const campo=M.querySelector('#'+id);
   if(M._html===html && campo) return;
@@ -94,35 +97,64 @@ function atualizarCentro(M,html,id){
   manterRolagem(M,()=>{ M.innerHTML=html; M._html=html; });
   restaurar?.($('#'+id));
 }
-function linkFila(i){
-  return `<button class="atalho-fila" data-ir-item="${esc(i.key)}">${forma(i.tipo)}<span>${esc(i.tituloFila||i.texto)}</span><span class="quando ${i.pi.cls}">${esc(i.rotulo)}</span></button>`;
+function contextoPedido(i){
+  if(!['precisa','outros'].includes(i.tipo)) return '';
+  const direta=i.x?.tipo==='dm' || i.onde?.startsWith('@');
+  return direta?i.quem||i.onde:[i.quem,i.onde].filter(Boolean).join(' · ');
+}
+function linkFila(i,grupo=''){
+  const contexto=contextoPedido(i);
+  let quando=i.rotulo;
+  if(grupo==='Atrasadas') quando=quando.replace(/^atrasada · /,'');
+  if(grupo==='Hoje') quando=quando==='hoje'?'':quando.replace(/^hoje /,'');
+  if(grupo==='Sem prazo' && quando==='sem prazo') quando='';
+  return `<button class="atalho-fila" data-ir-item="${esc(i.key)}">${forma(i.tipo)}
+    <span>${esc(i.tituloFila||i.texto)}${contexto?`<small>${esc(contexto)}</small>`:''}</span>
+    ${quando?`<span class="quando ${i.pi.cls}">${esc(quando)}</span>`:''}</button>`;
 }
 function irItem(key){
-  selecionar('lista:agora',{buscaFila:'',itemAgora:key,expandido:compacta()||!UI.painel?key:null});
+  if(naFila(UI.sel) && linhaAtual(key)){
+    if(UI.itemAgora!==key || (filaInterna() && UI.expandido!==key)) escolherItem(key);
+  }else selecionar('lista:agora',{buscaFila:'',itemAgora:key,expandido:compacta()||!UI.painel?key:null});
+  revelarItem(key);
+}
+function revelarItem(key){
   const el=linhaAtual(key);
-  if(el) el.scrollIntoView({block:'nearest'});
+  if(!el) return;
+  const home=el.closest('.home');
+  const livre=home.clientHeight-parseFloat(getComputedStyle(home).scrollPaddingTop);
+  el.scrollIntoView({block:el.offsetHeight>livre?'start':'nearest'});
 }
 function semAssunto(texto,topico){
   return topico && texto.startsWith('['+topico+']') ? texto.slice(topico.length+2).replace(/^:?\s*/,'') : texto;
+}
+function mensagemOrigem(alvo,de,foto,ts,corpo,rotulo=''){
+  return `<button class="origem-fila" ${attrAlvo(alvo)} title="Ir até esta mensagem">
+    ${avatar(foto,de,'sm')}<span><span class="autor-fila"><b>${esc(de)}</b>
+    <time>${esc(quandoCurto(ts))}</time>${rotulo}${ICON.ext}</span>
+    <span class="citacao-fila">${esc(corpo)}</span></span></button>`;
+}
+function acoesPedido(i){
+  return `<div class="row acoes-fila">
+    <button class="btn primary" data-it="abrir">${ICON.thread}${i.alvo.thread?'Responder na thread':'Responder'}</button>
+    ${botaoTarefaDoPedido(i)}
+  </div><div class="row opcoes-fila">
+    <button class="btn ghost sm" data-it="adiar">${ICON.clock} Adiar</button>${botaoFoco(i)}
+    <button class="btn ghost sm" data-it="concluir" title="Tirar da fila sem responder nem concluir a tarefa vinculada">${ICON.x} Dispensar</button></div>`;
 }
 function detalheResposta(i,inline){
   const ms=i.x.marcacoes?.length?i.x.marcacoes:[{ts:i.o.ts,userName:i.de,avatar:i.avatar,text:i.texto}];
   const texto=ms.slice().reverse().map((m,pos)=>{
     const de=m.userName||i.de;
-    const alvo={...i.alvo,msg:m.ts};
     const corpo=String(m.text||'').split('\n').map(textoPlano).join('\n').trim();
-    return `<button class="origem-fila" ${attrAlvo(alvo)} title="Ir até esta mensagem">
-      ${avatar(m.avatar,de,'sm')}<span><b>${esc(de)}</b> <time class="quando">${esc(quandoCurto(m.ts))}</time>
-      ${!pos && ms.length>1?'<span class="muted"> · mais recente</span>':''}
-      <span class="citacao-fila">${esc(semAssunto(corpo,i.topico)||corpo)}</span></span></button>`;
+    return mensagemOrigem({...i.alvo,msg:m.ts},de,m.avatar,m.ts,semAssunto(corpo,i.topico)||corpo,
+      !pos && ms.length>1?'<small>Mais recente</small>':'');
   }).join('');
   const titulo=i.topico||'Responder a '+i.de;
   return `<div class="det-fila resposta-fila${inline?' interno':''}" data-item="${esc(i.key)}">
-    ${inline?'':`<h2>${esc(titulo)}</h2><div class="info-fila">${esc(i.contexto)}</div>`}
-    <div class="row"><button class="btn primary" data-it="abrir">${i.alvo.thread?'Responder na thread':'Responder'}</button>
-    <button class="btn" data-it="concluir">${ICON.check} Já resolvi</button><button class="btn ghost" data-it="adiar">Adiar</button></div>
-    <div class="row opcoes-fila">${botaoTarefaDoPedido(i)}${botaoFoco(i)}</div>
-    ${texto}</div>`;
+    ${inline?'':`<h2>${esc(titulo)}</h2><div class="info-fila">${esc(i.contexto)} · ${esc(i.rotulo)}</div>`}
+    ${acoesPedido(i)}
+    <div class="sub-fila">${ms.length>1?'Menções na thread':'Mensagem de origem'}</div>${texto}</div>`;
 }
 function detalheFila(i,inline=false){
   if(!i) return '';
@@ -149,39 +181,51 @@ function detalheFila(i,inline=false){
   }
   else if(i.tipo==='precisa') passo('Falta sua resposta',i.rotulo);
   else passo(pi.cls==='late'?'Prazo vencido':i.prazo?'Entregar':'Em aberto',i.rotulo,pi.cls==='late'?'err':pi.cls==='today'?'warn':'');
-  const msg=o?.texto?`<div class="sub-fila">A mensagem</div><button class="origem-fila" ${attrAlvo(i.alvo)} title="Ir até a mensagem">
-    ${avatar(foto,de,'sm')}<span><b>${esc(de)}</b> <span class="muted">${esc(quandoCurto(o.ts))}</span><span class="citacao-fila">${esc(textoPlano(o.texto))}</span></span></button>`:'';
-  const relacionadas=inline?[]:filaVisivel.filter(x=>x.key!==i.key && x.alvo.channel===i.alvo.channel &&
+  const msg=o?.texto?`<div class="sub-fila">Mensagem de origem</div>${mensagemOrigem(i.alvo,de,foto,o.ts,textoPlano(o.texto))}`:'';
+  const relacionadas=filaCompleta.filter(x=>x.key!==i.key && x.alvo.channel===i.alvo.channel &&
     (i.alvo.thread||null)===(x.alvo.thread||null) && x.alvo.msg && x.alvo.msg===i.alvo.msg);
-  const fim=i.kind==='cobrar'?(i.avisado?'Tirar da lista':'Cancelar lembrete'):i.tipo==='outros'?'Já recebi':i.tipo==='precisa'?'Já resolvi':'Feita';
+  const pedido=relacionadas.find(x=>x.tipo==='precisa'), outras=relacionadas.filter(x=>x!==pedido);
+  const falta=pedido?`<button class="pedido-vinculado" data-ir-item="${esc(pedido.key)}">${ICON.thread}
+    <span>Falta responder${pedido.quem?' a '+esc(pedido.quem):''}</span><b>Ver pedido ${ICON.avancar}</b></button>`:'';
+  const fim=i.kind==='cobrar'?(i.avisado?'Tirar da lista':'Cancelar lembrete'):i.tipo==='outros'?'Já recebi':
+    i.tipo==='prometeu'?'Marcar como entregue':'Concluir';
+  const abrir=i.alvo.channel?`<button class="btn ghost sm" data-it="abrir" title="${i.alvo.thread?'Abrir thread':'Abrir conversa'}">${ICON.ext} ${i.alvo.thread?'Thread':'Conversa'}</button>`:'';
+  const acoes=i.tipo==='precisa'?acoesPedido(i):`<div class="row acoes-fila">
+    <button class="btn ${i.kind==='cobrar'?'':'primary'}" data-it="concluir">${ICON.check} ${fim}</button>
+    ${pessoal?`<button class="btn" data-it="editar-tarefa">${ICON.pen} Editar</button>`:''}
+    ${i.ck?'':`<button class="btn" data-it="adiar">${ICON.clock} Adiar</button>`}
+    ${i.tipo==='outros' && i.alvo.msg && (i.ck||i.kind==='ao'||o?.de==='Você')?`
+      <button class="btn" data-it="conferir">${ICON.clock} ${i.ck?'Mudar lembrete':'Lembrar se ninguém responder'}</button>
+      ${i.ck&&i.kind!=='cobrar'?'<button class="btn ghost sm" data-it="tirar-lembrete">Cancelar lembrete</button>':''}`:''}
+    </div><div class="row opcoes-fila">${botaoFoco(i)}${abrir}
+    ${lembrete?`<button class="btn ghost sm" data-lembrar="${esc(i.key)}" title="Lembrar no sino da barra">${ICON.sino} Lembrar</button>`:''}</div>`;
   return `<div class="det-fila${inline?' interno':''}" data-item="${esc(i.key)}">
-    ${inline?'':`<h2>${esc(i.texto)}</h2><div class="info-fila"><span class="quando ${pi.cls}">${esc(i.rotulo)}</span><span>${esc(i.meta)}</span></div>`}
-    <div class="det-col">${i.passo||resumo||msg?`<div>${i.passo?`<div class="sub-fila">Próximo passo</div><div class="passo-pessoal">${esc(i.passo)}</div>`:''}
-    ${resumo?`<div class="sub-fila">O que o Claude entendeu</div><div>${esc(resumo)}</div>`:''}${msg}</div>`:''}
-    <div><div class="sub-fila">Até aqui</div>${etapas.join('')}</div></div>
-    <div class="row">${i.alvo.channel?`<button class="btn primary" data-it="abrir">${i.tipo==='precisa'?'Responder':'Abrir a conversa'}</button>`:''}
-    ${pessoal?`<button class="btn${i.alvo.channel?'':' primary'}" data-it="editar-tarefa">${ICON.pen} Editar</button>`:''}
-    ${inline && UI.sel==='lista:tarefas'?'':`<button class="btn" data-it="concluir">${ICON.check} ${fim}</button>`}
-    ${i.ck?'':`<button class="btn ghost" data-it="adiar">Adiar</button>`}
-    ${lembrete?`<button class="btn ghost" data-lembrar="${esc(i.key)}">Lembrar no sino</button>`:''}</div>
-    ${i.tipo==='outros' && i.alvo.msg && (i.ck||i.kind==='ao'||o?.de==='Você'||ehEu(o?.de))?`
-      <div class="row opcoes-fila"><button class="btn sm ghost" data-it="conferir">${ICON.clock} ${i.ck?'Mudar lembrete':'Lembrar se ninguém responder'}</button>
-      ${i.ck&&i.kind!=='cobrar'?'<button class="btn ghost sm" data-it="tirar-lembrete">Cancelar lembrete</button>':''}</div>`:''}
-    ${i.tipo==='outros'?'':`<div class="row opcoes-fila">${i.tipo==='precisa'?botaoTarefaDoPedido(i):''}${botaoFoco(i)}</div>`}
-    ${relacionadas.length?'<div class="sub-fila">Da mesma mensagem</div>'+relacionadas.map(linkFila).join(''):''}</div>`;
+    ${inline?'':`<h2>${esc(i.texto)}</h2><div class="info-fila">
+      <span class="quando ${pi.cls}">${i.prazo?ICON.cal:ICON.clock}${esc(i.rotulo)}</span>
+      <span>${esc(i.meta)}</span></div>`}
+    ${acoes}${falta}
+    <div class="det-col"><div>${i.passo?`<div class="sub-fila">Próximo passo</div><div class="passo-pessoal">${esc(i.passo)}</div>`:''}
+    ${msg}
+    ${resumo?`<div class="sub-fila">Resumo da conversa</div><div>${esc(resumo)}</div>`:''}</div>
+    <div class="etapas-fila"><div class="sub-fila">Histórico</div>${etapas.join('')}</div></div>
+    ${outras.length?'<div class="sub-fila">Da mesma mensagem</div>'+outras.map(x=>linkFila(x)).join(''):''}</div>`;
 }
-function filaInterna(){ return UI.sel==='lista:tarefas'||!painelVisivel(); }
+function filaInterna(){ return !painelVisivel(); }
 function linhaFila(i){
   const k=registrar(({precisa:'precisa',tarefas:'tarefa',prometeu:'promessa',outros:i.kind==='cobrar'?'cobrar':'outro'})[i.tipo],i);
-  const tarefa=UI.sel==='lista:tarefas', interna=filaInterna(), ativa=interna?UI.expandido===k:UI.itemAgora===k;
-  const marca=tarefa?`<button class="marcar-fila" data-it="concluir" aria-label="Marcar como feita" title="Marcar como feita">${ICON.check}</button>`:forma(i.tipo);
+  const tarefa=i.tipo==='tarefas', interna=filaInterna(), ativa=interna?UI.expandido===k:UI.itemAgora===k;
+  const marca=tarefa?`<button class="marcar-fila" data-it="concluir" aria-label="Concluir ${esc(i.texto)}" title="Marcar como feita">${ICON.check}</button>`:forma(i.tipo);
+  const prazo=i.pi.cls==='late'?i.rotulo.replace(/^atrasada · /,''):i.rotulo;
+  const foco=i.prioridade?`<span class="foco-marca" title="Foco de hoje">${ICON.flag}</span>`:'';
   const arr=i.x?.de_id?attrPessoa(i.x.de_id,i.de,i.avatar):'';
   return `<div class="item-fila${ativa?' ativa':''}" data-item="${esc(k)}">
     <div class="linha-fila" data-it="escolher">${marca}<button class="texto-fila" ${arr} ${interna?`aria-expanded="${ativa}"`:`aria-pressed="${ativa}"`}>
-    <span>${esc(i.tituloFila||i.texto)}</span>${i.topico?`<span class="previa-fila">${esc(semAssunto(i.texto,i.topico))}</span>`:''}<small>${esc(i.meta)}</small></button><span class="quando ${i.pi.cls}">${esc(i.rotulo)}</span></div>
+    <span>${esc(i.tituloFila||i.texto)}</span>${i.topico?`<span class="previa-fila">${esc(semAssunto(i.texto,i.topico))}</span>`:''}<small>${esc(i.meta)}</small></button>
+    <span class="prazo-fila">${foco}<span class="quando ${i.pi.cls}" title="${esc(i.rotulo)}">
+      ${i.pi.cls==='late'?'<span class="vencido">Vencida</span>':''}${esc(prazo)}</span></span></div>
     ${interna?`<div class="abre-fila" ${ativa?'':'inert'}><div>${ativa?detalheFila(i,true):''}</div></div>`:''}</div>`;
 }
-let filaVisivel=[], saindo=null;
+let filaCompleta=[], filaVisivel=[], saindo=null;
 function linhaAtual(k){ return $$('.item-fila').find(el=>el.dataset.item===k); }
 function escolherItem(k){
   const el=linhaAtual(k);
@@ -196,18 +240,13 @@ function escolherItem(k){
     const bloco=$('.abre-fila',linha);
     if(bloco){
       bloco.inert=!ativa;
-      if(ativa){ bloco.firstElementChild.innerHTML=detalheFila(ITENS[k].item,true); bloco.offsetHeight; }
+      bloco.firstElementChild.innerHTML=ativa?detalheFila(ITENS[k].item,true):'';
     }
     linha.classList.toggle('ativa',ativa);
   }
   $('#main')._html=null;
   if(!interna) renderRight();
-  else if(UI.expandido) setTimeout(()=>{
-    if(el.isConnected && UI.expandido===k){
-      const home=el.closest('.home');
-      el.scrollIntoView({block:el.offsetHeight>home.clientHeight?'start':'nearest'});
-    }
-  },410);
+  else if(UI.expandido) revelarItem(k);
 }
 function concluirItem(k,it){
   const el=linhaAtual(k);
@@ -225,18 +264,19 @@ function concluirItem(k,it){
   if(it.item.kind==='cobrar') descobrar(it.item.ck);
   else{
     if(cb) descobrar(it.item.ck,true);
-    resolver(it.item.ok||k,tituloItem(it),it.tipo==='tarefa'?'Tarefa feita':null,cb);
+    resolver(it.item.ok||k,tituloItem(it),it.tipo==='tarefa'?'Tarefa concluída':it.tipo==='precisa'?'Pedido dispensado':null,cb);
   }
   const fim=()=>{
     if(saindo!==el) return;
     saindo=null;
     if(naFila(UI.sel)){ renderMain(); renderRight(); }
   };
-  if(matchMedia('(prefers-reduced-motion: reduce)').matches) fim();
-  else setTimeout(fim,650);
+  const saida=el.getAnimations?.().find(a=>a.animationName==='sair-fila');
+  if(saida) saida.finished.then(fim,fim);
+  else fim();
 }
 function correspondeItem(i,q){
-  return combinarBusca(q,[i.texto,i.passo,i.meta,i.quem,i.o?.texto,i.rotulo,i.topico,
+  return combinarBusca(q,[i.texto,i.passo,i.meta,i.assunto,i.quem,i.o?.texto,i.rotulo,i.topico,
     i.x?.marcacoes?.map(m=>m.userName+' '+m.text).join(' ')].join(' '));
 }
 function tarefasConcluidas(q){
@@ -255,10 +295,47 @@ function concluidasFila(){
       <button class="btn ghost sm" data-desfazer="${esc(t.key)}">Reabrir</button></div>`).join(''):''}
   </section>`;
 }
+// O agrupamento também define a ordem de seleção ao dar baixa em uma pendência.
+function organizarFila(el){
+  const opcao=(t,conversas)=>({t,ic:conversas?ICON.thread:ICON.cal,cls:UI.porConversa===conversas?'cur':'',fn:()=>{
+    UI.porConversa=conversas;
+    localStorage.setItem('fio.porConversa',conversas?'1':'0');
+    renderMain(); renderRight();
+    revelarItem(UI.itemAgora);
+  }});
+  abrirMenu(el,[opcao('Por prazo',false),opcao('Por conversa',true)],'Agrupar pendências');
+  $('#menu .cur')?.focus();
+}
+function gruposFila(itens,filtro){
+  const grupos=new Map(), inicio=hoje0();
+  for(const i of itens){
+    if(filtro!=='agora' && i.tipo!==filtro) continue;
+    let grupo=i.grupo;
+    if(UI.porConversa) grupo=i.alvo.channel?(i.onde==='mensagem direta'?nomeConversa(i.alvo.channel):i.onde):'Tarefas pessoais';
+    else if(filtro==='precisa' && !i.prioridade && i.desde>0) grupo=i.desde<inicio?'Desde ontem ou antes':'Pedidos de hoje';
+    const chave=UI.porConversa?i.alvo.channel||'pessoais':grupo;
+    if(!grupos.has(chave)) grupos.set(chave,{nome:grupo,itens:[]});
+    grupos.get(chave).itens.push(i);
+  }
+  return [...grupos.values()];
+}
+function filaVazia(filtro){
+  const busca=!!UI.buscaFila, adiados=adiadosTodos().length;
+  const vazio={precisa:'Nenhum pedido de resposta',tarefas:'Nenhuma tarefa em aberto',
+    prometeu:'Nenhum compromisso em aberto',outros:'Nenhum retorno pendente',agora:D.slack_ok?'Tudo em dia':'Nenhuma pendência salva'};
+  const titulo=busca?'Nenhum resultado neste filtro':vazio[filtro];
+  const voltar='<button class="btn" data-sel="lista:agora">Ver todas as pendências</button>';
+  const limpar='<button class="btn" data-act="limpar-fila">Limpar busca</button>';
+  const acao=busca?limpar:filtro==='tarefas'||filtro==='agora'?botaoNovaTarefa():voltar;
+  const adiado=!busca && adiados?`<button class="btn ghost" data-sel="lista:adiados">Ver adiados (${adiados})</button>`:'';
+  return `<div class="sem-itens"><strong>${titulo}</strong><div class="row">${acao}${adiado}</div></div>`;
+}
 function renderAgora(M){
-  const filtro=UI.sel.slice(6), fila=filaAgora();
-  const itens=fila.filter(i=>!UI.buscaFila||correspondeItem(i,UI.buscaFila));
-  filaVisivel=itens.filter(i=>filtro==='agora'||i.tipo===filtro);
+  const filtro=UI.sel.slice(6);
+  filaCompleta=filaAgora();
+  const itens=filaCompleta.filter(i=>!UI.buscaFila||correspondeItem(i,UI.buscaFila));
+  const grupos=gruposFila(itens,filtro);
+  filaVisivel=grupos.flatMap(g=>g.itens);
   if(!filaVisivel.some(i=>i.key===UI.itemAgora)) UI.itemAgora=filaVisivel[0]?.key||null;
   if(!filaVisivel.some(i=>i.key===UI.expandido)) UI.expandido=null;
   if(saindo?.isConnected && M.dataset.tela===UI.sel && !filaVisivel.some(i=>i.key===saindo.dataset.item)) return;
@@ -267,19 +344,22 @@ function renderAgora(M){
     const n=id==='agora'?itens.length:itens.filter(x=>x.tipo===id).length;
     return `<button data-sel="lista:${id}" aria-pressed="${id===filtro}">${txt} <span>${n}</span></button>`;
   }).join('');
-  let h=`<div class="home agora">${avisoConexao()}<div class="titulo-fila"><h2>Agora</h2><span class="muted">${resumoFila(fila)}</span>${botaoNovaTarefa()}${campoFiltro('busca-fila','Filtrar pendências',UI.buscaFila)}</div>
-    <div class="filtros">${filtros}</div>`;
-  const grupos=new Map();
-  const inicio=hoje0();
-  for(const i of filaVisivel){
-    const grupo=filtro==='precisa' && !i.prioridade && i.desde>0?
-      (i.desde<inicio?'Desde ontem ou antes':'Pedidos de hoje'):i.grupo;
-    if(!grupos.has(grupo)) grupos.set(grupo,[]);
-    grupos.get(grupo).push(i);
+  const aguardando=itens.filter(i=>i.tipo==='outros').length;
+  const resumo=`${itens.length-aguardando} com você · ${aguardando} aguardando`;
+  const ordem=UI.porConversa?'Conversa':'Prazo';
+  let h=`<div class="home agora">${avisoConexao()}<header class="cab-fila">
+    <div class="titulo-fila"><div><h2>Pendências</h2><p class="resumo-fila">${resumo}</p></div>
+      <div class="controles-fila">${campoFiltro('busca-fila','Filtrar lista',UI.buscaFila)}
+        <button class="btn agrupar" data-act="agrupar-fila" title="Agrupar por prazo ou conversa" aria-label="Agrupar pendências. Ordem atual por ${ordem.toLowerCase()}">
+          ${UI.porConversa?ICON.thread:ICON.list}<span>${ordem}</span>${ICON.chev}</button>
+      </div>
+    </div>
+    <div class="filtros" role="group" aria-label="Tipo de pendência">${filtros}</div></header>`;
+  for(const {nome,itens:linhas} of grupos){
+    const destaque=nome==='Foco de hoje'?ICON.flag:'';
+    h+=`<section class="grupo-fila"><h3 class="rotulo-fio">${destaque}${esc(nome)} <span>${linhas.length}</span></h3>${linhas.map(linhaFila).join('')}</section>`;
   }
-  for(const [nome,grupo] of grupos) h+=`<div class="rotulo-fio">${nome==='Foco de hoje'?ICON.flag:''}${nome} <span>${grupo.length}</span></div>${grupo.map(linhaFila).join('')}`;
   const concluidas=filtro==='tarefas'?concluidasFila():'';
-  if(!filaVisivel.length && !concluidas) h+=`<div class="sem-itens">${UI.buscaFila?'Nenhuma pendência corresponde à busca.':filtro==='agora'?'Você está em dia.':'Nada neste filtro.'}
-    ${UI.buscaFila||filtro!=='agora'?'<button class="btn ghost" data-act="limpar-fila">Ver tudo</button>':'<button class="btn ghost" data-act="pal">Acompanhar uma conversa</button>'}</div>`;
+  if(!filaVisivel.length && !concluidas) h+=filaVazia(filtro);
   atualizarCentro(M,h+concluidas+'</div>','busca-fila');
 }

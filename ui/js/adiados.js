@@ -31,11 +31,19 @@ function riscoAdiamento(i,ate){
   const p=i.pi||prazoInfo(i.prazo);
   return !!i.prazo && p.cls!=='late' && ate*1000>=p.ord;
 }
+function antesDoPrazo(i){
+  if(!i.prazo?.includes('T')) return;
+  const prazo=Date.parse(i.prazo)/1000;
+  const min=[30,10,5,1].find(n=>prazo-(n*60)>agora()+60);
+  if(min) return {t:min+' min antes do prazo',ate:prazo-min*60};
+}
 function opcoesAdiar(i){
   const agora_=agora(), ops=[{t:'Daqui a 1 hora', ate:Math.ceil((agora_+3600)/60)*60}];
-  const prazo=prazoInfo(i.prazo).ord/1000;
-  if(i.prazo?.includes('T') && prazo>agora_+1860 && prazo<9e12)
-    ops.push({t:'30 min antes do prazo',ate:prazo-1800});
+  const antes=antesDoPrazo(i);
+  if(antes){
+    if(riscoAdiamento(i,ops[0].ate)) ops.unshift(antes);
+    else ops.push(antes);
+  }
   const d=new Date(), h=d.getHours();
   if(h<17){
     d.setHours(h<13?14:18,0,0,0);
@@ -70,9 +78,10 @@ function desadiar(key){
   const a=D.adiados?.[key];
   if(!a) return;
   gravarAdiamentos([{key,ate:null}]);
-  toast('De volta em Agora',[{t:'Ver item',fn:()=>irItem(key)}]);
+  toast('De volta às pendências',[{t:'Ver item',fn:()=>irItem(key)},{t:'Desfazer',fn:()=>{
+    if(!D.adiados?.[key] && !feito(key) && a.ate>agora()) gravarAdiamentos([{key,...a}]);
+  }}]);
 }
-function adiarParaAmanha(){ adiarAcoes(paraFechar(filaAgora()),retornoEm()); }
 function menuAdiar(el,i){
   const ops=opcoesAdiar(i).map(o=>{
     const risco=riscoAdiamento(i,o.ate);
@@ -86,16 +95,32 @@ function menuAdiar(el,i){
 const dialogoRetorno=$('#escolher-retorno');
 const dataRetorno=$('#retorno-data'), horaRetomar=$('#retorno-hora');
 let itemRetorno=null;
+// O sino do computador é independente do prazo e dos avisos de resposta do Slack.
+function lembrarTarefa(key){
+  const tarefa=todasTarefas().find(t=>t.key===key);
+  if(!D.tem_lembrete || !tarefa || feito(key)) return;
+  const sugerido=tarefa.prazo?.includes('T')?tarefa.prazo:tarefa.prazo+'T09:00';
+  escolherRetorno({...tarefa,sino:true,retorno:Date.parse(sugerido)/1000},ate=>{
+    const atual=todasTarefas().find(t=>t.key===key);
+    if(!atual || feito(key) || tarefa.texto!==atual.texto || tarefa.prazo!==atual.prazo){
+      toast('A tarefa mudou. Confira antes de criar o lembrete.'); return;
+    }
+    send({action:'lembrar',texto:atual.texto,prazo:diaLocal(new Date(ate*1000))+'T'+hhmm(ate)});
+  });
+}
 function escolherRetorno(i,lembrar=null){
   itemRetorno={...i,lembrar};
-  $('#titulo-retorno').textContent=lembrar?'Conferir resposta':'Adiar até';
-  const ts=i.retorno>agora()?i.retorno:Math.ceil((agora()+3600)/900)*900;
+  $('#titulo-retorno').textContent=i.sino?'Lembrar no sino':lembrar?'Conferir resposta':'Adiar até';
+  const padrao=Math.ceil((agora()+3600)/900)*900;
+  const seguro=!lembrar && riscoAdiamento(i,padrao) && antesDoPrazo(i);
+  const ts=i.retorno>agora()?i.retorno:seguro?.ate||padrao;
   $('#item-retorno').textContent=i.tituloFila||i.texto||i.tituloAdiar;
   $('#fechar-retorno').innerHTML=ICON.x;
   dataRetorno.value=diaLocal(new Date(ts*1000));
   horaRetomar.value=hhmm(ts);
   pintarRetorno();
   dialogoRetorno.showModal();
+  $('.corpo-editor',dialogoRetorno).scrollTop=0;
 }
 function pintarRetorno(){
   const i=itemRetorno;
@@ -109,11 +134,12 @@ function pintarRetorno(){
   const erro=!Number.isFinite(ate)?'Informe o dia e a hora.':
     (diaLocal(data)!==dataRetorno.value||hhmm(ate)!==horaRetomar.value)?'Esse horário não existe neste dia no seu fuso.':
     ate<=agora()?'Escolha um horário futuro.':'';
-  const risco=!erro&&riscoAdiamento(i,ate);
-  $('#info-retorno').textContent=erro||[cidadeFuso(fusoLocal())+' · '+hhmm(ate),compararHora(ate)].filter(Boolean).join(' / ');
+  const risco=!erro&&!i.lembrar&&riscoAdiamento(i,ate);
+  $('#info-retorno').textContent=erro||[diaCurto(ate)+' · '+cidadeFuso(fusoLocal())+' · '+hhmm(ate),compararHora(ate)].filter(Boolean).join(' / ');
   $('#info-retorno').className=erro?'err':'muted';
-  $('#prazo-retorno').textContent=i.lembrar?'Se ninguém responder até lá, o Fio avisa só você. Nenhuma mensagem será enviada.':risco?'A volta fica depois do vencimento. O prazo continua '+prazoInfo(i.prazo).txt+'.':
-    i.prazo?'O prazo continua '+prazoInfo(i.prazo).txt+'.':'A pendência volta para Agora na hora escolhida.';
+  $('#prazo-retorno').textContent=i.sino?'O aviso fica no sino do computador. O prazo da tarefa continua o mesmo.':
+    i.lembrar?'Se ninguém responder até lá, o Fio avisa só você. Nenhuma mensagem será enviada.':risco?'A volta fica depois do vencimento. O prazo continua '+prazoInfo(i.prazo).txt+'.':
+    i.prazo?'O prazo continua '+prazoInfo(i.prazo).txt+'.':'A pendência volta à lista na hora escolhida.';
   $('#prazo-retorno').className=risco?'warn':'muted';
   $('#confirmar-retorno').disabled=!!erro;
   $('#confirmar-retorno').textContent=i.lembrar?'Criar lembrete':risco?'Adiar mesmo assim':i.retorno?'Salvar horário':'Adiar';
@@ -143,18 +169,23 @@ function renderAdiados(M){
   let grupo='';
   const linhas=lista.map(i=>{
     const dia=diaRotulo(i.retorno);
-    const cab=grupo!==dia?`<div class="rotulo-fio">${esc(dia)}</div>`:'';
+    const cab=grupo!==dia?`<h3 class="rotulo-fio">${esc(dia)}</h3>`:'';
     grupo=dia;
     const risco=riscoAdiamento(i,i.retorno);
-    const meta=[i.onde,i.quem,compararHora(i.retorno)].filter(Boolean).join(' · ');
-    const info=`<span>${esc(i.tituloFila||i.texto)}</span><small>${esc(meta)}</small>`;
-    return cab+`<div class="linha-adiado"><time class="quando">${hhmm(i.retorno)}</time>
-      <div>${i.alvo.channel?`<button class="texto-fila" ${attrAlvo(i.alvo)} title="Abrir a conversa">${info}</button>`:`<div class="texto-fila">${info}</div>`}
-      ${i.prazo?`<small class="${risco?'warn':i.pi.cls}">${risco?'Volta após o prazo · ':''}${esc(i.pi.txt)}</small>`:''}
-      <div class="row"><button class="btn sm ghost" data-readiar="${esc(i.key)}">${ICON.clock} Mudar horário</button>
-      <button class="btn sm" data-desadiar="${esc(i.key)}">Trazer de volta</button></div></div></div>`;
+    const meta=[TIPOS[i.tipo],contextoPedido(i)||i.onde,compararHora(i.retorno)].filter(Boolean).join(' · ');
+    const info=`<span>${esc(i.tituloFila||i.texto)}${i.alvo.channel?' '+ICON.ext:''}</span><small>${esc(meta)}</small>`;
+    const prazo=i.pi.cls==='late'?'Prazo vencido · '+i.pi.txt.replace(/^atrasada · /,''):
+      (risco?'Volta após o prazo · ':'Prazo · ')+i.pi.txt;
+    return cab+`<div class="linha-adiado">
+      <time class="volta-adiado" title="Volta às ${hhmm(i.retorno)}">${ICON.clock}${hhmm(i.retorno)}</time>
+      <div class="info-adiado">${i.alvo.channel?`<button class="texto-fila" ${attrAlvo(i.alvo)} title="Abrir a conversa">${info}</button>`:`<div class="texto-fila">${info}</div>`}
+      ${i.prazo?`<small class="${risco?'warn':i.pi.cls==='late'?'err':'muted'}">${esc(prazo)}</small>`:''}
+      <div class="row"><button class="btn sm" data-desadiar="${esc(i.key)}">Trazer de volta</button>
+      <button class="btn sm ghost" data-readiar="${esc(i.key)}">Mudar horário ${ICON.chev}</button></div></div></div>`;
   }).join('');
-  manterRolagem(M,()=>{ M.innerHTML=`<div class="home"><div class="titulo-fila"><h2>Adiados</h2><span class="muted">${lista.length}</span></div>
-    ${lista.length?`<p class="muted">Pedidos voltam antes do horário se houver nova cobrança.</p>${linhas}`:
-      '<div class="sem-itens">Nada adiado. <button class="btn sm ghost" data-sel="lista:agora">Ver Agora</button></div>'}</div>`; });
+  const resumo=lista.length===1?'1 item volta ':lista.length+' itens · O primeiro volta ';
+  manterRolagem(M,()=>{ M.innerHTML=`<div class="home adiados"><div class="titulo-fila"><div><h2>Adiados</h2>
+    ${lista.length?`<p class="resumo-fila">${resumo}${esc(voltaQuando(lista[0].retorno))}</p>`:''}</div></div>
+    ${lista.length?linhas+(lista.some(i=>i.tipo==='precisa')?'<p class="nota-lista">Uma nova cobrança pode trazer um pedido de volta mais cedo.</p>':''):
+      '<div class="sem-itens"><strong>Nenhum item adiado</strong><span>Ao adiar uma pendência, você escolhe quando ela volta à lista.</span><button class="btn" data-sel="lista:agora">Ver pendências</button></div>'}</div>`; });
 }

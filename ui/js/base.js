@@ -19,7 +19,8 @@ const UI = {
   todas: {},                                       // seções com "mostrar todas"
   comp: {},                                        // caixas de escrever: 'main' | 'thread' -> estado
   itemAgora:null, expandido:null, buscaFila:'', buscaPessoas:'',
-  agendaLista:localStorage.getItem('fio.agendaLista')==='1',
+  agendaLista:localStorage.getItem('fio.agendaLista')!=='0',
+  porConversa:localStorage.getItem('fio.porConversa')==='1',
   focoVisto: Number(localStorage.getItem('fio.foco') || 0),
   passosEscondidos: localStorage.getItem('fio.passos') === '0',
   hist: [],                                        // de onde você veio: [{sel, thread}] (o botão Voltar)
@@ -76,10 +77,10 @@ function irPara(v){
 }
 function lugarNome(v){
   const s=v&&v.sel;
-  if(!s) return 'Início';
+  if(!s) return 'Meu dia';
   if(s.startsWith('c:')) return (v.thread?'a thread em ':'')+label(nomeConversa(s.slice(2)));
   if(s.startsWith('p:')) return (pessoaPorId(s.slice(2))||{}).nome || 'a pessoa';
-  if(s.startsWith('lista:')){ const n={agora:'Agora', precisa:'Responder', prometeu:'Prometi', outros:'Esperando dos outros', tarefas:'Tarefas', adiados:'Adiados',rascunhos:'Rascunhos e agendadas'}[s.slice(6)]; return n||'a lista'; }
+  if(s.startsWith('lista:')){ const n={agora:'Pendências', precisa:'Responder', prometeu:'Prometi', outros:'Aguardando', tarefas:'Tarefas', adiados:'Adiados',rascunhos:'Rascunhos e agendadas'}[s.slice(6)]; return n||'a lista'; }
   return {pessoas:'Pessoas', dia:'Fechar o dia', estilo:'Seu jeito', ajustes:'Ajustes', busca:'a busca'}[s] || 'a tela anterior';
 }
 function voltar(){
@@ -127,6 +128,8 @@ function lugarToast(el){
 }
 
 const ICON = {
+  sino:'<svg class="ic" viewBox="0 0 24 24"><path d="M6 10a6 6 0 0 1 12 0c0 4 2 6 2 7H4c0-1 2-3 2-7M10 20a2.6 2.6 0 0 0 4 0M12 4V2"/></svg>',
+  listaAberta:'<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 10h8M8 14h5"/></svg>',
   hash:'<svg class="ic" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14M10 4L8 20M16 4l-2 16"/></svg>',
   voltar:'<svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>',
   avancar:'<svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
@@ -329,7 +332,7 @@ function okKey(x){ return 'ok:'+x.key+':'+(x.ultima_ts||x.ts||''); }
 function espera(desde){
   const d=agora()-desde;
   if(d<60) return 'agora';
-  if(d<3600) return 'há '+Math.max(1,Math.round(d/60))+' min';
+  if(d<3600) return 'há '+Math.floor(d/60)+' min';
   // "há 2h05" (até 3 horas, com os minutos); depois "há 5h"
   if(d<86400){ let h=Math.floor(d/3600), m=Math.round((d%3600)/60); if(m===60){ h++; m=0; }
     return 'há '+h+'h'+(h<3&&m?String(m).padStart(2,'0'):''); }

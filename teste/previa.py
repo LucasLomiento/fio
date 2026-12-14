@@ -39,14 +39,20 @@ class Previa(FioApp):
             mudou = {p for p in set(atual) | set(self.versoes) if atual.get(p) != self.versoes.get(p)}
             self.versoes = atual
             print("Atualizando", ", ".join(p.name for p in mudou), flush=True)
-            if mudou == {UI / "fio.css"}:
-                css = json.dumps((UI / "fio.css").read_text())
+            if all(p.suffix == ".css" and p in atual for p in mudou):
+                estilos = {p.relative_to(UI).as_posix(): p.read_text(encoding="utf-8") for p in mudou}
                 self._rodar_js("""(() => {
-                    const estilo=document.createElement('style');
-                    estilo.textContent=%s;
-                    document.querySelector('link[rel=stylesheet],style#previa').replaceWith(estilo);
-                    estilo.id='previa';
-                })()""" % css)
+                    const novos = %s;
+                    // Troque cada folha no lugar para conservar a ordem da cascata.
+                    for(const anterior of document.querySelectorAll('link[rel=stylesheet],style[data-previa]')){
+                        const nome=anterior.dataset.previa || anterior.getAttribute('href');
+                        if(!Object.hasOwn(novos,nome)) continue;
+                        const estilo=document.createElement('style');
+                        estilo.dataset.previa=nome;
+                        estilo.textContent=novos[nome];
+                        anterior.replaceWith(estilo);
+                    }
+                })()""" % json.dumps(estilos))
             else:
                 self._rodar_js("""(() => {
                     sessionStorage.previa=JSON.stringify({itemAgora:UI.itemAgora,expandido:UI.expandido,
@@ -72,7 +78,7 @@ class Previa(FioApp):
                     renderMain(); renderRight();
                     const el=$('#main .home'); if(el) el.scrollTop=estado.rolagem||0;
                 }else if(!UI.sel) selecionar('lista:agora');
-                document.querySelector('#brand span').textContent='Fio · Prévia';
+                document.querySelector('#brand span').textContent='Prévia';
                 console.log('Prévia pronta',UI.sel);
             })()""")
 

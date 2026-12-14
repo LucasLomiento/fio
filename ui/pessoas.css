@@ -1,0 +1,132 @@
+/* Pessoas. A coluna de cada direção se mantém no mesmo lugar entre os grupos. */
+.pessoas,.pessoa,.direcao-contato{overflow-wrap:anywhere}
+.pessoas .vazio{font-size:14px;margin-top:16px}
+.grupo-contatos{--coluna:100px;--mensagem:34px}
+.titulos-contatos,.registro-contato{display:flex;align-items:center}
+.titulos-contatos{margin-top:24px;padding:0 calc(var(--mensagem) + 8px) 8px 0;border-bottom:1px solid var(--line)}
+.titulos-contatos .rotulo-fio{margin:0}
+.volumes{margin-left:auto;display:grid;grid-template-columns:repeat(2,var(--coluna));text-align:center}
+.titulos-contatos .volumes{font-size:12px;font-weight:500;color:var(--muted)}
+.volume{font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+.volume.zero{color:var(--muted);font-weight:400}
+.volume>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.sem-volumes .volumes{display:none}
+.registro-contato{margin-left:-8px;border-radius:8px}
+.pessoas .dm-contato{width:var(--mensagem);height:32px;justify-content:center}
+.contato,.pedido-contato,.origem-contato,.frente button:not(.btn){
+  text-align:left;border:0;background:none;padding:0;border-radius:7px;cursor:pointer
+}
+.pessoas .contato{
+  margin:0;flex:1;min-width:0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;
+  gap:0 12px;align-items:center;min-height:56px;padding:9px 8px;font-size:14px;transition:none
+}
+.contato .av,.perfil-pessoa .av,.pedido-contato .av,.evento-pessoa .av{
+  border-radius:50%;font-weight:600;color:var(--action);background:var(--selected)
+}
+.contato .av{width:34px;height:34px}
+.nome-contato{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center}
+.nome-contato b,.nome-contato small{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.nome-contato b{font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.nome-contato small{flex-basis:100%;font-size:12.5px;color:var(--muted);margin:0;white-space:nowrap}
+.nome-contato small.err{color:var(--err)}
+.est{display:inline-flex;gap:5px;align-items:center;font-size:12px;white-space:normal}
+.est.ok{color:var(--muted)}
+.est .dot{width:6px;height:6px}
+.pessoas .contato:hover,.pedido-contato:hover,.origem-contato:hover,.frente button:not(.btn):hover{background:var(--hover)}
+.pessoas .dm-contato:hover,.origem-contato:hover>.ic{color:var(--action)}
+@media (hover:hover){
+  .registro-contato:not(:hover):not(:focus-within) .dm-contato{opacity:0}
+}
+
+/* Os mesmos pedidos ficam na ficha se não houver espaço para o painel. */
+.pedido-contato,.origem-contato{
+  display:grid;align-items:start;gap:10px;grid-template-columns:auto minmax(0,1fr);
+  width:100%;padding:9px 8px;font-size:14px
+}
+.pedido-contato>.forma{justify-self:center;margin-top:2px}
+.referencia-contato{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 12px;line-height:1.5;font-size:13px}
+.referencia-contato b{font-weight:600}
+.referencia-contato .quando,.referencia-contato time{margin-left:auto;font:12px/1.5 var(--mono)}
+.referencia-contato time{color:var(--muted)}
+.trecho-contato{display:block;margin-top:3px;line-height:1.5}
+.assunto-contato .trecho-contato{font-size:14px;color:var(--fg)}
+.origem-contato{grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:12px 8px}
+.origem-contato .referencia-contato{font-size:14px;column-gap:8px}
+.origem-contato>.ic{color:var(--muted)}
+.origem-contato .trecho-contato,.no-diretorio .trecho-contato{
+  display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden
+}
+.perfil-pessoa .identidade{flex:1 1 180px;min-width:0}
+.perfil-pessoa .identidade h2{line-height:1.25}
+.perfil-pessoa .identidade .muted{font-size:13px;margin-top:4px}
+.perfil-pessoa .av.xl{width:48px;height:48px;font-size:17px}
+.pessoa .pst{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-top:8px}
+.pessoa .pst img.emo{width:16px;height:16px}
+.pessoa .busy-line{margin:18px 0}
+.pessoa .pfim{
+  display:grid;gap:6px;margin-top:28px;padding-top:15px;border-top:1px solid var(--line);
+  color:var(--muted);font-size:12.5px;line-height:1.55
+}
+
+/* Entregas acompanhadas nos canais e evidências que levam à mensagem. */
+.frente{padding:10px 0 15px}
+.frente+.frente{border-top:1px solid var(--line)}
+.cab-frente,.frente button.fh,.ent .et,.ent .acts{display:flex;align-items:center;gap:10px}
+.cab-frente{flex-wrap:wrap}
+.frente button.fh{flex:1 1 220px;min-width:0;padding:6px 0}
+.frente .fh b{font-weight:600;font-size:15px}
+.frente .fh small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+.frente .fc{padding-left:40px}
+.frente .ent{padding:6px 0}
+.frente .ent+.ent{margin-top:14px}
+.frente button.et{width:100%;align-items:baseline;padding:5px 0}
+.et .a{font-size:15px;line-height:1.45;flex:1;font-weight:500}
+.et .w{font:12px/1.5 var(--mono)}
+.ent.feita .et .a,.et .w:not(.quente,.fervendo,.ok){color:var(--muted)}
+.etapas{display:flex;align-items:center;flex-wrap:wrap;gap:4px 7px;margin:6px 0 13px;font-size:12.5px;color:var(--muted)}
+.etapas .st{display:inline-flex;align-items:center;gap:6px;min-width:0;white-space:normal}
+.etapas .ln{width:18px;height:1px;background:var(--border)}
+.etapas .st .dot{background:transparent;border:1px solid var(--muted)}
+.etapas .st .dot.cheio{border:0;background:currentColor}
+.etapas .st.feito{color:var(--fg)}
+.etapas .st.agora{font-weight:600;color:var(--action)}
+.etapas .st.agora.warn{color:var(--warn)}
+.etapas .st.agora.err{color:var(--err)}
+.ent.feita .st.feito{color:var(--ok)}
+.tl{margin-top:8px;color:var(--muted)}
+.tl-t{font-weight:600;font-size:12.5px;margin-bottom:4px}
+.evento-pessoa,.frente button.evento-pessoa{
+  display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:8px;align-items:start;
+  width:100%;padding:6px 0;font-size:13.5px;line-height:1.5
+}
+.evento-pessoa time{grid-column:3;grid-row:1;font:12px/1.65 var(--mono)}
+.evento-pessoa .av{margin-top:1px}
+.evento-pessoa .cita{color:var(--fg)}
+.ent .acts{flex-wrap:wrap;gap:6px;margin:10px 0 0}
+.rsm{font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+.rsm-t{font-weight:600;margin:14px 0 5px}
+.rsm-t:first-child{margin-top:2px}
+.rsm-l{display:grid;gap:4px}
+.rsm-i{display:flex;gap:10px}
+.rsm-i .d{min-width:40px;max-width:36%;font:12px/1.8 var(--mono);color:var(--muted)}
+.rsm-i .d .pt{display:block;width:4px;height:4px;border-radius:50%;background:var(--muted);margin:9px 0 0 4px}
+.rsm-i .t{flex:1;min-width:0}
+
+@container centro (max-width:610px){
+  .grupo-contatos{--coluna:87px}
+  .pessoa .frente .fc{padding-left:0}
+  .pessoa .ent .et{flex-direction:column;gap:3px}
+}
+@container centro (max-width:530px){
+  .titulos-contatos .volumes{display:none}
+  .pessoas .contato{grid-template-columns:auto minmax(0,1fr);row-gap:3px}
+  .pessoas .contato .av{grid-row:1/span 2}
+  .nome-contato .recente{display:none}
+  .contato .volumes{grid-column:2;display:flex;flex-wrap:wrap;gap:4px 14px;margin-left:0;text-align:left}
+  .volume{font-size:12px}
+  .volume>span{position:static;clip-path:none;font-weight:400;color:var(--muted)}
+  .contato .volumes:not(:has(.volume:not(.zero))),.volume.zero{display:none}
+  .evento-pessoa,.frente button.evento-pessoa{grid-template-columns:18px minmax(0,1fr);row-gap:0}
+  .evento-pessoa time{grid-column:2}
+  .evento-pessoa .tx2{grid-column:2}
+}

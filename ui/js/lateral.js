@@ -5,15 +5,17 @@
 // Em janelas estreitas a conversa e o painel se alternam no mesmo espaço.
 // A preferência para janelas grandes permanece independente.
 function compacta(){ return innerWidth < (cfg().texto==='grande'?1120:1000); }
-function painelVisivel(){ return compacta()?!!chatAberto() && UI.painelCompacto:UI.painel; }
+// As páginas de revisão e preferências já ocupam a largura útil.
+function usaPainel(){ return !['ajustes','estilo','dia','busca'].includes(UI.sel); }
+function painelVisivel(){ return usaPainel() && (compacta()?!!chatAberto() && UI.painelCompacto:UI.painel); }
 function mostrarPainel(aba){
   UI.rtab=aba;
   UI.painelCompacto=true;
   if(!compacta() && !UI.painel){ UI.painel=true; localStorage.setItem('fio.painel','1'); }
 }
 function renderTop(){
-  $('#team').innerHTML = `<span class="dot ${D.slack_ok?'ok':'err'}"></span><span>${esc(D.teamName||'Slack')}</span><span class="muted">${D.slack_ok?'conectado':'desconectado'}</span>`;
-  $('#team').title = D.slack_ok ? 'Slack conectado ao Fio' : 'O Slack não está conectado: clique para ver como resolver';
+  $('#team').innerHTML = `<span class="dot ${D.slack_ok?'ok':'err'}"></span><span class="nome-team">${esc(D.teamName||'Slack')}</span>${ICON.chev}`;
+  $('#team').title = D.slack_ok ? (D.teamName||'Slack')+' conectado ao Fio. Ver conexões' : 'O Slack não está conectado: clique para ver como resolver';
   const est=D.estilo, apr=(D.ocupado||{}).__estilo;
   $('#btn-estilo').innerHTML = (apr?'<span class="spin"></span>':ICON.pen)+' Seu jeito'+(apr||(est&&est.guia)?'':' <span class="dot warn" title="ainda não aprendido"></span>');
   $('#btn-estilo').classList.toggle('on', UI.sel==='estilo');
@@ -22,6 +24,7 @@ function renderTop(){
   $('#btn-painel').classList.toggle('on',painel);
   $('#btn-painel').setAttribute('aria-expanded',String(painel));
   $('#btn-painel').hidden=!chatAberto() && compacto;
+  $('#btn-painel').style.visibility=usaPainel()?'':'hidden';
   $('#btn-painel').title=painel?(compacto?'Voltar à conversa':'Esconder painel'):'Mostrar painel';
   // Voltar e Avançar sempre no mesmo lugar; apagados quando não há para onde ir
   const bv=$('#btn-voltar'), ba=$('#btn-avancar'), ult=UI.hist[UI.hist.length-1], prox=UI.frente[UI.frente.length-1];
@@ -102,7 +105,7 @@ function itemConversa(r, pend){
   const fim = r.mentions ? `<span class="badge">${r.mentions}</span>` : '';
   // mensagem direta: dá para arrastar o nome para Pessoas (modo líder)
   const arr = r.tipo==='dm' && liderOn() ? attrPessoa(uidDaDM(r), nomeCurto(r), r.avatar) : '';
-  return `<div class="conv${sel}${r.unread?' unread':''}" data-abrir="${esc(r.id)}" title="${esc(r.label)}" ${arr}>${iconeConversa(r)}<span class="nm">${esc(nomeCurto(r))}</span>${marcas}${fim}</div>`;
+  return `<button class="conv${sel}${r.unread?' unread':''}" data-abrir="${esc(r.id)}" title="${esc(r.label)}" ${arr}>${iconeConversa(r)}<span class="nm">${esc(nomeCurto(r))}</span>${marcas}${fim}</button>`;
 }
 function itemSeguida(c, fila){
   const {channel:ch,thread:th}=alvoSeg(c);
@@ -114,14 +117,14 @@ function itemSeguida(c, fila){
   if(oc) estado={lendo:'O Claude está lendo…',escrevendo:'Escrevendo…',pensando:'Pensando…',enviando:'Enviando…'}[oc]||oc;
   else if(parou(c)){ estado='O Claude não conseguiu ler'; cor='err'; }
   else if(prazo?.pi.cls==='late'){ estado='Atrasada · '+prazo.texto; cor='err'; }
-  else if(pedido){ estado='Precisa de você · '+pedido.texto; cor='warn'; }
+  else if(pedido){ estado='Responder · '+pedido.texto; cor='warn'; }
   else if(prazo){ estado=cap(prazo.rotulo)+' · '+prazo.texto; cor='warn'; }
   else if(c.analise_pendente||c.ritmo?.n) estado='Novas mensagens para ler';
   else if(!a) estado='Aguardando o Claude';
   else { estado='Em dia'+(a.resumo?' · '+a.resumo:''); cor='ok'; }
   const titulo=label(c.name)+(th?' › '+(a?.titulo||c.titulo||'thread'):'');
-  return `<div class="conv seg${sel?' sel':''}" data-seguida="${esc(c.k)}" ${attrAlvo({channel:ch,thread:th})} title="${esc(titulo+' · '+estado)}">
-    <span class="dot ${cor}"></span><div class="tx"><div class="t1">${esc(titulo)}</div><div class="t2">${esc(estado)}</div></div></div>`;
+  return `<button class="conv seg${sel?' sel':''}" data-seguida="${esc(c.k)}" ${attrAlvo({channel:ch,thread:th})} title="${esc(titulo+' · '+estado)}">
+    <span class="dot ${cor}"></span><span class="tx"><span class="t1">${esc(titulo)}</span><span class="t2">${esc(estado)}</span></span></button>`;
 }
 function secao(id,titulo,conversas,corpo,padrao=true){
   const fechada=!UI.q && (UI.fechadas[id]??padrao);
@@ -141,19 +144,20 @@ function alternarSecao(el){
 }
 function lista(id,itens,lim){
   if(UI.q || UI.todas[id] || itens.length<=lim) return itens.join('');
-  return itens.slice(0,lim).join('')+`<div class="more" data-todas="${esc(id)}">Mostrar todas (${itens.length})</div>`;
+  return itens.slice(0,lim).join('')+`<button class="more" data-todas="${esc(id)}">Mostrar todas (${itens.length})</button>`;
 }
 function navegacao(fila){
   const {minhas,atrasadas}=totaisFila(fila), adi=adiadosTodos();
   const nav=(sel,icone,txt,ativa,fim='')=>`<button class="nav${ativa?' sel':''}" data-sel="${sel}" ${ativa?'aria-current="page"':''}>${icone}<span>${txt}</span>${fim}</button>`;
   const ras=listaRascunhos().length, ags=listaAgendadas().length;
   const pessoas=nav('pessoas',ICON.users,'Pessoas',UI.sel==='pessoas'||UI.sel?.startsWith('p:'));
-  return `<div class="rotulo-fio">Para você</div>${nav('',ICON.home,'Início',!UI.sel)}
-    ${nav('lista:agora',ICON.tasks,`Agora<small>${resumoFila(fila)}</small>`,naFila(UI.sel),
-      `<span class="n ${atrasadas?'err':''}" title="Pendências que dependem de você">${minhas.length}</span>`)}
+  const n=(valor)=>valor?`<span class="n">${valor}</span>`:'';
+  return `${nav('',ICON.cal,'Meu dia',!UI.sel)}
+    ${nav('lista:agora',ICON.tasks,'Pendências',naFila(UI.sel),
+      `<span class="n ${atrasadas?'err':''}" title="${esc(resumoFila(fila))}">${minhas.length}</span>`)}
+    ${nav('lista:adiados',ICON.clock,'Adiados',UI.sel==='lista:adiados',n(adi.length))}
     ${liderOn()?`<div class="zona" data-zona="equipe">${pessoas}<div class="zona-dica">${ICON.plus} Solte para pôr na equipe</div></div>`:pessoas}
-    ${ras||ags||UI.sel==='lista:rascunhos'?nav('lista:rascunhos',ICON.pen,ras&&ags?'Rascunhos e agendadas':ags?'Agendadas':'Rascunhos',UI.sel==='lista:rascunhos',`<span class="n">${ras+ags}</span>`):''}
-    ${adi.length?nav('lista:adiados',ICON.clock,'Adiados',UI.sel==='lista:adiados',`<span class="n">${adi.length}</span>`):''}`;
+    ${nav('lista:rascunhos',ICON.pen,ags&&!ras?'Agendadas':'Rascunhos',UI.sel==='lista:rascunhos',n(ras+ags))}`;
 }
 function secoesSlack(fila){
   const rec=D.recentes||[], porId=new Map(rec.map(r=>[r.id,r]));
@@ -166,6 +170,7 @@ function secoesSlack(fila){
     const todos=ordenar(filtrar(rec).filter(r=>!D.seguidas?.[r.id]));
     return todos.length?'<div class="rotulo-fio">Conversas</div>'+linhas('busca',todos):'';
   }
+  if(!rec.length && !D.slack_ok) return '<div class="rotulo-fio">Slack</div><div class="side-empty">Suas conversas aparecem aqui quando o Slack estiver conectado.</div>';
   const fav=filtrar((D.favoritos||[]).map(id=>porId.get(id)));
   const diretas=ordenar(rec.filter(r=>['dm','grupo'].includes(r.tipo)&&(r.latest||novas(r))));
   const usadas=new Set(), projetos=[];
@@ -195,8 +200,8 @@ function renderSide(){
   let h=busca?busca.html:navegacao(fila);
   const segs=seguidas().sort((a,b)=>ultimaAtividade(b)-ultimaAtividade(a));
   const visiveis=segs.filter(c=>casa([c.name,c.titulo,c.analise?.titulo].join(' ')));
-  if(visiveis.length||!UI.q) h+=`<div class="rotulo-fio seg-titulo">Conversas que o Claude lê<button class="tbtn icon" data-act="pal" title="Acompanhar conversa">${ICON.plus}</button></div>
-    ${visiveis.map(c=>itemSeguida(c,fila)).join('')||'<div class="side-empty">Escolha uma conversa no + para ver o resumo e as tarefas.</div>'}`;
+  if(visiveis.length||!UI.q) h+=`<div class="rotulo-fio seg-titulo">Acompanhadas<button class="tbtn icon" id="btn-follow" data-act="pal" title="Acompanhar uma conversa com o Claude" aria-label="Acompanhar uma conversa com o Claude">${ICON.plus}</button></div>
+    ${visiveis.map(c=>itemSeguida(c,fila)).join('')||'<div class="side-empty">Use o + para acompanhar uma conversa e ver as tarefas dela.</div>'}`;
   const slack=secoesSlack(fila);
   h+=slack;
   if(busca && !slack && !visiveis.length && !busca.quantidade)
@@ -221,12 +226,12 @@ function renderStatus(){
   const ult=D.ultimo_ciclo?rel(D.ultimo_ciclo):'';
   const apr=(D.ocupado||{}).__estilo;
   const atu=D.atualizacao, nova=atu && atu.estado==='nova' && !atu.depois;
-  $('#status').innerHTML=`<b>Atividade</b><span class="ev">${apr?`<span>Aprendendo o seu jeito de escrever: ${esc(apr)}…</span>`:ev?`<span>${esc(ev.texto)}</span> · ${rel(ev.t)}`:'nada ainda'}</span>
+  $('#status').innerHTML=`<b>Atividade</b><span class="ev">${apr?`<span>Aprendendo o seu jeito de escrever: ${esc(apr)}…</span>`:ev?`<span>${esc(ev.texto)}</span> · ${rel(ev.t)}`:'Nenhuma atividade recente'}</span>
     <span class="r">${nova?`<span class="atu" title="${esc(atu.pasta||'')}"><span class="dot ok"></span>Versão ${esc(atu.versao)} disponível
       <button class="btn sm" data-act="atu-instalar">Instalar</button><button class="btn sm ghost" data-act="atu-depois">Depois</button></span>`:''}
     ${D.slack_ok?`<span title="O Slack está conectado ao Fio"><span class="dot ok"></span>${ult?'Slack lido '+haQuanto(D.ultimo_ciclo):'Slack conectado'}</span>`
       :`<span><span class="dot err"></span>Slack desconectado</span><a data-sel="ajustes">Como conectar</a>`}
     ${pausaClaude()?`<span class="warn" title="O Claude recusou por limite do plano. Até lá, “Ler agora” ainda tenta.">Claude no limite do plano até ${hhmm(pausaClaude().ate)}</span>`
-      :cfg().claude_auto===false?`<span title="O Claude só lê as conversas quando você clica em “Ler agora”. Mude em Ajustes.">Claude só por clique</span>`
-      :`<span title="O Claude lê sozinho as novidades das conversas que você acompanha (Haiku; Sonnet ao escrever). Mude em Ajustes.">Claude lendo sozinho</span>`}</span>`;
+      :cfg().claude_auto===false?`<span title="O Claude só lê as conversas quando você clica em “Ler agora”. Mude em Ajustes.">Leitura manual</span>`
+      :`<span title="O Claude lê sozinho as novidades das conversas que você acompanha (Haiku; Sonnet ao escrever). Mude em Ajustes.">Leitura automática</span>`}</span>`;
 }

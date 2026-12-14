@@ -9,8 +9,8 @@ function noFoco(i){
 function botaoFoco(i){
   if(i.tipo==='outros') return '';
   const sim=noFoco(i);
-  return `<button class="btn ghost sm btn-foco" data-it="foco" aria-pressed="${sim}" title="Muda a prioridade de hoje e mantém o prazo">
-    ${ICON.flag}${sim?'Tirar do foco':'Foco de hoje'}</button>`;
+  return `<button class="btn ghost sm btn-foco" data-it="foco" aria-pressed="${sim}" title="${sim?'Tirar do foco':'Priorizar hoje sem mudar o prazo'}">
+    ${ICON.flag}${sim?'Em foco':'Foco de hoje'}</button>`;
 }
 function botaoNovaTarefa(){
   return `<button class="btn sm nova-tarefa" data-act="nova-tarefa">${ICON.plus} Nova tarefa</button>`;
@@ -30,7 +30,7 @@ function tarefaDaMensagem(channel,ts){
 }
 function irTarefaExistente(t){
   if(adiado(t.key,0)){
-    selecionar('lista:adiados');
+    irAoResultado('achar-adiado',t.key);
     toast('Essa tarefa está adiada.',[{t:'Trazer de volta',fn:()=>{desadiar(t.key);irItem(t.key);}}]);
   }else if(feito(t.key)){
     toast('Essa tarefa já foi concluída.',[{t:'Reabrir',fn:()=>{desfazer(t.key);irItem(t.key);}}]);
@@ -52,7 +52,7 @@ function tarefaDoPedido(i){
 function botaoTarefaDoPedido(i){
   if(!i.alvo.msg || !i.o?.texto) return '';
   const t=tarefaDaMensagem(i.alvo.channel,i.alvo.msg);
-  return `<button class="btn ghost sm" data-it="anotar">${t?ICON.tasks:ICON.plus}${t?'Ver tarefa':'Criar tarefa'}</button>`;
+  return `<button class="btn" data-it="anotar">${t?ICON.tasks:ICON.plus}${t?'Ver tarefa':'Criar tarefa'}</button>`;
 }
 
 // O editor vive fora dos painéis para o texto sobreviver a uma sincronização.
@@ -64,7 +64,7 @@ function abrirEditorTarefa(t=null,origem=null){
   edicaoTarefa={key:t?.key,origem:o,salvando:false};
   $('#titulo-editor').textContent=t?'Editar tarefa':'Nova tarefa';
   $('#fechar-editor').innerHTML=ICON.x;
-  $('#fonte-tarefa').innerHTML=o?`<div class="muted">${esc([o.de,o.conv,quandoCurto(o.ts)].filter(Boolean).join(' · '))}</div>
+  $('#fonte-tarefa').innerHTML=o?`<div class="muted">${esc([o.de,o.conv==='@'+o.de?'Mensagem direta':o.conv,quandoCurto(o.ts)].filter(Boolean).join(' · '))}</div>
     <div class="trecho-tarefa">${esc(curto(textoPlano(o.texto),260))}</div>`:'';
   const titulo=$('#tarefa-texto');
   const fonte=textoPlano(o?.texto);
@@ -79,8 +79,8 @@ function abrirEditorTarefa(t=null,origem=null){
   $('#excluir-tarefa').hidden=!t;
   $('#excluir-tarefa').textContent='Excluir';
   editorTarefa.showModal();
-  editorTarefa.scrollTop=0;
-  titulo.focus(); titulo.select();
+  $('.corpo-editor',editorTarefa).scrollTop=0;
+  titulo.focus({preventScroll:true}); titulo.select();
 }
 function dataRapida(k,hoje=new Date()){
   if(!k) return '';
@@ -99,9 +99,11 @@ function marcarData(){
   mostrarHoraTarefa();
 }
 function mostrarHoraTarefa(){
-  const ts=Date.parse(dataTarefa.value+'T'+horaTarefa.value)/1000;
-  $('#prazo-local').textContent=!Number.isFinite(ts)?'':hhmm(ts)!==horaTarefa.value?'Esse horário não existe neste dia no seu fuso.':
-    [cidadeFuso(fusoLocal())+' · '+hhmm(ts),compararHora(ts)].filter(Boolean).join('     /     ');
+  const data=dataTarefa.value, hora=horaTarefa.value;
+  const ts=Date.parse(data+'T'+(hora||'12:00'))/1000;
+  $('#prazo-local').textContent=!Number.isFinite(ts)?'':!hora?diaCurto(ts)+' · até o fim do dia':
+    hhmm(ts)!==hora?'Esse horário não existe neste dia no seu fuso.':
+    [diaCurto(ts)+' · '+cidadeFuso(fusoLocal())+' · '+hhmm(ts),compararHora(ts)].filter(Boolean).join(' / ');
 }
 function enviarTarefa(excluir=false){
   const e=edicaoTarefa;
@@ -143,7 +145,7 @@ function resultadoPlanejamento(r){
     const linha=linhaAtual(r.key);
     if(linha){ escolherItem(r.key); linha.scrollIntoView({block:'nearest'}); }
   }
-  toast(e.key?'Alterações salvas':'Tarefa criada',[{t:'Ver em Agora',fn:()=>irItem(r.key)}]);
+  toast(e.key?'Alterações salvas':'Tarefa criada',[{t:'Ver pendência',fn:()=>irItem(r.key)}]);
 }
 $('#cancelar-tarefa').onclick=$('#fechar-editor').onclick=()=>{if(!edicaoTarefa?.salvando) editorTarefa.close();};
 editorTarefa.oncancel=e=>{if(edicaoTarefa?.salvando) e.preventDefault();};

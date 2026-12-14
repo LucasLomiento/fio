@@ -29,9 +29,48 @@
     reunioes:[reunir('13:00','14:30'),reunir('14:00','15:00'),reunir('11:00','17:00','U1')],
     recentes:[{id:'D1',tipo:'dm',user:'U1',label:'@Ana Prado',latest:origem.ts,unread:true}],
     pendencias:{voce:[{key:'aw:D1',tipo:'dm',channel:'D1',label:'@Ana Prado',de:'Ana Prado',de_id:'U1',texto:'Terminou?',desde:origem.ts,ultima_ts:origem.ts}]}};
-  Object.assign(UI,{sel:null,passosEscondidos:true,painel:true,fechadas:{},agendaLista:false});
+  Object.assign(UI,{sel:null,passosEscondidos:false,painel:true,fechadas:{},agendaLista:true});
+  const inicioLocal={slack_ok:false,config:{boas_vindas:true},agenda:{estado:'ausente'},pessoais:{}};
+  render(inicioLocal);
+  ok($('#rbody .passos') && !$('#main .passos') && $('#main .nova-tarefa') &&
+    $('.proximo-passo').textContent.includes('Nenhuma pendência salva'),'primeiro uso desconectado oferece tarefa local e guia');
+  const telaDia=$('#meu-dia');
+  render(inicioLocal);
+  ok(telaDia.isConnected && paineisParados(),'a mesma agenda se mantém no lugar ao sincronizar');
+  clicar('#btn-painel');
+  ok($('#main .passos') && !$('#rbody .passos') && !$('.plano-dia'),'janela sem painel mantém só um guia');
+  clicar('#btn-painel');
+  inicioLocal.rascunhos={'c:D1':{texto:'Falta conferir',t:agora()}};
+  atualizarRascunhos();
+  ok($('#rbody [data-sel="lista:rascunhos"]') && $('#main .passos'),'a introdução não esconde um rascunho');
+  delete inicioLocal.rascunhos;
+  inicioLocal.pessoais['local:teste']={key:'local:teste',texto:'Conferir a previsão',origem:{...origem,channel:'D1'}};
+  render(inicioLocal);
+  ok($('#rbody .origem-fila')?.dataset.msg===origem.ts,'a única tarefa abre o contexto de origem ao lado');
+  inicioLocal.feitos={'local:teste':agora()};
+  render(inicioLocal);
+  ok($('#rbody [data-sel="dia"]')?.textContent.includes('1 tarefa concluída hoje'),'o resumo dá acesso ao trabalho já concluído');
+  clicar('[data-act="esconder-passos"]');
+  ok(!$('.passos') && UI.passosEscondidos,'esconder os primeiros passos remove o guia');
+  UI.agendaLista=false;
   render(d);
   ok($('.seg .t2').textContent.startsWith('Atrasada'),'a lateral sinaliza tarefa vencida mesmo sem resposta pendente');
+  ok($('.proximo-passo').textContent.includes('Conferir o relatório') && $('#rbody .foco-dia').textContent.includes('Ana Prado'),
+    'Meu dia apresenta o próximo passo e identifica quem está esperando');
+  clicar('[data-act="adiar-passo"]');
+  ok($('#menu').classList.contains('on') && !adiadosTodos().length,'o menu da sugestão só adia após a escolha');
+  fecharPop('#menu');
+  clicar('#btn-follow');
+  ok($('#pal').open && document.activeElement.id==='pq','a escolha de conversas começa pela busca');
+  filtrar('#pq','ana');
+  ok($$('#plist button').length===1 && $('#plist .sel').textContent.includes('Ana'),'a seleção da conversa é visível e filtrável');
+  clicar('#fechar-pal');
+  ok(!$('#pal').open && !mensagens.some(m=>m.action==='seguir'),'fechar a escolha não acompanha conversas');
+  const proximo={prazo:hora('11:48')};
+  ok(opcoesAdiar(proximo)[0].ate===Date.parse(hora('11:38'))/1000,'oferece voltar antes de um prazo próximo');
+  escolherRetorno(proximo);
+  ok(!riscoAdiamento(proximo,pintarRetorno()),'o horário sugerido para adiamento cabe antes da entrega');
+  dialogoRetorno.close();
   ok(prazoInfo('2026-07-08').cls==='today','prazo sem hora vale até o fim do dia');
   ok(agendaDoDia().livres.reduce((n,[a,b])=>n+b-a,0)===4.5*3600,'reuniões sobrepostas e agenda da equipe');
   ok(!$('.hora-dia').textContent.includes('00:00') && $$('.prazo-dia').length===3,'recolhe somente o começo vazio do dia');
@@ -74,15 +113,28 @@
   filtrar('#q','conferir');
   clicar('[data-x="buscar-q"]');
   ok(mensagens.some(m=>m.action==='buscar' && m.q==='conferir') && !UI.q,'busca no Slack somente por clique');
+  window.__busca({q:'conferir',ok:true,pagina:1,paginas:1,itens:[{userName:'Ana',channel:'C1',ts:origem.ts,text:origem.texto,label:'#aurora'}]});
+  const achou=$('#bres button.bres');
+  ok(achou && $('mark',achou).textContent.toLowerCase()==='conferir' && achou.dataset.msg===origem.ts,'o resultado da busca marca o termo e leva à mensagem');
   clicar('[data-sel="lista:agora"]');
   ok($$('.item-fila').length===6 && $('.nav.sel .n').textContent==='5','a fila conta cada ação e exclui esperas do total pessoal');
   ok($('.item-fila.ativa').dataset.item==='tar:C1:t1','ordenação');
   ok($('#rbody').textContent.includes(origem.texto) && !$('#rbody [data-lembrar]'),'origem e lembrete indisponível');
   ok($('#rbody [data-item]').dataset.item==='tar:C1:t1','detalhe selecionado');
+  ok($$('.marcar-fila').length===3 && $('.nova-tarefa').closest('#side'),'tarefas de Tudo permitem concluir e a criação fica na lateral');
+  clicar('[data-act="agrupar-fila"]');
+  $$('#menu button')[1].click();
+  ok(UI.porConversa && $$('.grupo-fila').length===2 && $('.grupo-fila .rotulo-fio').textContent.includes('#aurora') &&
+    $('#rbody [data-item]').dataset.item===UI.itemAgora,'agrupar por conversa mantém a seleção');
+  clicar('[data-act="agrupar-fila"]'); clicar('#menu button');
+  ok(!UI.porConversa && $('.grupo-fila .rotulo-fio').textContent.includes('Atrasadas'),'voltar à ordem de prazo');
   filtrar('#busca-fila','orcamento');
   ok($$('.item-fila').length===1 && document.activeElement.id==='busca-fila','filtro sem acento preserva foco');
   $('#busca-fila').setSelectionRange(1,6,'backward');
   D.slack_ok=false; renderMain();
+  irItem('tar:C1:t2');
+  ok(UI.buscaFila==='orcamento' && UI.sel==='lista:agora' && $('.item-fila.ativa').dataset.item==='tar:C1:t2',
+    'ver um item do filtro mantém a busca');
   const filtro=$('#busca-fila');
   ok(filtro===document.activeElement && filtro.selectionStart===1 && filtro.selectionEnd===6 &&
     filtro.selectionDirection==='backward','sincronizar a fila preserva o trecho selecionado e a direção');
@@ -91,7 +143,8 @@
   const painelDoDia=$('#rbody .rs');
   clicar('.filtros [data-sel="lista:outros"]');
   ok($('.sem-itens') && painelDoDia && painelDoDia.isConnected && paineisParados(),'filtros vazios mantêm o painel Hoje no lugar');
-  filtrar('#busca-fila','');
+  clicar('[data-act="limpar-fila"]');
+  ok(UI.sel==='lista:outros' && !UI.buscaFila && $$('.item-fila').length===1 && document.activeElement.id==='busca-fila','limpar a busca mantém a aba e o foco');
   clicar('.filtros [data-sel="lista:precisa"]');
   const pedidoAberto=$('#rbody .resposta-fila');
   ok(pedidoAberto && paineisParados(),'Responder mostra o pedido sem animar o centro e o painel');
@@ -104,15 +157,30 @@
   ok(!$('.saindo') && $$('.marcar-fila').length===3,'desfazer antes de terminar a animação');
   D.tem_lembrete=true;
   clicar('.texto-fila');
-  ok($('.abre-fila .det-fila') && $('.texto-fila').getAttribute('aria-expanded')==='true','expande a tarefa');
-  clicar('.ativa [data-lembrar]');
-  ok(mensagens.at(-1).action==='lembrar' && mensagens.at(-1).prazo===hora('11:00'),'lembrete com prazo só por clique');
-  clicar('.ativa [data-it="adiar"]'); clicar('#menu button');
+  ok(!$('.abre-fila') && $('#rbody [data-item]').dataset.item==='tar:C1:t1' && $('.texto-fila').getAttribute('aria-pressed')==='true',
+    'a tarefa em Tarefas e em Tudo usa o mesmo painel');
+  clicar('#rbody [data-lembrar]');
+  ok(dialogoRetorno.open && !mensagens.some(m=>m.action==='lembrar') && pintarRetorno()>agora(),'o sino sugere um horário futuro quando o prazo venceu');
+  filtrar('#retorno-hora','11:00');
+  ok($('#confirmar-retorno').disabled,'o sino não permite marcar um lembrete no passado');
+  filtrar('#retorno-hora','12:45');
+  clicar('#confirmar-retorno');
+  ok(mensagens.at(-1).action==='lembrar' && mensagens.at(-1).prazo===hora('12:45') && !$('#toast').textContent.includes('Lembrete criado'),
+    'lembrete só por confirmação, sem alterar o prazo nem anunciar sucesso antecipado');
+  window.__resultado({acao:'lembrar',ok:false,error:'Não foi possível confirmar o lembrete.'});
+  ok($('#toast').textContent.includes('Não foi possível'),'o sino informa a falha');
+  window.__resultado({acao:'lembrar',ok:true});
+  ok($('#toast').textContent.includes('Lembrete criado'),'confirma quando o sino responde');
+  clicar('#rbody [data-it="adiar"]'); clicar('#menu button');
   ok(adiadosTodos().length===1 && tarefasAbertas().length===2,'adiar');
   filtrar('#q','relatorio');
   clicar('[data-act="achar-adiado"]');
   ok(UI.sel==='lista:adiados' && $('.linha-adiado.achado-ativo') && adiadosTodos().length===1,'busca por tarefa adiada preserva o retorno');
   const voltaAntiga=adiadosTodos()[0].retorno;
+  selecionar('lista:precisa');
+  irTarefaExistente(adiadosTodos()[0]);
+  ok(UI.sel==='lista:adiados' && $('.linha-adiado.achado-ativo [data-readiar]').dataset.readiar==='tar:C1:t1',
+    'abrir uma tarefa adiada pela origem destaca a linha correspondente');
   clicar('[data-readiar]'); $$('#menu button').at(-1).click();
   ok(dialogoRetorno.open,'escolher outro dia e hora');
   filtrar('#retorno-hora','10:00');
@@ -151,6 +219,11 @@
   ok($('.ref-fila') && !UI.irMsg,'caminho da mensagem de volta para a fila');
   ok(getComputedStyle($('#resp-main')).cursor==='text' && getComputedStyle($('.msg [data-thread]')).cursor==='pointer',
     'o campo de mensagem e o link das respostas têm cursores diferentes');
+  const marca='#rbody button[data-tar="tar:C1:t1"]';
+  clicar(marca);
+  ok(feito('tar:C1:t1') && $(marca).getAttribute('aria-pressed')==='true','concluir pelo painel de uma conversa');
+  clicar('#toast [data-ti]');
+  ok(!feito('tar:C1:t1') && $(marca).getAttribute('aria-pressed')==='false','desfazer uma conclusão no painel');
   filtrar('#askin','Qual o prazo da proposta?');
   $('#askin').setSelectionRange(7,12);
   D.seguidas.C1.analise.resumo+=' atualizado';
@@ -161,14 +234,27 @@
   $('#resp-main').value='Teste';
   $('#resp-main').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
   ok(!mensagens.some(m=>m.action==='enviar_chat'),'Enter não envia mensagem');
+  clicar('.nova-tarefa');
+  ok(editorTarefa.open,'criar uma tarefa durante uma conversa');
+  clicar('#cancelar-tarefa');
+  ok($('#resp-main').value==='Teste' && chatAberto()==='C1','voltar do editor preserva a conversa e o rascunho');
   clicar('.ref-fila');
   ok(UI.itemAgora==='tar:C1:t1','atalho da mensagem');
   selecionar('lista:tarefas');
   filtrar('#busca-fila','relatorio');
   clicar('.texto-fila');
-  clicar('.ativa .origem-fila');
+  clicar('#rbody .origem-fila');
   clicar('#btn-voltar');
-  ok($('#busca-fila').value==='relatorio' && $('.ativa .origem-fila') && $$('.item-fila').length===1,'voltar restaura a busca e a tarefa aberta');
+  ok($('#busca-fila').value==='relatorio' && $('#rbody .origem-fila') && $$('.item-fila').length===1,'voltar restaura a busca e a tarefa aberta');
+  clicar('#btn-painel');
+  ok($('.ativa .origem-fila') && $('.texto-fila').getAttribute('aria-expanded')==='true','fechar o painel expande a tarefa em linha');
+  clicar('.filtros [data-sel="lista:agora"]');
+  clicar('.filtros [data-sel="lista:tarefas"]');
+  ok($('.ativa .origem-fila') && UI.expandido===UI.itemAgora && $('#busca-fila').value==='relatorio' && paineisParados(),
+    'uma tarefa que pertence aos dois filtros mantém o detalhe aberto sem painel');
+  clicar('.texto-fila');
+  ok(!$('.abre-fila .det-fila') && $('.texto-fila').getAttribute('aria-expanded')==='false','recolher em linha remove as ações ocultas');
+  clicar('#btn-painel');
   clicar('[data-sec="diretas"]');
   ok(!UI.fechadas.diretas && $('[data-sec="diretas"]').getAttribute('aria-expanded')==='true','abrir grupo');
   clicar('[data-sel="pessoas"]');
@@ -195,9 +281,43 @@
   D.atualizacao={estado:'nova',versao:'0.2.1'};
   selecionar('ajustes');
   ok($('#main [data-act="atu-instalar"]'),'atualizador de Windows');
+  ok(!painelVisivel() && UI.painel,'Ajustes usa a largura de leitura sem mudar a preferência do painel');
   selecionar('dia');
-  ok($('#main .cards'),'fechamento');
-  const abertas=paraFechar(filaAgora()).length;
+  ok($('#main .fechamento'),'fechamento');
+  const paraAmanha=paraFechar(filaAgora()), abertas=paraAmanha.length;
+  clicar('[data-lote="escolher"]');
+  ok($('.adiar-lote').disabled && $$('.para-amanha').length===abertas && !$('.para-amanha:checked'),
+    'seleção começa vazia e só inclui pendências que dependem de você');
+  clicar('[data-lote="todas"]');
+  ok($$('.para-amanha:checked').length===abertas,'marcar todas seleciona as linhas visíveis');
+  clicar('[data-lote="limpar"]');
+  clicar('.para-amanha');
+  render(D);
+  ok($$('.para-amanha:checked').length===1 && $('.adiar-lote').textContent.includes('1 item') && $('#resumo-lote strong'),
+    'a seleção e os riscos de um item sobrevivem à atualização');
+  clicar('.adiar-lote');
+  ok($('.adiar-lote[data-confirmar]') && !adiadosTodos().length,'confirma o risco do item selecionado');
+  clicar('.para-amanha');
+  ok(!$('.adiar-lote[data-confirmar]') && $('.adiar-lote').disabled,'mudar a seleção invalida a confirmação');
+  const seguro=paraAmanha.findIndex(i=>i.tipo==='precisa');
+  $$('.para-amanha')[seguro].click();
+  ok(!$('#resumo-lote strong'),'prazo de uma tarefa fora da seleção não provoca alerta');
+  const atualizacao=D.pendencias.voce[0], versaoAntes=atualizacao.ultima_ts;
+  atualizacao.ultima_ts=String(Number(versaoAntes)+60);
+  render(D);
+  ok(!$('.para-amanha:checked') && $('.adiar-lote').disabled,'nova cobrança com a mesma chave exige uma nova escolha');
+  atualizacao.ultima_ts=versaoAntes;
+  render(D);
+  $$('.para-amanha')[seguro].click();
+  clicar('.adiar-lote');
+  ok(adiadosTodos().length===1 && adiadosTodos()[0].key===paraAmanha[seguro].key &&
+    mensagens.at(-1).itens?.length===1,'só o item selecionado volta amanhã');
+  clicar('#toast [data-ti]');
+  ok(!adiadosTodos().length && !$('.para-amanha:checked'),'desfazer restaura o item sem selecioná-lo de novo');
+  clicar('[data-lote="sair"]');
+  ok(!$('.para-amanha') && $$('.pendencia-dia[data-ir-item]').length>=abertas,'sair da seleção volta a abrir as pendências');
+  clicar('[data-act="adiar-tudo"]');
+  ok(!adiadosTodos().length && $('[data-act="adiar-tudo"][data-confirmar]'),'prazos em risco pedem confirmação antes de adiar');
   clicar('[data-act="adiar-tudo"]');
   ok(adiadosTodos().length===abertas && mensagens.at(-1).itens?.length===abertas,'fecha o dia em lote');
   clicar('#toast [data-ti]');
@@ -341,7 +461,18 @@
   clicar('#rbody [data-it="anotar"]');
   ok(editorTarefa.open && edicaoTarefa.origem.ts===nova.ts && edicaoTarefa.origem.thread_ts===raiz.ts,'tarefa apontando para a marcação certa');
   ok($('#tarefa-texto').value==='Portal','aproveita o assunto da thread como título editável');
+  const anotada={key:'local:portal',texto:'Revisar o portal',origem:edicaoTarefa.origem};
   clicar('#cancelar-tarefa');
+  D.pessoais={[anotada.key]:anotada};
+  selecionar('lista:tarefas');
+  filtrar('#busca-fila','Revisar o portal');
+  ok($('#rbody .pedido-vinculado')?.textContent.includes('Rui Campos'),'Tarefas ainda identifica quem espera uma resposta');
+  clicar('#btn-painel');
+  ok($('.item-fila.ativa .pedido-vinculado')?.textContent.includes('Ver pedido'),'o vínculo também fica no detalhe aberto na linha');
+  clicar('.item-fila.ativa .pedido-vinculado');
+  ok(UI.itemAgora===pedidos[0].key && $('.item-fila.ativa .resposta-fila'),'o vínculo abre o pedido certo fora do filtro');
+  clicar('#btn-painel');
+  D.pessoais={};
   D.config.expediente={de:9};
   ok(!limitesDia().personalizado,'configuração de horário inválida volta ao dia inteiro');
   D.config.expediente=null;
@@ -425,13 +556,13 @@
   filtrar('#busca-fila','lucia');
   ok($$('.item-fila').length===1,'busca pelo próximo passo');
   filtrar('#busca-fila','');
-  clicar('.texto-fila'); clicar('.ativa [data-it="editar-tarefa"]');
+  clicar('.texto-fila'); clicar('#rbody [data-it="editar-tarefa"]');
   filtrar('#tarefa-texto','Enviar a proposta');
   clicar('#editor-tarefa [data-dia=""]');
   clicar('#salvar-tarefa');
   await ate(()=>!editorTarefa.open && tarefasPessoais()[0].texto==='Enviar a proposta','editar no lugar');
   ok(!tarefasPessoais()[0].prazo && tarefasPessoais()[0].key===pessoal.key,'tirar prazo sem duplicar');
-  clicar('.ativa [data-it="foco"]');
+  clicar('#rbody [data-it="foco"]');
   await ate(()=>!noFoco(pessoal),'desmarcar o foco');
   clicar('.marcar-fila'); await esperar(720);
   clicar('[data-act="concluidas"]');
@@ -443,7 +574,7 @@
   clicar('.concluida-fila [data-desfazer]');
   filtrar('#busca-fila','');
   await ate(()=>tarefasAbertas().length===1,'reabrir do histórico');
-  clicar('.texto-fila'); clicar('.ativa [data-it="editar-tarefa"]'); clicar('#excluir-tarefa');
+  clicar('.texto-fila'); clicar('#rbody [data-it="editar-tarefa"]'); clicar('#excluir-tarefa');
   ok(editorTarefa.open && tarefasPessoais().length===1,'exclusão pede confirmação');
   clicar('#excluir-tarefa');
   await ate(()=>!editorTarefa.open && !tarefasPessoais().length,'excluir tarefa');
