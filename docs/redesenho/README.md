@@ -1,5 +1,7 @@
 # Redesenho do Fio: seis ideias
 
+> Este documento guarda a proposta inicial. Veja as [telas atuais e o guia do Fio](../../README.md) para conhecer a versão implementada.
+
 Proposta para deixar as telas do Fio mais fáceis de ler e de organizar. Hoje o mesmo pedido aparece em
 quatro listas (Precisa de você, Você prometeu, Esperando dos outros, Tarefas), nos cartões do Início e no
 painel da direita. Cada linha corta o texto numa linha só e repete três botões, então fica difícil ver o
