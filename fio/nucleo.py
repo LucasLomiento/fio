@@ -61,6 +61,7 @@ class Nucleo:
         self._checar_trava = threading.Lock()
         self._checar_ultimo = None
         self.bridge = None
+        self.bandeja = None
         self._tema = tema_mod.carregar(self.store.config()["aparencia"])
         self._pronto = False
         self._atualizacao: dict = {}       # o que a última procura achou (Ajustes > Atualizações)
@@ -615,6 +616,8 @@ class Nucleo:
         data["estilo"] = self.store.get_estilo()
         data["agora"] = __import__("time").time()
         data["versao"] = atualizacao.__version__
+        if self.bandeja is not None:
+            data["bandeja"] = self.bandeja.ativa
         if atualizacao.disponivel():
             v = self._atualizacao.get("versao")
             data["atualizacao"] = {**{k: x for k, x in self._atualizacao.items() if k != "setup"},

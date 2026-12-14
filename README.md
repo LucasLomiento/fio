@@ -134,6 +134,19 @@ escrita e escolher conversas. Para rever, use **Ajustes → Geral → Rever intr
   das conversas acompanhadas é automática. Sem conexão com o Slack, use
   *Abrir o Slack pelo Fio* para voltar a conversar.
 
+### Fechar a janela no Linux
+
+Com o ícone do Fio na bandeja do sistema, fechar a janela mantém o
+acompanhamento e os avisos ativos. Passe o mouse sobre o ícone para ver
+**Fio em segundo plano**. Clique nele ou abra o Fio pelo menu de aplicativos
+para voltar à mesma tela. Para encerrar, clique com o botão direito no ícone
+e escolha **Sair do Fio**.
+
+Para encerrar sempre que fechar a janela, desative **Continuar em segundo
+plano ao fechar** em **Ajustes → Geral → Janela**. Sem uma bandeja compatível,
+fechar a janela encerra o Fio. Se a bandeja desaparecer enquanto o Fio está
+oculto, a janela volta após uma breve espera.
+
 ## Quando o Claude lê (e quanto gasta)
 
 O Claude Haiku (o modelo mais leve) lê as conversas **acompanhadas**; perguntas,
@@ -236,17 +249,20 @@ cd fio-0.2.0-linux
 ./instalar.sh
 ```
 
-Sem sudo: copia o Fio para `~/.local/lib/fio`, põe o **Fio** no menu, faz o atalho
-do **Slack** abrir com a porta do Fio e cria os comandos `fio` e `fio-slack`. De um
-clone do git, o mesmo `./instalar.sh` usa a própria pasta (mudou o código, é só
-reabrir o Fio). Depois, uma vez:
+O instalador copia o Fio para `~/.local/lib/fio` sem precisar de sudo. Ele adiciona
+o **Fio** ao menu, configura o atalho do **Slack** para abrir com a porta do Fio
+e cria os comandos `fio` e `fio-slack`. Se você executar `./instalar.sh` em um
+clone do Git, o Fio usa a própria pasta do projeto. Para carregar mudanças no
+código, use **Sair do Fio** na bandeja e abra o aplicativo de novo.
+
+Na primeira utilização, siga estes dois passos.
 
 1. feche o Slack **por completo** (bandeja → Sair; fechar a janela não basta);
 2. abra o **Fio**: ele confere o Slack e o Claude e tem o botão *Abrir o Slack pelo Fio*.
 
 Em monitores acima de 60 Hz, o Fio tenta usar o Electron do sistema se ele estiver
 instalado em `/usr/bin`. Nos demais casos ou se a janela falhar, usa o WebKit.
-Para escolher o motor ao abrir, feche a janela e use `FIO_JANELA=webkit fio` ou
+Para escolher o motor ao abrir, encerre o Fio e use `FIO_JANELA=webkit fio` ou
 `FIO_JANELA=electron fio`. Os dois usam os mesmos dados do Fio. Cada motor lembra
 separadamente a tela inicial, a visibilidade do painel e as seções recolhidas.
 
@@ -312,6 +328,7 @@ GDK_BACKEND=x11 GDK_SCALE=1 FIO_JANELA=electron xvfb-run -a -s '-screen 0 1920x1
 TZ=America/New_York GDK_BACKEND=x11 GDK_SCALE=1 FIO_JANELA=electron xvfb-run -a -s '-screen 0 1920x1080x24' python3 teste/interface.py
 TZ=Europe/Lisbon GDK_BACKEND=x11 GDK_SCALE=1 FIO_JANELA=webkit xvfb-run -a -s '-screen 0 1920x1080x24' python3 teste/interface.py
 python3 teste/interface.py --fluidez  # rolagem simulada no monitor com 50 e 200 mensagens
+python3 teste/bandeja.py   # fechar, reabrir e sair nos dois motores com Xvfb, python-xlib e dbus-run-session
 python3 teste/unidade.py   # o caderno: numerar, aplicar o que o Claude devolve, migrar o estado antigo
 python3 teste/ponta.py     # ponta a ponta (~4 min): ritmo, caderno, limite do plano, modo líder, busca, agendar, lembrete
 ```
@@ -379,6 +396,7 @@ seletores (`window.__FIO._alvo(el)` mostra o que ele entende de um elemento).
 | `fio/pessoais.py` | validação de tarefas locais e da mensagem de origem |
 | `fio/chat.py` | o chat: ler ao vivo, imagens, enviar com arquivos, reagir, editar, apagar, baixar |
 | `fio/app.py` | instância única no Linux, seleção da janela e WebKit |
+| `fio/bandeja.py` | ícone da bandeja e menu do Linux via StatusNotifierItem e D-Bus |
 | `fio/janela_electron.py`, `fio/janela.cjs`, `fio/preload.cjs` | janela opcional para monitores de alta frequência, ligada ao Python por pipes |
 | `ui/index.html`, `ui/fio.css` | estrutura da janela, navegação e estilos comuns |
 | `ui/pendencias.css`, `ui/conversa.css`, `ui/pessoas.css`, `ui/preferencias.css` | estilos das áreas de trabalho |

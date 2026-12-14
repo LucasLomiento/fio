@@ -33,7 +33,7 @@ done
 SLACK_BAK="$APPS/$SLACK_ID.fio-bak"
 
 remover() {
-  rm -f "$BIN/fio" "$BIN/fio-slack" "$APPS/fio.desktop" "$ICONS/fio.svg"
+  rm -f "$BIN/fio" "$BIN/fio-slack" "$APPS/fio.desktop" "$ICONS/fio.svg" "$ICONS/fio-symbolic.svg"
   rm -rf "$DESTINO"
   if [ -f "$SLACK_BAK" ]; then
     mv -f "$SLACK_BAK" "$APPS/$SLACK_ID"
@@ -113,7 +113,7 @@ mkdir -p "$BIN" "$APPS" "$ICONS"
 chmod +x "$APP/bin/fio" "$APP/bin/fio-slack"
 ln -sf "$APP/bin/fio" "$BIN/fio"
 ln -sf "$APP/bin/fio-slack" "$BIN/fio-slack"
-cp -f "$APP/ui/fio.svg" "$ICONS/fio.svg"
+cp -f "$APP/ui/fio.svg" "$APP/ui/fio-symbolic.svg" "$ICONS/"
 ok "comandos fio e fio-slack em $BIN"
 
 cat > "$APPS/fio.desktop" <<EOF

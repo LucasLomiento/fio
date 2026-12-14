@@ -10,10 +10,12 @@ import subprocess
 import gi
 
 gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
 gi.require_version("WebKit", "6.0")
-from gi.repository import GLib, Gtk, Gdk, WebKit  # noqa: E402
+from gi.repository import Gdk, GLib, Gtk, WebKit  # noqa: E402
 
 from . import janela_electron  # noqa: E402
+from .bandeja import Bandeja  # noqa: E402
 from .nucleo import UI, Nucleo  # noqa: E402
 
 
@@ -27,19 +29,26 @@ class FioApp(Gtk.Application, Nucleo):
         self.webview = None
         self.win = None
         self.electron = None
+        self._oculta = False
+        self._manter = False
+        self._terminando = False
 
     # ---- janela -------------------------------------------------------------
     def do_activate(self):
         if self.win or self.electron:
             self._apresentar()
             return
+        # Uma segunda abertura do atalho chega em do_activate, sem criar outra ponte.
+        if os.environ.get("FIO_SEM_BANDEJA") != "1":
+            self.bandeja = Bandeja(self.get_dbus_connection(), self._apresentar, self._sair, self._push)
         monitores = Gdk.Display.get_default().get_monitors()
         exe = janela_electron.executavel(m.get_refresh_rate() for m in monitores)
         if exe:
             try:
                 self.electron = janela_electron.Janela(
                     exe, self.titulo, self._tema["bg"], lambda s: self._na_ui(self._mensagem, s),
-                    lambda status: self._na_ui(self._fechou_electron, status))
+                    lambda status: self._na_ui(self._fechou_electron, status),
+                    lambda oculta: self._na_ui(self._visibilidade, oculta))
                 self.hold()
                 self._depois(12000, self._verificar_janela)
             except OSError:
@@ -54,7 +63,7 @@ class FioApp(Gtk.Application, Nucleo):
 
     def _fechou_electron(self, status):
         self.electron = None
-        if status or not self._pronto:
+        if not self._terminando and (status or not self._pronto):
             # Se o runtime não abriu, use a janela original e a mesma ponte.
             self._pronto = False
             self._abrir_webkit()
@@ -66,6 +75,8 @@ class FioApp(Gtk.Application, Nucleo):
         _sz = os.environ.get("FIO_SIZE", "1280x820").split("x")
         self.win.set_default_size(int(_sz[0]), int(_sz[1]))
         self.win.set_decorated(False)
+        self.win.set_hide_on_close(self._manter)
+        self.win.connect("notify::visible", lambda win, _: self._visibilidade(not win.get_visible()))
 
         ucm = WebKit.UserContentManager()
         ucm.register_script_message_handler("fio", None)
@@ -85,6 +96,49 @@ class FioApp(Gtk.Application, Nucleo):
         self.webview.load_uri("file://" + UI)
         self.win.set_child(self.webview)
         self.win.present()
+
+    # ---- segundo plano ------------------------------------------------------
+    def _push(self, com_tema=False):
+        # O painel pode responder antes de o Electron começar a ler o pipe.
+        manter = bool(self._pronto and self.bandeja and self.bandeja.ativa and self.store.config()["segundo_plano"])
+        if manter != self._manter:
+            self._manter = manter
+            if self.electron:
+                self.electron.enviar(manter=manter)
+            elif self.win:
+                self.win.set_hide_on_close(manter)
+            if not manter and self._oculta:
+                self._depois(2000, self._verificar_bandeja)
+        # A ponte continua trabalhando. Refaça a tela uma vez ao voltar, sem
+        # montar e mandar todos os dados para uma página que ninguém está vendo.
+        if self._oculta or self._terminando:
+            return False
+        return super()._push(com_tema)
+
+    def _visibilidade(self, oculta):
+        if self._terminando or self._oculta == oculta:
+            return False
+        self._oculta = oculta
+        if self.bandeja:
+            self.bandeja.ocultou(oculta)
+        if not oculta:
+            self._push(com_tema=True)
+        elif not self._manter:
+            self._depois(2000, self._verificar_bandeja)
+        return False
+
+    def _verificar_bandeja(self):
+        # Dê tempo ao painel para reiniciar. Sem ícone, recupere a janela.
+        if self._oculta and not self._manter and not self._terminando:
+            self._apresentar()
+
+    def do_shutdown(self):
+        self._terminando = True
+        if self.bandeja:
+            self.bandeja.fechar()
+        if self.electron:
+            self.electron.enviar(sair=True)
+        Gtk.Application.do_shutdown(self)
 
     # ---- o que o núcleo pede à janela ---------------------------------------
     def _na_ui(self, fn, *args):
@@ -110,6 +164,7 @@ class FioApp(Gtk.Application, Nucleo):
         return False
 
     def _sair(self):
+        self._terminando = True
         self.quit()
         return False
 

@@ -58,6 +58,7 @@ _VAZIO = {
 
 CONFIG_PADRAO = {
     "boas_vindas": False,    # já passou pelas boas-vindas
+    "segundo_plano": True,   # ao fechar, manter o Fio na bandeja se ela estiver disponível
     "avisos": True,          # notificações na área de trabalho
     "avisar_tarefa": True,   # tarefa nova que alguém te passou numa conversa acompanhada
     "avisar_promessa": True, # 30 min antes do prazo de uma tarefa ou promessa

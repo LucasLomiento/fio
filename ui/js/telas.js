@@ -327,8 +327,18 @@ function opt(chave, titulo, texto, on){
       aria-labelledby="rotulo-${chave}" aria-describedby="info-${chave}"></button>
   </div>`;
 }
+function ajustesJanela(c){
+  if(typeof D.bandeja!=='boolean') return '';
+  const manter=c.segundo_plano!==false;
+  const texto=manter?'Clique no ícone da bandeja para voltar. Para encerrar, clique com o botão direito e escolha “Sair do Fio”.':
+    'Fechar a janela também encerra o acompanhamento das tarefas.';
+  return `<section class="grupo" id="aj-janela"><h2>Janela</h2>
+    ${D.bandeja?opt('segundo_plano','Continuar em segundo plano ao fechar',texto,manter):
+      '<p class="nota-ajustes">A bandeja do sistema está indisponível. Fechar a janela encerra o Fio.</p>'}
+    </section>`;
+}
 function ajustesGerais(c){
-  return preferenciasVisuais(c)+`<section class="grupo"><h2>Equipe</h2>
+  return preferenciasVisuais(c)+ajustesJanela(c)+`<section class="grupo"><h2>Equipe</h2>
     ${opt('modo_lider','Modo líder','Veja as entregas da sua equipe nas conversas acompanhadas.', c.modo_lider===true)}
     ${c.modo_lider===true?`<div class="opt"><div class="tx"><div class="a">Sua equipe</div>
       <div class="b">${equipe().length?esc(equipe().map(p=>p.nome).join(', ')):'Escolha os nomes aqui ou arraste um contato para Pessoas na lateral.'}</div></div>

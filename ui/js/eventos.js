@@ -537,7 +537,7 @@ document.addEventListener('input',e=>{
 $('#btn-refresh').onclick=()=>{ send({action:'refresh'}); send({action:'recentes'}); const ch=chatAberto(); if(ch) send({action:'abrir_chat', channel:ch}); toast('Lendo o Slack agora'); };
 $('#brand').innerHTML=LOGO+'<span>Fio</span>';
 $('#btn-ajustes').innerHTML=ICON.gear;
-setInterval(()=>{ if(!D) return; renderStatus(); renderSide(); renderTop();
+setInterval(()=>{ if(!D || document.hidden) return; renderStatus(); renderSide(); renderTop();
   if(!$('#menu').classList.contains('on') && (!UI.sel || UI.sel.startsWith('lista:') || UI.sel.startsWith('p:') || ['dia','pessoas'].includes(UI.sel))){
     renderMain(); renderRight();
   }
