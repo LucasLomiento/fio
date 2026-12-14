@@ -263,6 +263,20 @@ def _com_thread(ch, off, user, text, respostas=()):
     return pai
 
 
+if "--previa" in sys.argv[2:]:
+    # Histórico longo para rolar e uma mesma pendência no grupo e na busca de menções.
+    for i in range(90):
+        _com_thread("G0GRUPO1", -86400 - i * 300, "U0ANA01" if i % 2 else "U0BIA01",
+                    f"Contrato {190-i} · " + ("Conferi os valores e atualizei a planilha do projeto."
+                                              if i % 2 else "Recebemos a versão assinada. Já está na pasta da equipe."))
+    _com_thread("G0GRUPO1", -2300, "U0ME001", "Vi o contrato da Aurora, está tudo certo.")
+    _com_thread("G0GRUPO1", -2100, "U0ANA01",
+                "[Integração do portal] <@U0ME001> vamos reunir as etapas de pré-venda, venda e pós-venda "
+                "no painel de contratos. Você consegue conferir se os filtros estão certos?", [
+                    (-900, "U0BIA01", "Deixei os exemplos na planilha da equipe."),
+                    (-300, "U0ANA01", "<@U0ME001> conseguiu revisar os filtros do portal?"),
+                ])
+
 # o Rui pediu à Bia numa thread e ela não respondeu depois (esperam dela)
 _com_thread("C0AURO1", -6 * 3600, "U0BIA01", "Terminei a importação das páginas de referência da API no GitBook.", [
     (-5 * 3600, "U0RUI01", "<@U0BIA01> os diagramas sumiram em umas 4 páginas da importação, consegue ver isso hoje? "

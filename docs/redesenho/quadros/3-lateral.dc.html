@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Lateral em três partes</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#050505}
+a{color:#d6d6d6}a:hover{color:#fff}
+button{font:inherit;color:inherit}
+@keyframes pulsa{0%{box-shadow:0 0 0 0 rgba(226,222,186,.55)}100%{box-shadow:0 0 0 9px rgba(226,222,186,0)}}
+@keyframes pula{0%{transform:scale(1)}40%{transform:scale(1.25)}100%{transform:scale(1)}}
+@keyframes brilho{0%{background:rgba(226,222,186,.14)}100%{background:transparent}}
+</style>
+</helmet>
+<div style="width: 1040px; height: 900px; box-sizing: border-box; background: #0a0a0a; color: #f2f2f2; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; padding: 40px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 40px">
+
+  <section aria-label="Lateral de hoje" style="display: flex; flex-direction: column; gap: 10px; min-height: 0">
+    <div style="font-size: 12px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .06em">Hoje</div>
+    <div style="position: relative; flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; gap: 2px; font-size: 13.5px; color: #d6d6d6">
+      <div style="padding: 6px 10px">Início</div>
+      <div style="padding: 6px 10px; display: flex">Precisa de você<span style="margin-left: auto">6</span></div>
+      <div style="padding: 6px 10px; display: flex">Você prometeu<span style="margin-left: auto; color: #8a8a8a">2</span></div>
+      <div style="padding: 6px 10px; display: flex">Esperando dos outros<span style="margin-left: auto; color: #8a8a8a">4</span></div>
+      <div style="padding: 6px 10px; display: flex">Tarefas<span style="margin-left: auto; color: #8a8a8a">3</span></div>
+      <div style="padding: 12px 10px 4px; font-size: 12px; color: #8a8a8a">Minha equipe 1</div>
+      <div style="padding: 5px 10px">Caio Moreira</div>
+      <div style="padding: 12px 10px 4px; font-size: 12px; color: #8a8a8a">Claude acompanha 3</div>
+      <div style="padding: 5px 10px">#proj-aurora › Migração do…</div>
+      <div style="padding: 5px 10px">#sales-system › Fase 8 do…</div>
+      <div style="padding: 5px 10px">@Ana Prado › Orçamento…</div>
+      <div style="padding: 12px 10px 4px; font-size: 12px; color: #8a8a8a">Ferramentas</div>
+      <div style="padding: 5px 10px">Agenda</div><div style="padding: 5px 10px">Relatórios</div>
+      <div style="padding: 12px 10px 4px; font-size: 12px; color: #8a8a8a">Gestão</div>
+      <div style="padding: 5px 10px">Lara Mendes</div><div style="padding: 5px 10px">Rui Campos</div>
+      <div style="padding: 12px 10px 4px; font-size: 12px; color: #8a8a8a">Devs</div>
+      <div style="padding: 5px 10px">você (notas)</div><div style="padding: 5px 10px">Caio Moreira</div><div style="padding: 5px 10px">#dev-pedidos</div>
+      <div style="padding: 12px 10px 4px; font-size: 12px; color: #8a8a8a">Clientes</div>
+      <div style="padding: 5px 10px">#aurora-portal</div><div style="padding: 5px 10px">#aurora-qa</div><div style="padding: 5px 10px">#nimbus-setup</div>
+      <div style="position: absolute; left: 0; right: 0; bottom: 0; height: 120px; background: linear-gradient(transparent, #0a0a0a)"></div>
+    </div>
+    <p style="margin: 0; font-size: 13px; color: #8a8a8a; line-height: 1.5">Quatro listas, a equipe, as conversas do Claude e todas as seções do Slack no mesmo peso. A lateral rola e nada se destaca.</p>
+  </section>
+
+  <section aria-label="Lateral proposta" style="display: flex; flex-direction: column; gap: 10px; min-height: 0">
+    <div style="font-size: 12px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .06em">Proposta</div>
+    <nav aria-label="Lateral" style="flex: 1; display: flex; flex-direction: column; gap: 22px; font-size: 14px">
+      <div style="display: flex; flex-direction: column; gap: 2px">
+        <div style="padding: 7px 10px; color: #d6d6d6">Início</div>
+        <div style="padding: 7px 10px; border-radius: 9px; background: rgba(255,255,255,.08); display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px">
+          <span style="font-weight: 500">Agora</span>
+          <span style="{{ contaStyle }}">{{ agora }}</span>
+          <span style="font-size: 12.5px; color: #8a8a8a">{{ agoraDetalhe }}</span>
+        </div>
+        <div style="padding: 7px 10px; color: #d6d6d6">Pessoas</div>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 2px">
+        <div style="padding: 0 10px 6px; font-size: 12px; color: #8a8a8a">Conversas que o Claude lê</div>
+        <sc-for list="{{ conversas }}" as="c" hint-placeholder-count="3">
+          <div style="{{ c.linha }}">
+            <span style="{{ c.ponto }}"></span>
+            <div style="min-width: 0"><div style="font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ c.nome }}</div><div style="font-size: 12.5px; color: {{ c.estCor }}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ c.estado }}</div></div>
+          </div>
+        </sc-for>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 2px">
+        <div style="padding: 0 10px 6px; font-size: 12px; color: #8a8a8a">Slack</div>
+        <sc-for list="{{ grupos }}" as="g" hint-placeholder-count="3">
+          <div>
+            <button onClick="{{ g.alternar }}" style="width: 100%; border: 0; background: transparent; cursor: pointer; padding: 7px 10px; display: flex; align-items: center; gap: 8px; color: #d6d6d6; text-align: left">
+              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" style="{{ g.seta }}"><path d="m3 2 3 3-3 3" fill="none" stroke="#8a8a8a" stroke-width="1.5" stroke-linecap="round"></path></svg>
+              {{ g.nome }}<span style="margin-left: auto; font-size: 12.5px; color: {{ g.novCor }}">{{ g.resumo }}</span>
+            </button>
+            <div style="display: grid; grid-template-rows: {{ g.linhas }}; transition: grid-template-rows .35s ease">
+              <div style="overflow: hidden; min-height: 0">
+                <sc-for list="{{ g.itens }}" as="x" hint-placeholder-count="2">
+                  <div style="padding: 5px 10px 5px 28px; color: {{ x.cor }}; font-weight: {{ x.peso }}; font-size: 13.5px">{{ x.nome }}</div>
+                </sc-for>
+              </div>
+            </div>
+          </div>
+        </sc-for>
+      </div>
+    </nav>
+  </section>
+
+  <section aria-label="Por quê" style="display: flex; flex-direction: column; gap: 22px; padding-top: 28px; line-height: 1.55">
+    <div>
+      <div style="font-weight: 600">Para você</div>
+      <div style="color: #b5b5b5">Só o que pede uma ação sua, num número só. As quatro listas viram filtros dentro de Agora.</div>
+    </div>
+    <div>
+      <div style="font-weight: 600">Conversas que o Claude lê</div>
+      <div style="color: #b5b5b5">Cada uma diz o estado em palavras: precisa de você, em dia, lendo. Quando chega algo novo, o ponto pisca uma vez e a linha acende.</div>
+    </div>
+    <div>
+      <div style="font-weight: 600">Slack</div>
+      <div style="color: #b5b5b5">Fica fechado. Só o que tem novidade aparece à vista; as seções do Slack continuam lá dentro, do jeito que você organizou.</div>
+    </div>
+    <div>
+      <div style="font-weight: 600">Equipe</div>
+      <div style="color: #b5b5b5">Sai da lateral e vira Pessoas: uma página com todo mundo e o que cada um tem em aberto.</div>
+    </div>
+    <button onClick="{{ alternarDemo }}" style="align-self: flex-start; margin-top: auto; height: 34px; padding: 0 14px; border: 0; border-radius: 9px; background: rgba(255,255,255,.07); cursor: pointer; font-size: 13px">{{ demoTexto }}</button>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1040,"height":900}}'>
+const GR = [
+  { k: 'fav', nome: 'Favoritas', itens: [['@Ana Prado', 1], ['#proj-aurora', 0]] },
+  { k: 'dm', nome: 'Diretas', itens: [['Rui Campos', 1], ['Bia Nunes', 0], ['Caio Moreira', 0]] },
+  { k: 'can', nome: 'Canais e projetos', itens: [['Ferramentas · 2', 0], ['Gestão · 2', 0], ['Devs · 3', 1], ['Clientes · 5', 1]] }
+];
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { abertos: { dm: true }, nova: false, extra: 0, demo: true, passo: 0, bate: 0 }; }
+  componentDidMount() { this.i = setInterval(() => this.tick(), 2200); }
+  componentWillUnmount() { clearInterval(this.i); }
+  tick() {
+    if (!this.state.demo) return;
+    const p = this.state.passo % 6;
+    this.setState({ passo: this.state.passo + 1 });
+    if (p === 0) this.setState({ nova: true, extra: 1, bate: this.state.bate + 1 });
+    if (p === 2) this.setState({ abertos: { dm: true, can: true } });
+    if (p === 4) this.setState({ abertos: { dm: true } });
+    if (p === 5) this.setState({ nova: false, extra: 0, bate: this.state.bate + 1 });
+  }
+  renderVals() {
+    const st = this.state;
+    const conv = [
+      { nome: '#proj-aurora', estado: st.nova ? 'agora · Rui: o deploy pode ser às 9h?' : 'precisa de você · revisão do onboarding', cor: '#e2deba', nova: st.nova },
+      { nome: '#sales-system', estado: 'tarefa para hoje · db/23 até 18h', cor: '#e2deba', nova: false },
+      { nome: '@Ana Prado', estado: 'em dia · orçamento amanhã', cor: '#99d399', nova: false },
+      { nome: '#aurora-qa', estado: 'o Claude está lendo…', cor: '#8a8a8a', nova: false }
+    ];
+    return {
+      agora: 6 + st.extra,
+      agoraDetalhe: (2 + st.extra) + ' para hoje · 1 atrasada',
+      contaStyle: 'min-width: 22px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 10px; background: #e2deba; color: #0a0a0a; font-size: 12px; font-weight: 600; display: grid; place-items: center; animation: ' + (st.bate % 2 ? 'pula' : 'none') + ' .45s ease',
+      conversas: conv.map((c) => ({ ...c, estCor: c.nova ? '#e2deba' : '#8a8a8a',
+        linha: 'display: grid; grid-template-columns: 8px minmax(0, 1fr); column-gap: 10px; padding: 7px 10px; border-radius: 9px;' + (c.nova ? ' animation: brilho 2s ease;' : ''),
+        ponto: 'width: 7px; height: 7px; border-radius: 50%; margin-top: 7px; background: ' + c.cor + ';' + (c.nova ? ' animation: pulsa 1.1s ease 2;' : '') })),
+      grupos: GR.map((g) => {
+        const ab = !!st.abertos[g.k], nov = g.itens.filter((x) => x[1]).length;
+        return { nome: g.nome, resumo: nov ? nov + (nov > 1 ? ' novas' : ' nova') : g.itens.length, novCor: nov ? '#e2deba' : '#8a8a8a',
+          linhas: ab ? '1fr' : '0fr', seta: 'transition: transform .3s ease; transform: rotate(' + (ab ? 90 : 0) + 'deg)',
+          itens: g.itens.map(([n, v]) => ({ nome: n, cor: v ? '#f2f2f2' : '#b5b5b5', peso: v ? 600 : 400 })),
+          alternar: () => this.setState({ demo: false, abertos: { ...st.abertos, [g.k]: !ab } }) };
+      }),
+      demoTexto: st.demo ? 'Pausar a demonstração' : 'Ver a demonstração',
+      alternarDemo: () => this.setState({ demo: !st.demo })
+    };
+  }
+}
+</script>
+</body>
+</html>

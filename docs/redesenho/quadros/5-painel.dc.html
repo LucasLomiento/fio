@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Painel que segue o contexto</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#050505}
+a{color:#d6d6d6}a:hover{color:#fff}
+button{font:inherit;color:inherit}
+@keyframes vemA{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
+@keyframes vemB{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:none}}
+@keyframes sobeA{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes sobeB{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+</style>
+</helmet>
+<div style="width: 1280px; height: 860px; box-sizing: border-box; background: #0a0a0a; color: #f2f2f2; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; padding: 36px 48px; display: flex; flex-direction: column; gap: 20px">
+  <div style="display: flex; align-items: center; gap: 22px">
+    <p style="margin: 0; max-width: 620px; color: #b5b5b5; line-height: 1.55">Hoje o painel tem três abas (Claude, Detalhes, Hoje) e você escolhe. A ideia: ele mostra sozinho o que importa para o que está aberto no meio.</p>
+    <div role="tablist" aria-label="O que está aberto" style="margin-left: auto; display: flex; gap: 6px">
+      <sc-for list="{{ abas }}" as="a" hint-placeholder-count="3">
+        <button role="tab" onClick="{{ a.pick }}" style="{{ a.estilo }}">{{ a.nome }}</button>
+      </sc-for>
+    </div>
+  </div>
+
+  <div style="flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 380px; border-radius: 14px; overflow: hidden; background: #0d0d0d">
+    <section aria-label="Meio" style="padding: 26px 30px; min-width: 0">
+      <div style="{{ animMeio }}">
+        <sc-if value="{{ eInicio }}" hint-placeholder-val="{{ true }}">
+          <div style="font-size: 22px; font-weight: 600">Boa tarde, Lucas</div>
+          <div style="margin-top: 6px; color: #b5b5b5">Uma coisa atrasada, dois prazos ainda hoje e duas reuniões pela frente.</div>
+          <div style="margin-top: 26px; display: flex; flex-direction: column; gap: 14px">
+            <div style="display: flex; gap: 12px; align-items: baseline"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8a8a8a; width: 44px">14:00</span>Aurora · alinhamento do deploy</div>
+            <div style="display: flex; gap: 12px; align-items: baseline"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8a8a8a; width: 44px">16:30</span>Revisão do PR #12 com o Caio</div>
+            <div style="display: flex; gap: 12px; align-items: baseline"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #e2deba; width: 44px">18:00</span>Rodar o db/23 para a Bia</div>
+          </div>
+        </sc-if>
+        <sc-if value="{{ eConversa }}" hint-placeholder-val="{{ false }}">
+          <div style="font-size: 18px; font-weight: 600">#proj-aurora</div>
+          <div style="color: #8a8a8a; font-size: 13px">Migração do portal · deploy sexta · 4 pessoas</div>
+          <div style="margin-top: 22px; display: flex; flex-direction: column; gap: 16px">
+            <sc-for list="{{ msgs }}" as="m" hint-placeholder-count="4">
+              <div style="display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 12px">
+                <span style="width: 30px; height: 30px; border-radius: 8px; background: rgba(255,255,255,.08); display: grid; place-items: center; font-size: 11px; font-weight: 600">{{ m.ini }}</span>
+                <div><div style="font-size: 13px"><b style="font-weight: 600">{{ m.de }}</b> <span style="color: #8a8a8a">{{ m.h }}</span></div><div style="margin-top: 2px; line-height: 1.5; color: #d6d6d6">{{ m.t }}</div></div>
+              </div>
+            </sc-for>
+          </div>
+        </sc-if>
+        <sc-if value="{{ ePessoa }}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; align-items: center; gap: 12px"><span style="width: 40px; height: 40px; border-radius: 10px; background: rgba(255,255,255,.08); display: grid; place-items: center; font-weight: 600">BN</span><div><div style="font-size: 18px; font-weight: 600">Bia Nunes</div><div style="color: #8a8a8a; font-size: 13px">Dados · em 3 conversas com você</div></div></div>
+          <div style="margin-top: 24px; display: flex; flex-direction: column; gap: 18px">
+            <div><div style="font-weight: 500">#sales-system › Fase 8 do dashboard</div><div style="color: #b5b5b5; margin-top: 3px">Terminou a fase 8; testa amanhã cedo depois do db/23.</div></div>
+            <div><div style="font-weight: 500">grupo: Ana, Bia e você › Export</div><div style="color: #b5b5b5; margin-top: 3px">O limite da API acabou; quer terminar na sexta.</div></div>
+          </div>
+        </sc-if>
+      </div>
+    </section>
+
+    <aside aria-label="Painel da direita" style="padding: 26px 28px; background: #111111; min-width: 0">
+      <div style="{{ animPainel }}">
+        <div style="font-size: 12px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .06em">{{ rotulo }}</div>
+        <sc-if value="{{ eInicio }}" hint-placeholder-val="{{ true }}">
+          <div style="margin-top: 14px; font-weight: 600">Reuniões</div>
+          <div style="margin-top: 8px; display: grid; grid-template-columns: 50px minmax(0, 1fr); row-gap: 8px; color: #d6d6d6"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8a8a8a">14:00</span><span>Aurora · deploy</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8a8a8a">16:30</span><span>PR #12 com o Caio</span></div>
+          <div style="margin-top: 24px; font-weight: 600">Prazos de hoje</div>
+          <div style="margin-top: 8px; display: grid; grid-template-columns: 50px minmax(0, 1fr); row-gap: 8px; color: #d6d6d6"><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #e2deba">17:00</span><span>Lista de páginas para o Rui</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #e2deba">18:00</span><span>db/23 para a Bia</span></div>
+        </sc-if>
+        <sc-if value="{{ eConversa }}" hint-placeholder-val="{{ false }}">
+          <p style="margin: 12px 0 0; line-height: 1.6; color: #d6d6d6">A migração vai ao ar sexta às 10h. Falta a sua revisão do onboarding; o PR #12 já foi aprovado.</p>
+          <div style="margin-top: 22px; font-weight: 600">Esperam de você</div>
+          <div style="margin-top: 6px; color: #e2deba; line-height: 1.5">Rui: consegue revisar a seção de onboarding?</div>
+          <button style="margin-top: 10px; height: 34px; padding: 0 14px; border: 0; border-radius: 9px; background: #f2f2f2; color: #0a0a0a; font-weight: 600; font-size: 13px; cursor: pointer">Escrever a resposta</button>
+          <div style="margin-top: 22px; font-weight: 600">Suas tarefas aqui</div>
+          <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 8px; color: #d6d6d6"><span>Revisar a seção de onboarding</span><span>Mandar a lista de páginas com erro</span></div>
+        </sc-if>
+        <sc-if value="{{ ePessoa }}" hint-placeholder-val="{{ false }}">
+          <div style="margin-top: 14px; font-weight: 600">Ela espera de você</div>
+          <div style="margin-top: 6px; color: #e2deba">Rodar o db/23 · hoje 18:00</div>
+          <div style="margin-top: 22px; font-weight: 600">Você espera dela</div>
+          <div style="margin-top: 6px; color: #d6d6d6">Resposta sobre o export na sexta</div>
+          <div style="margin-top: 22px; font-weight: 600">Esta semana</div>
+          <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 8px; color: #b5b5b5"><span>Entregou a fase 8 · ter</span><span>Pediu o db/23 · hoje</span></div>
+        </sc-if>
+      </div>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":860}}'>
+const ABAS = [['inicio', 'Início', 'Hoje'], ['conversa', '#proj-aurora', 'O Claude nesta conversa'], ['pessoa', 'Bia Nunes', 'Com a Bia']];
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { i: 0, n: 0, demo: true }; }
+  componentDidMount() { this.t = setInterval(() => { if (this.state.demo) this.setState({ i: (this.state.i + 1) % 3, n: this.state.n + 1 }); }, 3200); }
+  componentWillUnmount() { clearInterval(this.t); }
+  renderVals() {
+    const st = this.state, k = ABAS[st.i][0], par = st.n % 2;
+    return {
+      abas: ABAS.map(([kk, nome], j) => ({ nome, pick: () => this.setState({ i: j, n: st.n + 1, demo: false }),
+        estilo: 'height: 32px; padding: 0 12px; border: 0; border-radius: 8px; cursor: pointer; font-size: 13px; transition: background .25s ease; background: ' + (j === st.i ? 'rgba(255,255,255,.1)' : 'transparent') + '; color: ' + (j === st.i ? '#f2f2f2' : '#8a8a8a') })),
+      eInicio: k === 'inicio', eConversa: k === 'conversa', ePessoa: k === 'pessoa', rotulo: ABAS[st.i][2],
+      animMeio: 'animation: ' + (par ? 'sobeA' : 'sobeB') + ' .4s ease both',
+      animPainel: 'animation: ' + (par ? 'vemA' : 'vemB') + ' .45s ease .08s both',
+      msgs: [
+        { ini: 'RC', de: 'Rui Campos', h: '12:56', t: 'consegue revisar a seção de onboarding até quinta 17h? é o que falta pro deploy' },
+        { ini: 'BN', de: 'Bia Nunes', h: '13:02', t: 'subi as páginas de referência da API, ficaram 23 com erro' },
+        { ini: 'CM', de: 'Caio Moreira', h: '13:40', t: 'PR #12 aprovado, pode seguir' },
+        { ini: 'AP', de: 'Ana Prado', h: '14:05', t: 'boa. manda o link quando terminar' }
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

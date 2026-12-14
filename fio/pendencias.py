@@ -58,6 +58,17 @@ def _cobrancas(msgs: list[dict]) -> int:
     return n
 
 
+def mencoes_por_mensagem(itens: list[dict]) -> dict:
+    """A raiz e as marcações de uma thread são uma só pendência, inclusive no grupo."""
+    indice = {}
+    for x in itens:
+        if x.get("tipo") == "mencao" and x.get("channel"):
+            for ts in [x.get("root"), x.get("ultima_ts"), *(m.get("ts") for m in x.get("marcacoes") or [])]:
+                if ts:
+                    indice[x["channel"], ts] = x
+    return indice
+
+
 # ---------------------------------------------------------------------------
 # promessas: "te mando até umas 17h", "subo a correção hoje ainda", "I'll send it by 5pm"
 # ---------------------------------------------------------------------------
@@ -357,7 +368,7 @@ class Varredura:
             grupos.setdefault((ch, root), []).append(m)
         ordem = sorted(grupos.items(), key=lambda kv: -max(_f(x["ts"]) for x in kv[1]))
         for (ch, root), ms in ordem:
-            ms.sort(key=lambda x: _f(x["ts"]))
+            ms = sorted({m["ts"]: m for m in ms}.values(), key=lambda x: _f(x["ts"]))
             ultima = ms[-1]
             L = _f(ultima["ts"])
             ck = f"th:{ch}:{root}"
@@ -385,15 +396,18 @@ class Varredura:
                         "n": _cobrancas(pedidos), "contexto": c.get("contexto") or [], "titulo": c.get("titulo"),
                         "pessoas": sorted({p.get("userName") or "?" for p in pedidos})}
             else:   # ainda não deu para ler a thread: fica com o que a busca trouxe
+                pedidos = ms
                 item = {"desde": ms[0]["ts"], "ultima_ts": ultima["ts"], "de": ultima.get("userName"),
                         "de_id": ultima.get("user"), "avatar": ultima.get("avatar"), "texto": ultima.get("text"),
                         "n": _cobrancas(ms), "contexto": [_leve(x) for x in ms[-4:]], "titulo": None,
                         "pessoas": sorted({x.get("userName") or "?" for x in ms})}
             voce.append({**item, "key": f"aw:{ch}:{root}", "tipo": "mencao", "channel": ch,
+                         "marcacoes": [_leve(m) for m in pedidos[-10:]],
                          "thread_ts": root if (na_thread or (c or {}).get("tem_thread")) else None,
                          "root": root, "label": ultima.get("channelName"), "permalink": ultima.get("permalink")})
 
         # 2) DMs e grupos: quem falou por último?
+        marcadas = mencoes_por_mensagem(voce)
         for r in recentes:
             if r.get("tipo") not in ("dm", "grupo") or not r.get("latest"):
                 continue
@@ -420,8 +434,22 @@ class Varredura:
             if depois and all(_fechamento(d.get("text")) for d in depois):
                 depois = []   # "valeu!", "ok 👍": não pede resposta
             if depois and not c.get("reagi"):
-                if r.get("tipo") == "grupo" and not any(d.get("mencionaMe") or "?" in (d.get("text") or "") for d in depois):
-                    continue
+                if r.get("tipo") == "grupo":
+                    # As falas entre pedidos não são cobranças. Uma resposta na thread
+                    # pode já ter resolvido uma menção que ainda aparece no grupo.
+                    separadas = []
+                    for d in depois:
+                        if not d.get("mencionaMe") and "?" not in (d.get("text") or ""):
+                            continue
+                        raiz = d.get("thread_ts") or d["ts"]
+                        if (ch, raiz) in marcadas or (ch, d["ts"]) in marcadas or f"{ch}:{raiz}" in seguidas:
+                            continue
+                        if (self.cache.get(f"th:{ch}:{raiz}") or {}).get("respondida") or _fechamento(d.get("text")):
+                            continue
+                        separadas.append(d)
+                    depois = separadas
+                    if not depois:
+                        continue
                 ult = depois[-1]
                 voce.append({"key": f"aw:{ch}", "tipo": r["tipo"], "channel": ch, "thread_ts": None, "root": None,
                              "desde": depois[0]["ts"], "ultima_ts": ult["ts"], "de": ult.get("userName"),

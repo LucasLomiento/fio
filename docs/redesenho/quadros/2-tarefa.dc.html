@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>A tarefa abre por inteiro</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#050505}
+a{color:#d6d6d6}a:hover{color:#fff}
+button{font:inherit;color:inherit}
+@keyframes marca{0%{transform:scale(.4);opacity:0}60%{transform:scale(1.15);opacity:1}100%{transform:scale(1)}}
+.lin:hover{background:rgba(255,255,255,.04)}
+</style>
+</helmet>
+<div style="width: 1280px; height: 900px; box-sizing: border-box; background: #0a0a0a; color: #f2f2f2; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; padding: 40px 48px; display: grid; grid-template-columns: 400px minmax(0, 1fr); column-gap: 64px">
+
+  <section aria-label="Como é hoje" style="display: flex; flex-direction: column; gap: 14px">
+    <div style="font-size: 12px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .06em">Hoje no Fio</div>
+    <p style="margin: 0; color: #d6d6d6; line-height: 1.55">A linha corta o título no meio, e os três botões repetem em todas as tarefas. Para saber do que se trata, é preciso abrir a conversa.</p>
+    <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 6px; opacity: .8">
+      <div style="display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; padding: 8px 0">
+        <span style="width: 30px; height: 30px; border-radius: 7px; background: rgba(255,255,255,.06); display: grid; place-items: center"><span style="width: 8px; height: 8px; border-radius: 50%; background: #e2deba"></span></span>
+        <div style="min-width: 0"><div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Separar as páginas que deram erro na importação e mandar</div><div style="font-size: 12.5px; color: #8a8a8a">#proj-aurora</div></div>
+        <span style="font-size: 12px; color: #e2deba">hoje 18:00</span>
+      </div>
+      <div style="display: flex; gap: 6px; padding-left: 40px">
+        <span style="height: 26px; padding: 0 10px; border-radius: 7px; background: rgba(255,255,255,.08); font-size: 12.5px; display: flex; align-items: center">Ver conversa</span>
+        <span style="height: 26px; padding: 0 10px; font-size: 12.5px; color: #8a8a8a; display: flex; align-items: center">Feita</span>
+        <span style="height: 26px; padding: 0 10px; font-size: 12.5px; color: #8a8a8a; display: flex; align-items: center">Adiar</span>
+      </div>
+      <div style="display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; padding: 8px 0; margin-top: 8px">
+        <span style="width: 30px; height: 30px; border-radius: 7px; background: rgba(255,255,255,.06); display: grid; place-items: center"><span style="width: 8px; height: 8px; border-radius: 50%; background: #8a8a8a"></span></span>
+        <div style="min-width: 0"><div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Conferir os links quebrados do portal antigo e corrigir</div><div style="font-size: 12.5px; color: #8a8a8a">grupo: Ana, Bia e você</div></div>
+        <span style="font-size: 12px; color: #8a8a8a">sem prazo</span>
+      </div>
+      <div style="display: flex; gap: 6px; padding-left: 40px">
+        <span style="height: 26px; padding: 0 10px; border-radius: 7px; background: rgba(255,255,255,.08); font-size: 12.5px; display: flex; align-items: center">Ver conversa</span>
+        <span style="height: 26px; padding: 0 10px; font-size: 12.5px; color: #8a8a8a; display: flex; align-items: center">Feita</span>
+        <span style="height: 26px; padding: 0 10px; font-size: 12.5px; color: #8a8a8a; display: flex; align-items: center">Adiar</span>
+      </div>
+    </div>
+    <div style="margin-top: auto; display: flex; flex-direction: column; gap: 12px; color: #d6d6d6; line-height: 1.5">
+      <div style="font-size: 12px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .06em">O que muda</div>
+      <div>O título aparece inteiro, quebrando linha.</div>
+      <div>Embaixo, a conversa, o assunto e quem pediu.</div>
+      <div>Um clique abre a tarefa ali mesmo: o resumo do Claude, a mensagem e as etapas.</div>
+      <div>Os botões só aparecem na tarefa aberta, e marcar como feita é a bolinha da esquerda, como na lateral.</div>
+    </div>
+  </section>
+
+  <section aria-label="Proposta" style="display: flex; flex-direction: column; min-width: 0">
+    <div style="display: flex; align-items: baseline; gap: 12px">
+      <h1 style="margin: 0; font-size: 24px; font-weight: 600">Tarefas</h1><span style="color: #8a8a8a">{{ contagem }}</span>
+    </div>
+    <div style="margin-top: 18px; display: flex; flex-direction: column; margin-left: -12px; margin-right: -12px">
+      <sc-for list="{{ tarefas }}" as="t" hint-placeholder-count="4">
+        <div style="{{ t.blocoStyle }}">
+          <div style="display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; column-gap: 12px; align-items: start; padding: 12px">
+            <button aria-label="Marcar como feita" onClick="{{ t.feita }}" style="{{ t.ckStyle }}">
+              <sc-if value="{{ t.feito }}" hint-placeholder-val="{{ false }}"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" style="animation: marca .35s ease both"><path d="m2.5 6.2 2.3 2.3 4.7-5" fill="none" stroke="#0a0a0a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if>
+            </button>
+            <button class="lin" onClick="{{ t.abrir }}" style="border: 0; background: transparent; text-align: left; padding: 0; cursor: pointer; min-width: 0; display: flex; flex-direction: column; gap: 4px; border-radius: 6px">
+              <span style="{{ t.tituloStyle }}">{{ t.titulo }}</span>
+              <span style="font-size: 12.5px; color: #8a8a8a">{{ t.conv }} <span style="color: #b5b5b5">› {{ t.assunto }}</span> · {{ t.origem }}</span>
+            </button>
+            <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; white-space: nowrap; padding-top: 3px; color: {{ t.prazoCor }}">{{ t.prazo }}</span>
+          </div>
+          <div style="display: grid; grid-template-rows: {{ t.linhas }}; transition: grid-template-rows .4s ease">
+            <div style="overflow: hidden; min-height: 0">
+              <div style="padding: 0 12px 18px 46px; display: grid; grid-template-columns: minmax(0, 1fr) 210px; column-gap: 36px; opacity: {{ t.opac }}; transition: opacity .3s ease .1s">
+                <div style="display: flex; flex-direction: column; gap: 14px; min-width: 0">
+                  <div>
+                    <div style="font-size: 12px; color: #8a8a8a">O que o Claude entendeu</div>
+                    <p style="margin: 5px 0 0; line-height: 1.6; color: #d6d6d6">{{ t.resumo }}</p>
+                  </div>
+                  <div style="display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 10px">
+                    <span style="width: 24px; height: 24px; border-radius: 7px; background: rgba(255,255,255,.08); display: grid; place-items: center; font-size: 10px; font-weight: 600">{{ t.ini }}</span>
+                    <div><div style="font-size: 13px"><b style="font-weight: 600">{{ t.de }}</b> <span style="color: #8a8a8a">{{ t.quando }}</span></div><div style="margin-top: 2px; line-height: 1.5; color: #d6d6d6">{{ t.msg }}</div></div>
+                  </div>
+                  <div style="display: flex; gap: 8px">
+                    <a href="1-agora.dc.html" style="height: 34px; padding: 0 14px; border-radius: 9px; background: #f2f2f2; color: #0a0a0a; font-weight: 600; font-size: 13px; display: flex; align-items: center; text-decoration: none">Abrir a conversa</a>
+                    <button style="height: 34px; padding: 0 12px; border: 0; border-radius: 9px; background: rgba(255,255,255,.07); cursor: pointer; font-size: 13px">Adiar</button>
+                    <button style="height: 34px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent; color: #8a8a8a; cursor: pointer; font-size: 13px">Lembrar no sino</button>
+                  </div>
+                </div>
+                <div style="display: flex; flex-direction: column; gap: 9px">
+                  <div style="font-size: 12px; color: #8a8a8a">Etapas</div>
+                  <sc-for list="{{ t.etapas }}" as="e" hint-placeholder-count="3">
+                    <div style="display: grid; grid-template-columns: 14px minmax(0, 1fr); column-gap: 8px; font-size: 13px; line-height: 1.4">
+                      <span style="width: 11px; height: 11px; margin-top: 3px; box-sizing: border-box; border-radius: 3px; border: 1.5px solid {{ e.cor }}; background: {{ e.fundo }}"></span><span style="color: {{ e.txt }}">{{ e.t }}</span>
+                    </div>
+                  </sc-for>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":900}}'>
+const T = [
+  { id: 't1', titulo: 'Separar as páginas que deram erro na importação e mandar a lista para o Rui revisar antes de sexta', conv: '#proj-aurora', assunto: 'Migração do portal', origem: 'pedido de Rui · ontem 12:56', prazo: 'hoje 18:00', cor: '#e2deba', resumo: 'A importação terminou com 23 páginas com erro. O Rui quer a lista separada por tipo de erro para decidir o que corrigir antes do deploy de sexta.', ini: 'RC', de: 'Rui Campos', quando: 'ontem 12:56', msg: 'manda a lista das que deram erro? quero olhar antes de sexta', etapas: [['Importação rodou', 1], ['Separar por tipo de erro', 0], ['Mandar ao Rui', 0]] },
+  { id: 't2', titulo: 'Rodar o db/23 no banco antes das 18h', conv: '#sales-system', assunto: 'Fase 8 do dashboard', origem: 'pedido de Bia · hoje 11:58', prazo: 'hoje 18:00', cor: '#e2deba', resumo: 'A Bia precisa do db/23 rodado para testar a fase 8 amanhã cedo. É a única coisa que trava o teste dela.', ini: 'BN', de: 'Bia Nunes', quando: 'hoje 11:58', msg: 'você consegue rodar o db/23 hoje, antes das 18h?', etapas: [['Você disse que roda', 1], ['Rodar o db/23', 0], ['Avisar a Bia', 0]] },
+  { id: 't3', titulo: 'Conferir os links quebrados do portal antigo e corrigir os que o cliente marcou na planilha', conv: 'grupo: Ana, Bia e você', assunto: 'Ajustes do portal', origem: 'pedido de Ana · ter 16:20', prazo: 'sem prazo', cor: '#8a8a8a', resumo: 'O cliente marcou 14 links quebrados numa planilha. A Ana pediu que você corrija os que são do portal antigo; os outros ficam com ela.', ini: 'AP', de: 'Ana Prado', quando: 'ter 16:20', msg: 'subi a planilha com os links que o cliente achou. os do portal antigo ficam contigo?', etapas: [['Planilha recebida', 1], ['Corrigir os do portal antigo', 0]] },
+  { id: 't4', titulo: 'Escrever o passo a passo de importação para o time de suporte', conv: '#proj-aurora', assunto: 'Migração do portal', origem: 'combinado na reunião · ter', prazo: 'amanhã 17:00', cor: '#d6d6d6', resumo: 'Depois do deploy, as dúvidas do cliente chegam ao suporte. Combinaram um passo a passo curto de como importar as páginas antigas.', ini: 'RC', de: 'Rui Campos', quando: 'ter 10:31', msg: 'alguém escreve o passo a passo da importação pro suporte?', etapas: [['Você assumiu', 1], ['Escrever', 0], ['Rui revisa', 0]] }
+];
+const ROTEIRO = ['t1', 't2', 'ok:t2', 't3', 'fecha', 'volta'];
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { aberta: 't1', feitas: [], demo: true, passo: 0 }; }
+  componentDidMount() { this.i = setInterval(() => this.tick(), 2400); }
+  componentWillUnmount() { clearInterval(this.i); }
+  tick() {
+    if (!this.state.demo) return;
+    const a = ROTEIRO[this.state.passo % ROTEIRO.length];
+    this.setState({ passo: this.state.passo + 1 });
+    if (a === 'fecha') return this.setState({ aberta: null });
+    if (a === 'volta') return this.setState({ feitas: [], aberta: 't1' });
+    if (a.indexOf('ok:') === 0) return this.setState({ feitas: this.state.feitas.concat([a.slice(3)]) });
+    this.setState({ aberta: a });
+  }
+  renderVals() {
+    const st = this.state;
+    const tarefas = T.map((t) => {
+      const ab = st.aberta === t.id, ok = st.feitas.indexOf(t.id) >= 0;
+      return { ...t, feito: ok, prazoCor: ok ? '#8a8a8a' : t.cor, linhas: ab ? '1fr' : '0fr', opac: ab ? 1 : 0,
+        blocoStyle: 'border-radius: 12px; transition: background .3s ease; background: ' + (ab ? 'rgba(255,255,255,.05)' : 'transparent'),
+        tituloStyle: 'font-size: 15px; line-height: 1.45; ' + (ok ? 'color: #8a8a8a; text-decoration: line-through' : 'color: #f2f2f2'),
+        ckStyle: 'width: 20px; height: 20px; margin-top: 1px; padding: 0; border-radius: 50%; cursor: pointer; display: grid; place-items: center; transition: background .25s ease, border-color .25s ease; border: 1.5px solid ' + (ok ? '#99d399' : '#5a5a5a') + '; background: ' + (ok ? '#99d399' : 'transparent'),
+        etapas: t.etapas.map(([x, k]) => ({ t: x, cor: k ? '#99d399' : '#5a5a5a', fundo: k ? '#99d399' : 'transparent', txt: k ? '#8a8a8a' : '#d6d6d6' })),
+        abrir: () => this.setState({ demo: false, aberta: ab ? null : t.id }),
+        feita: () => this.setState({ demo: false, feitas: ok ? st.feitas.filter((x) => x !== t.id) : st.feitas.concat([t.id]) }) };
+    });
+    const abertas = T.length - st.feitas.length;
+    return { tarefas, contagem: abertas + ' abertas · 2 para hoje' };
+  }
+}
+</script>
+</body>
+</html>

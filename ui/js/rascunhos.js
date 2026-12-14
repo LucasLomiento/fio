@@ -1,0 +1,138 @@
+"use strict";
+// Uma edição por destino. O texto pendente pertence à conversa, mesmo que a
+// caixa de texto já tenha sido desmontada para abrir outra thread.
+let seqRascunho=0;
+function rascunhoDe(c){
+  return c.edicao||D.rascunhos?.[chaveRasc(c.ch,c.th)];
+}
+function caixaDe(c){
+  return Object.keys(UI.comp).find(o=>UI.comp[o]===c && $('#resp-'+o));
+}
+function iniciarRascunho(c,texto,descartar=false){
+  clearTimeout(c.timerSalvar);
+  const revisao=Date.now()+'-'+(++seqRascunho);
+  const mencoes=Object.fromEntries(Object.entries(c.mencoes).filter(([nome])=>texto.includes('@'+nome)));
+  c.mencoes=mencoes;
+  c.edicao={revisao,texto,mencoes,nome:nomeConversa(c.ch),t:agora(),descartar};
+  c.erroSalvar=false;
+  c.servidor=texto;
+  c.timerSalvar=setTimeout(()=>salvarRascunho(c),480);
+}
+function salvarRascunho(c){
+  const r=c?.edicao;
+  if(!r || c.salvando===r.revisao) return;
+  clearTimeout(c.timerSalvar);
+  c.salvando=r.revisao;
+  c.erroSalvar=false;
+  send({action:'rascunho_chat',channel:c.ch,thread_ts:c.th,texto:r.texto,nome:r.nome,mencoes:r.mencoes,revisao:r.revisao});
+}
+function salvarCaixas(){
+  for(const c of Object.values(UI.comp)) salvarRascunho(c);
+}
+document.addEventListener('focusout',e=>{
+  if(e.target.id==='resp-main') salvarRascunho(UI.comp.main);
+  if(e.target.id==='resp-thread') salvarRascunho(UI.comp.thread);
+});
+document.addEventListener('visibilitychange',()=>{if(document.hidden) salvarCaixas();});
+window.addEventListener('pagehide',salvarCaixas);
+function resultadoRascunho(r){
+  const c=COMP[r.key];
+  if(!c?.edicao || r.revisao!==c.edicao.revisao) return;
+  c.salvando=null;
+  if(!r.ok){
+    if(c.edicao.descartar) {
+      c.edicao=null;
+      toast('Não foi possível descartar o rascunho.');
+    } else {
+      c.erroSalvar=true;
+      toast('O rascunho está só nesta janela. Não consegui gravar no computador.',[
+        {t:'Tentar salvar',fn:()=>salvarRascunho(c)}],10000);
+    }
+  }else{
+    const textos=D.rascunhos??={};
+    if(c.edicao.texto) textos[r.key]=c.edicao;
+    else delete textos[r.key];
+    c.edicao=null;
+  }
+  const onde=caixaDe(c);
+  if(onde) pintarComposer(onde);
+  atualizarRascunhos();
+}
+function atualizarRascunhos(){
+  renderSide();
+  if(UI.sel==='lista:rascunhos'||UI.sel==='dia') renderMain();
+}
+function limparTextoEnviado(c,revisao){
+  const r=rascunhoDe(c);
+  if(r && (r.revisao||'')!==revisao) return;
+  clearTimeout(c.timerSalvar);
+  c.edicao=null;
+  c.erroSalvar=false;
+  c.mencoes={};
+  c.servidor='';
+  const onde=caixaDe(c);
+  if(onde){ const ta=$('#resp-'+onde); ta.value=''; autoAltura(ta); }
+  if(D.rascunhos) delete D.rascunhos[chaveRasc(c.ch,c.th)];
+}
+function infoRascunho(c){
+  if(c.erroSalvar) return '<span class="err">Rascunho ainda não salvo</span>';
+  const partes=[];
+  if(rascunhoDe(c)?.texto?.trim()) partes.push(c.edicao?'Salvando no Fio…':'Rascunho salvo no Fio');
+  if(c.arquivos.length) partes.push('Anexos só nesta janela');
+  return partes.join(' · ');
+}
+function listaRascunhos(){
+  const textos=D.rascunhos||{}, todos=[];
+  for(const k of new Set([...Object.keys(textos),...Object.keys(COMP)])){
+    if(!k.startsWith('c:') && !k.startsWith('t:')) continue;
+    const [,channel,thread]=k.split(':'), c=COMP[k];
+    const r=c?.edicao?.descartar?textos[k]:c?.edicao||textos[k];
+    const arquivos=c?.arquivos?.length||0;
+    if(!r?.texto?.trim() && !arquivos) continue;
+    const nome=nomeConversa(channel);
+    todos.push({k,channel,thread,nome:nome===channel?r?.nome||nome:nome,texto:r?.texto||'',arquivos,
+      t:r?.t||c?.anexado||0,claude:r?.do_claude,ocupado:c?.enviando||c?.agendando||c?.edicao?.descartar,erro:c?.erroSalvar});
+  }
+  return todos.sort((a,b)=>b.t-a.t);
+}
+function listaAgendadas(){
+  return (D.agendadas?.itens||[]).filter(x=>Number(x.post_at)>agora()).sort((a,b)=>a.post_at-b.post_at);
+}
+function descartarRascunho(chave){
+  const i=listaRascunhos().find(x=>x.k===chave);
+  if(!i || i.ocupado || i.arquivos) return;
+  if(!armado('descartar:'+chave)){ armar('descartar:'+chave,()=>{ if(UI.sel==='lista:rascunhos') renderMain(); }); return; }
+  UI.armado=null;
+  const c=composerPara(i.channel,i.thread);
+  iniciarRascunho(c,'',true);
+  salvarRascunho(c);
+  renderMain();
+}
+function renderRascunhos(M){
+  const ras=listaRascunhos(), ags=listaAgendadas();
+  const secao=(nome,lista,linha)=>!lista.length?'':`<div class="rotulo-fio">${nome} <span>${lista.length}</span></div>${lista.map(linha).join('')}`;
+  const linha=(i,meta,acao)=>{
+    const nome=(i.thread?'Thread em ':'')+i.nome;
+    return `<div class="linha-rascunho">
+      <button class="texto-fila" ${attrAlvo(i)} title="Abrir ${esc(nome)}"><b>${esc(nome)}</b>
+        <small>${esc(meta)}</small><span>${esc(curto(i.texto,220))}</span></button>${acao}</div>`;
+  };
+  const textos=secao('Rascunhos',ras,i=>{
+    const meta=[i.t?quandoCurto(i.t):'',i.claude?'Sugestão do Claude para revisar':'',
+      i.arquivos?i.arquivos+(i.arquivos===1?' anexo':' anexos')+' só nesta janela':'',
+      i.erro?'Ainda não foi salvo':''].filter(Boolean).join(' · ');
+    const acao=i.ocupado||i.arquivos?'':`<button class="btn sm ghost" data-descartar="${esc(i.k)}">${armado('descartar:'+i.k)?'Confirmar descarte':'Descartar'}</button>`;
+    return linha(i,meta,acao);
+  });
+  const agendadas=secao('Agendadas no Slack',ags,x=>{
+    const i={channel:x.channel,thread:x.thread_ts,nome:nomeConversa(x.channel),texto:textoPlano(x.text)};
+    const meta=[quandoFuturo(+x.post_at),compararHora(+x.post_at)].filter(Boolean).join(' / ');
+    return linha(i,meta,`<button class="btn sm ghost" data-x="desagendar" data-id="${esc(x.id)}" data-ch="${esc(x.channel)}"
+      ${!D.slack_ok||AGD.cancelando?'disabled':''}>${armado('desag:'+x.id)?'Confirmar cancelamento':'Cancelar envio'}</button>`);
+  });
+  manterRolagem(M,()=>{M.innerHTML=`<div class="home"><div class="titulo-fila"><h2>Rascunhos e agendadas</h2></div>
+    ${textos?'<p class="muted">Os rascunhos ficam neste computador. Clique em um texto para continuar escrevendo.</p>':''}
+    ${textos}${agendadas}
+    ${agendadas&&!D.slack_ok?'<p class="muted">Horários da última sincronização. Reconecte o Slack para confirmar ou cancelar um envio.</p>':''}
+    ${!textos&&!agendadas?'<div class="sem-itens">Nenhuma mensagem por enviar. <button class="btn sm ghost" data-sel="lista:agora">Ver Agora</button></div>':''}</div>`;});
+}

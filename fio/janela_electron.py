@@ -1,0 +1,61 @@
+"""Janela opcional do Linux. A ponte continua no processo Python.
+
+Duas filas de texto pelos pipes do processo filho. O laço do GTK continua
+responsável pela instância única e pela execução serial das ações do Fio.
+"""
+import json
+import os
+from pathlib import Path
+import queue
+import subprocess
+import threading
+
+from . import sistema
+
+
+def executavel(taxas):
+    modo = os.getenv("FIO_JANELA", "auto")
+    if modo != "electron" and (modo != "auto" or not any(hz > 60_500 for hz in taxas)):
+        return None
+    # Só o runtime do sistema. Não use o executável privado de outro aplicativo.
+    pasta = Path("/usr/bin")
+    candidatos = [p for p in pasta.glob("electron*") if p.name[8:].isdigit()]
+    candidatos.sort(key=lambda p: int(p.name[8:]), reverse=True)
+    return next((p for p in [pasta / "electron", *candidatos] if p.is_file() and os.access(p, os.X_OK)), None)
+
+
+class Janela:
+    def __init__(self, exe, titulo, fundo, ao_receber, ao_fechar):
+        self._fila = queue.SimpleQueue()
+        script = Path(__file__).with_name("janela.cjs")
+        perfil = Path(sistema.pasta_dados()) / "janela"
+        perfil.mkdir(parents=True, exist_ok=True)
+        args = [exe]
+        if os.getenv("GDK_BACKEND") == "x11":
+            args.append("--ozone-platform=x11")
+        self.processo = subprocess.Popen(
+            [*args, script, perfil, titulo, fundo], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            text=True, encoding="utf-8", env={k: v for k, v in os.environ.items() if k != "ELECTRON_RUN_AS_NODE"})
+        threading.Thread(target=self._escrever, daemon=True).start()
+        threading.Thread(target=self._ler, args=(ao_receber, ao_fechar), daemon=True).start()
+
+    def enviar(self, **dados):
+        self._fila.put(dados)
+
+    def _escrever(self):
+        # A página pode receber imagens grandes. Nunca bloqueie a thread da janela.
+        try:
+            with self.processo.stdin as entrada:
+                while (dados := self._fila.get()) is not None:
+                    entrada.write(json.dumps(dados, ensure_ascii=False) + "\n")
+                    entrada.flush()
+        except BrokenPipeError:
+            pass
+
+    def _ler(self, ao_receber, ao_fechar):
+        with self.processo.stdout as saida:
+            for linha in saida:
+                if linha.startswith("fio:"):
+                    ao_receber(linha[4:])
+        self._fila.put(None)
+        ao_fechar(self.processo.wait())

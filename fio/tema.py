@@ -1,6 +1,4 @@
-"""Lê o tema do Zed (o mesmo que o Crew usa) para o Fio ficar com a cara da
-janela dele: fundo, texto, cinzas, fontes. Se não achar, usa o preto/branco
-padrão (combina com o Vantablack)."""
+"""Paletas do Fio e integração opcional com o tema e as fontes do Zed."""
 from __future__ import annotations
 
 import json
@@ -16,6 +14,21 @@ PADRAO = {
     "ok": "#99d399", "warn": "#e2deba", "err": "#e08a8a",
     "elevated": "#090909", "bar": "rgba(9,9,9,.85)", "ghostHover": "rgba(255,255,255,.07)",
     "uiFont": "IBM Plex Sans", "monoFont": "Lilex",
+}
+
+CLARO = {
+    "bg": "#fdfdfc", "fg": "#212325", "muted": "#606469", "accent": "#505459",
+    "elem": "rgba(24,28,32,.068)", "elemHover": "rgba(24,28,32,.115)",
+    "sel": "#d9dee3", "border": "rgba(24,28,32,.18)", "hair": "rgba(24,28,32,.125)",
+    "ok": "#28704f", "warn": "#885c14", "err": "#af3838", "bar": "#f4f5f4",
+    "elevated": "#ffffff", "ghostHover": "rgba(24,28,32,.049)", "esquema": "light",
+}
+GRAFITE = {
+    "bg": "#292b2e", "fg": "#f5f6f7", "muted": "#bcc1c6", "accent": "#c6cbd1",
+    "elem": "rgba(245,248,250,.087)", "elemHover": "rgba(245,248,250,.14)",
+    "sel": "#50545a", "border": "rgba(245,248,250,.19)", "hair": "rgba(245,248,250,.12)",
+    "ok": "#9adebc", "warn": "#efce8e", "err": "#ffa3a3", "bar": "#232528",
+    "elevated": "#373a3f", "ghostHover": "rgba(245,248,250,.062)", "esquema": "dark",
 }
 
 
@@ -38,7 +51,7 @@ def _sem_alfa(c):
     return c
 
 
-def carregar() -> dict:
+def carregar(aparencia="claro") -> dict:
     t = dict(PADRAO)
     try:
         settings = _read_jsonc(os.path.join(ZED, "settings.json"))
@@ -84,7 +97,13 @@ def carregar() -> dict:
                     t[chave] = _hex_to_css(g(nome)) or t[chave]
     except Exception:
         pass
-    return t
+    if aparencia == "zed":
+        bg = t["bg"]
+        rgb = ([int(bg[i:i+2], 16) for i in (1, 3, 5)] if re.fullmatch(r"#[0-9a-fA-F]{6}", bg)
+               else [int(n) for n in re.findall(r"\d+", bg)[:3]])
+        t["esquema"] = "light" if sum(rgb) > 3 * 128 else "dark"
+        return t
+    return {**t, **(GRAFITE if aparencia == "grafite" else CLARO)}
 
 
 def _achar_tema(nome):

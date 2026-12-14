@@ -12,7 +12,8 @@ function chatAberto(){ return UI.sel && UI.sel.startsWith('c:') ? UI.sel.slice(2
 
 function abrirChat(ch, opts={}){
   if(!ch) return;
-  marcarVolta('c:'+ch, opts.thread||(UI.sel==='c:'+ch && UI.thread ? UI.thread.ts : null));
+  salvarCaixas();
+  marcarVolta('c:'+ch, opts.thread||null);
   const mudou = UI.sel !== 'c:'+ch;
   UI.sel='c:'+ch; guardar();
   if(mudou){ UI.thread=null; UI.editando=null; if(CH[ch]) CH[ch].lidoAoAbrir=undefined; }
@@ -23,14 +24,17 @@ function abrirChat(ch, opts={}){
   send({action:'abrir_chat', channel:ch});
   pedirAgendadas();
   if(opts.thread) abrirThread(ch, opts.thread, false);
-  else if(UI.rtab==='hoje' || UI.rtab==='thread') UI.rtab='claude';
+  else {
+    UI.rtab='claude'; UI.thread=null; UI.painelCompacto=false;
+    if(opts.painel) mostrarPainel('claude');
+  }
   avisarVivos();
   renderTop(); renderSide(); renderMain(true); renderRight();
   if(opts.foco!==false) setTimeout(()=>focarComposer(UI.thread?'thread':'main'), 80);
 }
 function abrirThread(ch, ts, pintar=true){
-  UI.thread={channel:ch, ts}; UI.rtab='thread';
-  if(!UI.painel){ UI.painel=true; localStorage.setItem('fio.painel','1'); }
+  salvarCaixas();
+  UI.thread={channel:ch, ts}; mostrarPainel('thread');
   const k=chaveCH(ch,ts);
   if(!CH[k]) CH[k]={mensagens:[], carregando:true};
   CH[k].irFim=true;
@@ -39,8 +43,10 @@ function abrirThread(ch, ts, pintar=true){
   if(pintar){ renderTop(); renderSide(); renderRight(); setTimeout(()=>focarComposer('thread'), 80); }
 }
 function fecharThread(){
+  salvarRascunho(UI.comp.thread);
   UI.thread=null; if(UI.rtab==='thread') UI.rtab='claude';
-  avisarVivos(); renderSide(); renderRight();
+  UI.painelCompacto=false;
+  avisarVivos(); renderTop(); renderSide(); renderRight();
 }
 function avisarVivos(){
   const ab=[]; const ch=chatAberto();
@@ -53,35 +59,109 @@ function focarComposer(onde){ const t=$('#resp-'+onde); if(t){ t.focus(); const 
 // ---------- montar o centro ----------
 let chatMontado=null;
 function renderChat(M, ch, forcar){
+  const assinatura=assinaturaDaFila(ch);
   if(chatMontado!==ch || !$('#msgs')){
-    M.innerHTML=`<div class="head" id="chead"></div><div id="cav"></div><div id="msgs"></div>${composerHTML('main')}
+    M.innerHTML=`<div class="head" id="chead"></div><div id="cav"></div><div id="msgs"></div>${barraNovas('main')}${composerHTML('main')}
       <div class="solta" id="solta-main">${ICON.upload}<div class="big">Solte para anexar</div><div class="muted">Os arquivos vão junto com a próxima mensagem</div></div>`;
     chatMontado=ch;
     prepararComposer('main', ch, null);
-    $('#msgs').addEventListener('scroll', ()=>rolouChat(ch));
+    $('#msgs').addEventListener('scroll', ()=>rolouChat(ch), {passive:true});
     pintarMensagens('main', true);
-  } else if(forcar) pintarMensagens('main');
-  pintarCabecalho(ch); pintarAviso(ch); pintarComposer('main');
+  } else if(forcar || M._pendencias!==assinatura) pintarMensagens('main');
+  M._pendencias=assinatura;
+  pintarCabecalho(ch); pintarComposer('main');
 }
 function rolouChat(ch){
   const P=$('#msgs'), c=CH[ch]; if(!P||!c) return;
   if(P.scrollTop<80 && c.mais && !c.antigas && c.mensagens.length) carregarAntigas(ch);
-  if(P.scrollHeight-P.scrollTop-P.clientHeight<40) talvezMarcarLida(ch, c);
+  if(chegouAoFim(P)){
+    esconderNovas(P,'main');
+    talvezMarcarLida(ch,c);
+  }else cancelarLeitura();
 }
 function carregarAntigas(ch){
   const c=CH[ch]; if(!c||c.antigas) return;
   c.antigas=true; send({action:'chat_antigas', channel:ch, antes:c.mensagens[0].ts});
-  const t=$('#mais-topo'); if(t) t.innerHTML='<span class="spin"></span>Carregando mensagens anteriores…';
+  const t=$('#mais-topo');
+  if(t){
+    t.innerHTML='<span class="spin"></span>Carregando mensagens anteriores…';
+    t._assinatura=null;
+  }
 }
-let _lidaT=null;
-function talvezMarcarLida(ch, c){
-  if(!c||!c.mensagens.length||!c.sobre) return;
-  const ult=c.mensagens[c.mensagens.length-1];
-  if(Number(ult.ts)<=Number(c.sobre.lido||0)) return;
-  clearTimeout(_lidaT);
-  _lidaT=setTimeout(()=>{ if(chatAberto()!==ch) return; c.sobre.lido=ult.ts; send({action:'marcar_lida', channel:ch, ts:ult.ts});
-    const r=conversa(ch); if(r){ r.unread=false; r.mentions=0; renderSide(); } }, 1500);
+function chegouAoFim(P){ return P.scrollHeight-P.scrollTop-P.clientHeight<8; }
+function barraNovas(onde){
+  return `<div class="barra-novas" aria-live="polite"><button id="novas-${onde}" class="btn sm primary" data-act="ver-novas" data-onde="${onde}" hidden></button></div>`;
 }
+function esconderNovas(P,onde){
+  if(!P._desdeNova) return;
+  P._desdeNova=null;
+  $('#novas-'+onde).hidden=true;
+}
+function rolouThread(){
+  const P=$('#tmsgs');
+  if(P && chegouAoFim(P)) esconderNovas(P,'thread');
+}
+function conferirNovas(P,onde,ms,seguirFim){
+  const antiga=P._ultimaTs;
+  P._ultimaTs=ms.at(-1)?.ts;
+  if(seguirFim || chegouAoFim(P)){ esconderNovas(P,onde); return; }
+  if(!antiga || Number(P._ultimaTs)<=Number(antiga)) return;
+  const desde=P._desdeNova||antiga;
+  const novas=ms.filter(m=>!m.eu && Number(m.ts)>Number(desde));
+  if(!novas.length) return;
+  P._desdeNova=desde;
+  const b=$('#novas-'+onde);
+  b.dataset.primeira=novas[0].ts;
+  b.innerHTML=ICON.chev+(novas.length===1?'1 nova mensagem':novas.length+' novas mensagens');
+  b.hidden=false;
+}
+function irAteNovas(b){
+  const onde=b.dataset.onde, P=$(onde==='main'?'#msgs':'#tmsgs');
+  if(!P) return;
+  const el=P._linhas?.get('msg:'+b.dataset.primeira);
+  if(el) el.scrollIntoView({block:'start'});
+  else P.scrollTop=P.scrollHeight;
+  esconderNovas(P,onde);
+}
+let leituraPendente=null;
+function cancelarLeitura(){
+  if(!leituraPendente) return;
+  clearTimeout(leituraPendente.timer);
+  leituraPendente=null;
+}
+function janelaEmLeitura(onde){
+  return !document.hidden && document.hasFocus() && (onde==='thread'||!$('#app').classList.contains('so-painel'))
+    && !$('dialog[open],#bv.on,#lb.on,#pal.on');
+}
+function conversaVisivel(ch,P){
+  return ch===chatAberto() && D?.slack_ok && P?.isConnected && P.clientHeight>0 && chegouAoFim(P)
+    && janelaEmLeitura('main');
+}
+function talvezMarcarLida(ch,c){
+  const ts=c?.mensagens.at(-1)?.ts, P=$('#msgs');
+  if(!ts || !c.sobre || c.lidoAoAbrir===undefined || Number(ts)<=Number(c.sobre.lido||0) || !conversaVisivel(ch,P)) return cancelarLeitura();
+  if(leituraPendente?.P===P && leituraPendente.ts===ts) return;
+  cancelarLeitura();
+  // A pessoa pode ter subido para ler o histórico durante a espera. Confira
+  // de novo antes de mudar a leitura, inclusive se chegou outra mensagem.
+  const timer=setTimeout(()=>{
+    leituraPendente=null;
+    if(!conversaVisivel(ch,P) || c.mensagens.at(-1)?.ts!==ts || Number(c.sobre.lido||0)>=Number(ts)) return;
+    c.sobre.lido=ts;
+    send({action:'marcar_lida',channel:ch,ts});
+    // O indicador na lateral só muda quando a ponte confirma a leitura.
+  },1500);
+  leituraPendente={P,ts,timer};
+}
+function conferirLeitura(){
+  const ch=chatAberto();
+  if(ch) talvezMarcarLida(ch,CH[ch]);
+  else cancelarLeitura();
+}
+window.addEventListener('blur',cancelarLeitura);
+window.addEventListener('focus',conferirLeitura);
+document.addEventListener('visibilitychange',conferirLeitura);
+document.addEventListener('close',conferirLeitura,true);
 
 function pintarCabecalho(ch){
   const el=$('#chead'); if(!el) return;
@@ -106,16 +186,17 @@ function threadsSeguidas(ch){
 }
 function tituloThread(c){ return (c.analise&&c.analise.titulo)||c.titulo||'thread'; }
 function pintarAviso(ch){
+  UI.avisoItem=null;
   const el=$('#cav'); if(!el) return;
   if(!D.slack_ok){
     el.innerHTML=`<div class="aviso"><span class="dot err"></span><div class="tx"><div class="a">O Slack não está conectado ao Fio</div><div class="b">As mensagens podem estar desatualizadas e não dá para enviar.</div></div><div class="acts"><button class="btn sm" data-sel="ajustes">Como conectar</button></div></div>`;
     return;
   }
-  const i=pendenciaDoChat(ch, null);
+  const i=pendenciaDoChat(ch,painelVisivel() && UI.rtab==='thread'?UI.thread?.ts:null);
   if(!i){ el.innerHTML=''; return; }
   UI.avisoItem=i;
   const cl=calor(i.desde,i.n), cb=cobrou(i);
-  const naThread = i.alvo.thread && !(UI.thread && UI.thread.ts===i.alvo.thread);
+  const naThread = i.alvo.thread && !(painelVisivel() && UI.rtab==='thread' && UI.thread?.ts===i.alvo.thread);
   const qe=quemEspera(i);
   el.innerHTML=`<div class="aviso">${avatar(i.avatar,i.de,'sm')}<div class="tx"><div class="a">${esc(qe.nome)} ${qe.plural?'esperam':'espera'} sua resposta <span class="${cl||'warn'}">${espera(i.desde)}</span>${cb?` · <span class="${cl}">${cb}</span>`:''}</div>
     <div class="b">${i.alvo.thread?'Numa thread: ':''}${esc(i.texto).slice(0,160)}</div></div>
@@ -133,8 +214,22 @@ function pintarMensagens(onde, irFim){
   const th = isMain ? null : UI.thread.ts;
   const k=chaveCH(ch,th), c=CH[k]||{mensagens:[],carregando:true};
   const P = isMain ? $('#msgs') : $('#tmsgs'); if(!P) return;
-  const noFim = P.scrollHeight-P.scrollTop-P.clientHeight<80;
   const alturaAntes=P.scrollHeight, topoAntes=P.scrollTop;
+  const noFimAntes=alturaAntes-topoAntes-P.clientHeight<8;
+  const noFim=noFimAntes && (!P._ultimaTs || janelaEmLeitura(onde));
+  // Identidade por mensagem. Reaproveitar os nós preserva a seleção, imagens e
+  // edição mesmo se a ponte reenviar as últimas 30 mensagens de uma vez.
+  const anteriores=P._linhas||new Map(), linhas=new Map();
+  const modelo=document.createElement('template');
+  function linha(chave, assinatura, montar){
+    let el=anteriores.get(chave);
+    if(!el || el._assinatura!==assinatura){
+      modelo.innerHTML=montar?montar():assinatura;
+      el=modelo.content.firstElementChild;
+      el._assinatura=assinatura;
+    }
+    linhas.set(chave,el);
+  }
   let h='';
   if(c.erro && !c.mensagens.length){
     h=`<div class="center-msg"><div class="big">Não consegui abrir esta conversa</div><div>${c.erro==='slack'?'O Slack não está conectado ao Fio.':'O Slack respondeu: '+esc(c.erro)}</div>
@@ -143,14 +238,27 @@ function pintarMensagens(onde, irFim){
     h='<div class="carregando" style="padding-top:40px"><span class="spin"></span>Carregando a conversa…</div>';
   } else {
     if(isMain) h+= c.mais ? `<div class="carregando" id="mais-topo">${c.antigas?'<span class="spin"></span>Carregando mensagens anteriores…':`<a class="lk" data-antigas="${esc(ch)}">Ver mensagens anteriores</a>`}</div>` : topoChat(ch, c);
-    h+=mensagensHTML(c.mensagens, {ch, th, onde, lido: isMain ? c.lidoAoAbrir : null});
   }
-  for(const [pid,e] of Object.entries(ENVIOS)) if(e.k===k) h+=envioHTML(e);
-  P.innerHTML=h;
+  if(h) linha('topo',h);
+  if(c.mensagens.length) linhasMensagens(c.mensagens, {ch, th, onde, lido:isMain?c.lidoAoAbrir:null},linha);
+  for(const [pid,e] of Object.entries(ENVIOS)) if(e.k===k) linha('envio:'+pid,envioHTML(e));
+  for(const [id,el] of anteriores) if(linhas.get(id)!==el) el.remove();
+  let proxima=P.firstElementChild;
+  for(const el of linhas.values()){
+    if(el===proxima) proxima=el.nextElementSibling;
+    else P.insertBefore(el,proxima);
+  }
+  P._linhas=linhas;
   if(c.prepend){ P.scrollTop = P.scrollHeight - alturaAntes + topoAntes; c.prepend=false; }
   else if(irFim||noFim||c.irFim){ P.scrollTop=P.scrollHeight; if(c.mensagens.length) c.irFim=false; }
-  else P.scrollTop=topoAntes;
+  // Voltar à conversa leva à primeira não lida uma única vez. Um link
+  // explícito para a origem de uma tarefa tem precedência sobre o divisor.
+  if(isMain && !P._posicionado && (UI.irMsg || c.lidoAoAbrir!==undefined && c.mensagens.length)){
+    P._posicionado=true;
+    if(!UI.irMsg && (!P._ultimaTs || noFimAntes)) linhas.get('novas')?.scrollIntoView({block:'start'});
+  }
   irParaMensagem(P, onde, c, ch);
+  conferirNovas(P,onde,c.mensagens,irFim||noFim);
   pedirImagens(P);
   if(isMain) talvezMarcarLida(ch, c);
 }
@@ -175,19 +283,36 @@ function topoChat(ch, c){
     `Este é o começo de <b>${esc(r.label)}</b>${so.criado?', criado em '+new Date(so.criado*1000).toLocaleDateString('pt-BR'):''}.`;
   return `<div class="topo-chat">${av}<h2>${esc(r.label)}</h2><p>${quem}${so.descricao?' '+fmtSlack(so.descricao):''}</p></div>`;
 }
-function mensagensHTML(ms, ctx){
-  let h='', dia='', ant=null, sep=false;
+// Caminho de volta para a fila. Só associa pelo canal e timestamp de origem.
+function pendenciasDaMensagem(ch){
+  return filaAgora().filter(i=>i.alvo.channel===ch && i.alvo.msg && i.tipo!=='precisa' && !i.ck);
+}
+function assinaturaDaFila(ch){
+  return JSON.stringify(pendenciasDaMensagem(ch).map(i=>[i.key,i.alvo.msg,i.rotulo,i.texto]));
+}
+function linhasMensagens(ms, ctx, linha){
+  const porMensagem=new Map();
+  for(const i of pendenciasDaMensagem(ctx.ch)){
+    const ts=String(i.alvo.msg);
+    const html=`<button class="ref-fila" data-ir-item="${esc(i.key)}" title="${esc(i.texto)}">${forma(i.tipo)}${TIPOS[i.tipo]} · ${esc(i.rotulo)}</button>`;
+    porMensagem.set(ts,(porMensagem.get(ts)||'')+html);
+  }
+  ctx.porMensagem=porMensagem;
+  let dia='', ant=null, sep=false;
   const lido=Number(ctx.lido||0);
+  const time=liderOn()?new Set(equipe().map(p=>p.id)):null;
   for(const m of ms){
-    const dr=diaRotulo(m.ts);
-    if(dr!==dia && !ctx.th){ h+=`<div class="day">${dr}</div>`; dia=dr; ant=null; }
-    if(lido && !sep && Number(m.ts)>lido && !m.eu){ h+=`<div class="newsep">Novas mensagens</div>`; sep=true; ant=null; }
+    const dr=ctx.th?'':new Date(m.ts*1000).toDateString();
+    if(dr!==dia){ linha('dia:'+dr,`<div class="day">${diaRotulo(m.ts)}</div>`); dia=dr; ant=null; }
+    if(lido && !sep && Number(m.ts)>lido && !m.eu){ linha('novas','<div class="newsep">Novas mensagens<button class="btn sm ghost" data-act="fim-chat">Ir ao fim</button></div>'); sep=true; ant=null; }
     const cont = ant && !ant.sistema && !m.sistema && ant.user===m.user && ant.userName===m.userName && Number(m.ts)-Number(ant.ts)<300 && !ant.respostas;
-    h+=msgHTML(m, ctx, cont);
-    if(ctx.th && m.ts===ctx.th) h+=`<div class="day">${ms.length>1?(ms.length-1)+' resposta'+(ms.length>2?'s':''):'Ainda sem respostas'}</div>`;
+    const editando=UI.editando?.onde===ctx.onde && UI.editando.ts===m.ts;
+    const assinatura=editando?'editar':JSON.stringify([m,!!cont,meId(),D.me?.nomeCompleto,time?.has(m.user),
+      ESC.versao, porMensagem.get(String(m.ts)),marcaCobrar(ctx.ch,m),m.ultimaResposta && haQuanto(m.ultimaResposta)]);
+    linha('msg:'+m.ts,assinatura,()=>msgHTML(m,ctx,cont));
+    if(ctx.th && m.ts===ctx.th) linha('respostas',`<div class="day">${ms.length>1?(ms.length-1)+' resposta'+(ms.length>2?'s':''):'Ainda sem respostas'}</div>`);
     ant=m;
   }
-  return h;
 }
 function msgHTML(m, ctx, cont){
   const onde=ctx.onde;
@@ -195,14 +320,14 @@ function msgHTML(m, ctx, cont){
   const ed = UI.editando && UI.editando.ts===m.ts && UI.editando.onde===onde;
   let corpo;
   if(ed) corpo=`<div class="editbox"><div class="cbox"><textarea id="edit-${onde}" class="edt" data-onde="${onde}">${esc(UI.editando.texto)}</textarea></div>
-      <div class="row"><button class="btn sm primary" data-edsalvar="${onde}">Salvar</button><button class="btn sm ghost" data-edcancelar="1">Cancelar</button><span class="muted" style="font-size:12px">Enter salva · Esc cancela</span></div></div>`;
+      <div class="row"><button class="btn sm primary" data-edsalvar="${onde}">Salvar</button><button class="btn sm ghost" data-edcancelar="1">Cancelar</button></div></div>`;
   else corpo=(m.text?`<div class="body${soEmoji(m.text)?' so-emoji':''}">${fmtSlack(m.text)}${m.editada?'<span class="editada">(editada)</span>':''}</div>`:'')
-    +anexosHTML(m)+arquivosHTML(m)+reacoesHTML(m)+respostasHTML(m, ctx)+marcaCobrar(ctx.ch, m);
+    +anexosHTML(m)+arquivosHTML(m)+reacoesHTML(m)+respostasHTML(m, ctx)+marcaCobrar(ctx.ch, m)+(ctx.porMensagem?.get(String(m.ts))||'');
   const who = cont ? `<span class="htm">${hhmm(m.ts)}</span>` : '';
   // quem escreveu: dá para arrastar para "Minha equipe" (modo líder)
   const arr = m.bot ? '' : attrPessoa(m.user, m.userName, m.avatar);
   const cab = cont ? '' : `<div class="who"><b ${arr}>${esc(m.userName||'?')}</b>${m.bot?'<span class="app">APP</span>':''}<span class="tm" title="${new Date(m.ts*1000).toLocaleString('pt-BR')}">${hhmm(m.ts)}</span>${m.broadcast?'<span class="th">também mandada no canal</span>':''}</div>`;
-  const barra = ed ? '' : `<div class="mbar"><button data-mact="reagir" title="Reagir">${ICON.smilePlus}</button>${ctx.th?'':`<button data-mact="thread" title="Responder na thread">${ICON.thread}</button>`}<button data-mact="copiar" title="Copiar o texto">${ICON.copy}</button><button data-mact="mais" title="Mais opções">${ICON.dots}</button></div>`;
+  const barra = ed ? '' : `<div class="mbar"><button data-mact="reagir" title="Reagir">${ICON.smilePlus}</button>${ctx.th?'':`<button data-mact="thread" title="Responder na thread">${ICON.thread}</button>`}<button data-mact="tarefa" title="Criar ou ver tarefa no Fio" aria-label="Criar ou ver tarefa no Fio">${ICON.tasks}</button><button data-mact="copiar" title="Copiar o texto">${ICON.copy}</button><button data-mact="mais" title="Mais opções">${ICON.dots}</button></div>`;
   const fl = UI.flash && UI.flash.ts===m.ts && Date.now()<UI.flash.ate ? ' flash' : '';
   return `<div class="msg${cont?' cont':''}${fl}" data-ts="${esc(m.ts)}" data-onde="${onde}">${who}${avatar(m.avatar,m.userName,'',null,cont?'':arr)}<div class="tx">${cab}${corpo}</div>${barra}</div>`;
 }
@@ -255,7 +380,7 @@ function reacoesHTML(m){
 }
 function respostasHTML(m, ctx){
   if(ctx.th || !m.respostas) return '';
-  return `<div class="resp" data-thread="${esc(m.ts)}"><span class="avs">${(m.quemRespondeu||[]).map(p=>avatar(p.avatar,p.nome,'xs')).join('')}</span><b>${m.respostas} resposta${m.respostas>1?'s':''}</b><span class="q">${m.ultimaResposta?'última '+haQuanto(m.ultimaResposta):''}</span></div>`;
+  return `<div class="resumo-thread" data-thread="${esc(m.ts)}"><span class="avs">${(m.quemRespondeu||[]).map(p=>avatar(p.avatar,p.nome,'xs')).join('')}</span><b>${m.respostas} resposta${m.respostas>1?'s':''}</b><span class="q">${m.ultimaResposta?'última '+haQuanto(m.ultimaResposta):''}</span></div>`;
 }
 // miniaturas: pede as que ainda não chegaram
 function pedirImagens(P){
@@ -308,6 +433,7 @@ function cancelarEdicao(){ const e=UI.editando; UI.editando=null; if(e) repintar
 function menuMensagem(alvo, el){
   const {m, ch, th, onde}=alvo;
   const itens=[
+    {t:tarefaDaMensagem(ch,m.ts)?'Ver tarefa no Fio':'Criar tarefa no Fio', ic:ICON.tasks, fn:()=>tarefaDoChat(alvo)},
     {t:'Copiar o texto', ic:ICON.copy, fn:()=>{ send({action:'copiar', texto:decodeEnt(textoEditavel(m.text).texto)}); toast('Texto copiado'); }},
     {t:'Abrir no Slack', ic:ICON.ext, fn:()=>send({action:'abrir_conversa', channel:ch, ts:m.ts, thread_ts:th||m.thread_ts||null})},
   ];
@@ -360,21 +486,34 @@ function composerHTML(onde){
   </div>`;
 }
 const COMP = {};   // estado de cada caixa por conversa: os anexos ficam se você trocar de conversa e voltar
+function composerPara(ch,th){
+  const k=chaveRasc(ch,th);
+  return COMP[k]??={ch,th,arquivos:[],mencoes:{},armado:false,enviando:false};
+}
 function prepararComposer(onde, ch, th){
-  const key=chaveRasc(ch,th);
-  const c = COMP[key] || (COMP[key]={ch, th, arquivos:[], mencoes:{}, servidor:undefined, armado:false, enviando:false});
+  const c=composerPara(ch,th);
   UI.comp[onde]=c;
   const ta=$('#resp-'+onde); if(!ta) return;
-  const rs=(D.rascunhos||{})[chaveRasc(ch,th)];
-  ta.value=(rs&&rs.texto)||''; c.servidor=ta.value;
+  const rs=rascunhoDe(c);
+  ta.value=rs?.texto||''; c.servidor=ta.value;
+  c.armado=false;
+  c.mencoes={...rs?.mencoes};
   const nome = th ? 'na thread' : nomeConversa(ch);
   ta.placeholder = th ? 'Responder na thread…' : `Mensagem para ${nome}`;
   autoAltura(ta); pintarAnexos(onde);
 }
 function pintarComposer(onde){
   const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta) return;
-  const k=chaveRasc(c.ch,c.th), rs=(D.rascunhos||{})[k], serv=(rs&&rs.texto)||'';
-  if(c.servidor!==serv){ if(!ta.value || ta.value===(c.servidor||'')){ ta.value=serv; autoAltura(ta); } c.servidor=serv; }
+  const k=chaveRasc(c.ch,c.th),rs=rascunhoDe(c),serv=rs?.texto||'';
+  if(!c.edicao && c.servidor!==serv){
+    if(!ta.value || ta.value===(c.servidor||'')){
+      ta.value=serv;
+      c.mencoes={...rs?.mencoes};
+      c.armado=false;
+      autoAltura(ta);
+    }
+    c.servidor=serv;
+  }
   c.doClaude = !!(rs && rs.do_claude && serv && ta.value===serv);
   const oc=(D.ocupado||{})[k];
   const cl=$('#cl-'+onde);
@@ -383,7 +522,7 @@ function pintarComposer(onde){
     : `<button class="fb claude" data-claude="escrever" data-onde="${onde}" title="O Claude escreve a resposta${D.estilo&&D.estilo.guia?' no seu jeito':''} (só quando você clica)">${ICON.spark} ${onde==='main'?'Escrever pra mim':'Escrever'}</button>`;
   const b=$('#env-'+onde);
   if(b){
-    b.disabled = c.enviando || (!ta.value.trim() && !c.arquivos.length) || !D.slack_ok;
+    b.disabled = c.enviando || !!c.agendando || (!ta.value.trim() && !c.arquivos.length) || !D.slack_ok;
     b.className = 'btn sm enviar '+(c.armado?'confirm':'primary');
     b.innerHTML = c.enviando ? '<span class="spin"></span> Enviando' : c.armado ? `${ICON.check} Revisei, enviar` : `${ICON.send} Enviar`;
   }
@@ -391,21 +530,19 @@ function pintarComposer(onde){
   if(tb){ tb.disabled=!!c.agendando || c.enviando; tb.innerHTML=c.agendando?'<span class="spin"></span><span>Agendando</span>':`${ICON.clock}${ROT_TARDE}`; }
   pintarAgendadas(onde);
   const nota=$('#nota-'+onde);
-  if(nota) nota.innerHTML = !D.slack_ok ? '<span class="err">Slack desconectado: não dá para enviar agora</span>'
+  const status=infoRascunho(c);
+  if(nota) nota.innerHTML = !D.slack_ok ? '<span class="err">Slack desconectado</span>'+(status?' · '+status:'')
     : c.agendando ? `<span class="st"><span class="spin"></span>Agendando para ${esc(quandoFuturo(c.agendando.quando))}…</span>`
     : oc==='escrevendo' ? '<span class="st"><span class="spin"></span>O Claude está escrevendo a resposta…</span>'
     : c.armado ? '<span class="warn">Texto escrito pelo Claude: clique de novo para enviar</span>'
     : c.doClaude ? `<span>${ICON.spark.replace('class="ic"','class="ic" style="width:12px;height:12px"')} Escrita pelo Claude${D.estilo&&D.estilo.guia?' no seu jeito':''}. Revise antes de enviar.</span>`
-    : onde==='main' ? '<span>Enter envia · Shift+Enter quebra a linha · arraste arquivos para cá</span>' : '<span>Enter envia · arraste arquivos para cá</span>';
+    : status||'<span>Arraste arquivos para cá · clique em Enviar para mandar</span>';
 }
 function autoAltura(t){ if(!t) return; t.style.height='auto'; t.style.height=Math.min(240,Math.max(44,t.scrollHeight+2))+'px'; }
-let _rascT={};
 function digitou(onde){
   const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta) return;
   autoAltura(ta); c.armado=false;
-  clearTimeout(_rascT[onde]);
-  _rascT[onde]=setTimeout(()=>{ c.servidor=ta.value; D.rascunhos=D.rascunhos||{}; D.rascunhos[chaveRasc(c.ch,c.th)]={texto:ta.value, do_claude:false};
-    send({action:'rascunho_chat', channel:c.ch, thread_ts:c.th, texto:ta.value}); }, 700);
+  iniciarRascunho(c,ta.value);
   pintarComposer(onde);
   sugerirMencao(onde);
 }
@@ -445,7 +582,8 @@ function adicionarArquivos(onde, files){
     c.arquivos.push({id:'a'+Math.random().toString(36).slice(2), file:f, nome, mime:f.type||'application/octet-stream', tamanho:f.size,
       url:/^image\//.test(f.type)?URL.createObjectURL(f):null});
   }
-  pintarAnexos(onde); pintarComposer(onde); focarComposer(onde);
+  c.anexado=agora();
+  pintarAnexos(onde); pintarComposer(onde); focarComposer(onde); renderSide();
 }
 function pintarAnexos(onde){
   const c=UI.comp[onde], el=$('#anx-'+onde); if(!c||!el) return;
@@ -458,7 +596,7 @@ function lerArquivo(a){
   return new Promise((ok, erro)=>{ const fr=new FileReader(); fr.onload=()=>ok({nome:a.nome, mime:a.mime, b64:String(fr.result).split(',')[1]||''}); fr.onerror=erro; fr.readAsDataURL(a.file); });
 }
 async function enviar(onde){
-  const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta||c.enviando) return;
+  const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta||c.enviando||c.agendando) return;
   const txt=ta.value.trim();
   if(!txt && !c.arquivos.length){ toast('Escreva algo ou anexe um arquivo'); return; }
   if(!D.slack_ok){ toast('O Slack não está conectado ao Fio'); return; }
@@ -466,33 +604,38 @@ async function enviar(onde){
     c.armado=true; pintarComposer(onde); clearTimeout(c._t);
     c._t=setTimeout(()=>{ c.armado=false; pintarComposer(onde); }, 6000); return;
   }
+  salvarRascunho(c);
+  const revisao=rascunhoDe(c)?.revisao||'', texto=converterMencoes(txt,c.mencoes);
+  const anexos=c.arquivos.slice();
   c.armado=false; c.enviando=true; pintarComposer(onde);
   let arquivos=[];
-  try{ arquivos=await Promise.all(c.arquivos.map(lerArquivo)); }
+  try{ arquivos=await Promise.all(anexos.map(lerArquivo)); }
   catch(e){ c.enviando=false; pintarComposer(onde); toast('Não consegui ler um dos arquivos'); return; }
-  const pedido='p'+Date.now();
-  c.pedido=pedido;
-  ENVIOS[pedido]={k:chaveCH(c.ch,c.th), texto:txt, arquivos:c.arquivos.map(a=>a.nome), onde};
-  pintarMensagens(onde, true);
-  send({action:'enviar_chat', pedido, channel:c.ch, thread_ts:c.th, texto:converterMencoes(txt, c.mencoes), arquivos});
+  const pedido='p'+Date.now()+'-'+(++seqRascunho);
+  ENVIOS[pedido]={c,revisao,anexos,k:chaveCH(c.ch,c.th), texto:txt, arquivos:anexos.map(a=>a.nome), onde};
+  if(caixaDe(c)) pintarMensagens(onde, true);
+  send({action:'enviar_chat',pedido,channel:c.ch,thread_ts:c.th,texto,arquivos,revisao});
 }
 function enviou(r){
-  const e=ENVIOS[r.pedido]; delete ENVIOS[r.pedido];
-  const c=Object.values(COMP).find(x=>x.pedido===r.pedido);
-  const onde=Object.keys(UI.comp).find(o=>UI.comp[o]===c);
-  if(c){
-    c.enviando=false; c.pedido=null;
-    if(r.ok){
-      const ta=onde&&$('#resp-'+onde); if(ta){ ta.value=''; autoAltura(ta); }
-      localStorage.setItem('fio.enviou','1');
-      c.arquivos.forEach(a=>a.url&&URL.revokeObjectURL(a.url)); c.arquivos=[]; c.mencoes={}; c.servidor='';
-      if(D.rascunhos) delete D.rascunhos[chaveRasc(c.ch,c.th)];
-      if(onde) pintarAnexos(onde);
-    }
-    if(onde) pintarComposer(onde);
+  const e=ENVIOS[r.pedido];
+  if(!e) return;
+  delete ENVIOS[r.pedido];
+  const c=e.c, onde=caixaDe(c);
+  c.enviando=false;
+  if(r.ok){
+    limparTextoEnviado(c,e.revisao);
+    localStorage.setItem('fio.enviou','1');
+    e.anexos.forEach(a=>a.url&&URL.revokeObjectURL(a.url));
+    c.arquivos=c.arquivos.filter(a=>!e.anexos.includes(a));
+    if(onde) pintarAnexos(onde);
+    if(r.aviso_local) toast(r.aviso_local);
+  } else{
+    const mesmo=(rascunhoDe(c)?.revisao||'')===e.revisao;
+    toast('Não foi enviada. '+(r.error||'Confira a conexão.'),[{t:mesmo?'Revisar rascunho':'Ver conversa',
+      fn:()=>abrirChat(c.ch,{thread:c.th})}]);
   }
-  if(e) pintarMensagens(e.onde);
-  if(!r.ok) toast('Não foi enviada: '+(r.error||'erro')+'. O texto continua na caixa.', onde?[{t:'Tentar de novo', fn:()=>enviar(onde)}]:[]);
+  if(onde){ pintarComposer(onde); pintarMensagens(onde); }
+  atualizarRascunhos();
 }
 
 // ---------- @menção ----------

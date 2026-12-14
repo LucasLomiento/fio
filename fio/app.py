@@ -1,4 +1,4 @@
-"""A janela do Fio no Linux: GTK4 + WebKit, sem barra de título, com a cara do Zed/Crew.
+"""A janela do Fio no Linux. GTK4 gerencia a aplicação com WebKit ou Electron.
 O miolo (mensagens da página, ações, estado) está em fio/nucleo.py, igual no Windows.
 """
 from __future__ import annotations
@@ -13,24 +13,56 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("WebKit", "6.0")
 from gi.repository import GLib, Gtk, Gdk, WebKit  # noqa: E402
 
+from . import janela_electron  # noqa: E402
 from .nucleo import UI, Nucleo  # noqa: E402
 
 
 class FioApp(Gtk.Application, Nucleo):
+    titulo = "Fio"
+
     def __init__(self):
         # FIO_APP_ID: o teste usa outro id para não cair no Fio que já está aberto (instância única)
         super().__init__(application_id=os.environ.get("FIO_APP_ID", "io.writechoice.fio"))
         self._iniciar_nucleo()
         self.webview = None
         self.win = None
+        self.electron = None
 
     # ---- janela -------------------------------------------------------------
     def do_activate(self):
-        if self.win:
-            self.win.present()
+        if self.win or self.electron:
+            self._apresentar()
             return
+        monitores = Gdk.Display.get_default().get_monitors()
+        exe = janela_electron.executavel(m.get_refresh_rate() for m in monitores)
+        if exe:
+            try:
+                self.electron = janela_electron.Janela(
+                    exe, self.titulo, self._tema["bg"], lambda s: self._na_ui(self._mensagem, s),
+                    lambda status: self._na_ui(self._fechou_electron, status))
+                self.hold()
+                self._depois(12000, self._verificar_janela)
+            except OSError:
+                pass
+        if not self.electron:
+            self._abrir_webkit()
+        self._ligar_ponte()
+
+    def _verificar_janela(self):
+        if self.electron and not self._pronto and self.electron.processo.poll() is None:
+            self.electron.processo.terminate()
+
+    def _fechou_electron(self, status):
+        self.electron = None
+        if status or not self._pronto:
+            # Se o runtime não abriu, use a janela original e a mesma ponte.
+            self._pronto = False
+            self._abrir_webkit()
+        self.release()
+
+    def _abrir_webkit(self):
         self.win = Gtk.ApplicationWindow(application=self)
-        self.win.set_title("Fio")
+        self.win.set_title(self.titulo)
         _sz = os.environ.get("FIO_SIZE", "1280x820").split("x")
         self.win.set_default_size(int(_sz[0]), int(_sz[1]))
         self.win.set_decorated(False)
@@ -53,7 +85,6 @@ class FioApp(Gtk.Application, Nucleo):
         self.webview.load_uri("file://" + UI)
         self.win.set_child(self.webview)
         self.win.present()
-        self._ligar_ponte()
 
     # ---- o que o núcleo pede à janela ---------------------------------------
     def _na_ui(self, fn, *args):
@@ -63,14 +94,18 @@ class FioApp(Gtk.Application, Nucleo):
         GLib.timeout_add(ms, lambda: (fn(), False)[1])
 
     def _rodar_js(self, js):
-        if self.webview:
+        if self.electron:
+            self.electron.enviar(js=js)
+        elif self.webview:
             try:
                 self.webview.evaluate_javascript(js, -1, None, None, None, None, None)
             except Exception:
                 pass
 
     def _apresentar(self):
-        if self.win:
+        if self.electron:
+            self.electron.enviar(apresentar=True)
+        elif self.win:
             self.win.present()
         return False
 

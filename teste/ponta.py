@@ -259,6 +259,7 @@ def rodar() -> int:
     ok("busca em todas as mensagens", r.get("ok") and len(r.get("itens") or []) >= 1, f"{len(r.get('itens') or [])} achadas")
     r = b.agendar("C0GERAL", None, "lembrete agendado pelo teste", time.time() + 3600)
     ok("agendar envio", bool(r.get("ok")), str(r.get("error") or ""))
+    b.agendadas()
     itens = (store.data.get("agendadas") or {}).get("itens") or []
     ok("lista de agendadas", any(x.get("id") == r.get("id") for x in itens), f"{len(itens)} agendadas")
     if r.get("ok"):

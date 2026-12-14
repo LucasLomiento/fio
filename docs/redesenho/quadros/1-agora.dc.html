@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Agora: uma fila só</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#050505}
+a{color:#d6d6d6}a:hover{color:#fff}
+button{font:inherit;color:inherit}
+@keyframes entraA{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes entraB{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes sai{0%{opacity:1;max-height:140px}55%{opacity:0;max-height:140px;transform:translateX(28px)}100%{opacity:0;max-height:0;padding-top:0;padding-bottom:0;margin:0;transform:translateX(28px)}}
+@keyframes pulsa{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes risco{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.lin{transition:background .25s ease}
+.lin:hover{background:rgba(255,255,255,.04)}
+.tab:hover{color:#fff}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; box-sizing: border-box; background: #0a0a0a; color: #f2f2f2; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; display: flex; flex-direction: column; overflow: hidden">
+
+  <header style="height: 46px; flex: none; display: flex; align-items: center; gap: 14px; padding: 0 16px; background: #0a0a0a">
+    <div style="display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px">
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 13c3-6 7 2 14-6" fill="none" stroke="#f2f2f2" stroke-width="2" stroke-linecap="round"></path></svg>
+      Fio
+    </div>
+    <div style="display: flex; gap: 2px; color: #8a8a8a">
+      <button aria-label="Voltar" style="width: 30px; height: 30px; border: 0; background: transparent; border-radius: 7px; display: grid; place-items: center; cursor: pointer"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg></button>
+      <button aria-label="Avançar" style="width: 30px; height: 30px; border: 0; background: transparent; border-radius: 7px; display: grid; place-items: center; cursor: pointer; opacity: .45"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"></path></svg></button>
+    </div>
+    <div style="display: flex; align-items: center; gap: 7px; color: #8a8a8a; font-size: 13px"><span style="width: 7px; height: 7px; border-radius: 50%; background: #99d399"></span>WriteChoice · Slack lido agora</div>
+    <div style="flex: 1"></div>
+    <button onClick="{{ alternarDemo }}" style="height: 30px; padding: 0 12px; border: 0; border-radius: 8px; background: rgba(255,255,255,.06); cursor: pointer; display: flex; align-items: center; gap: 7px; font-size: 13px">
+      <span style="width: 7px; height: 7px; border-radius: 50%; background: {{ demoCor }}; animation: pulsa 1.6s ease infinite"></span>{{ demoTexto }}
+    </button>
+  </header>
+
+  <div style="flex: 1; min-height: 0; display: flex">
+
+    <nav aria-label="Lateral" style="width: 260px; flex: none; padding: 6px 12px 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 18px">
+      <label style="display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; border-radius: 9px; background: rgba(255,255,255,.06); color: #8a8a8a; font-size: 13px">
+        <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"></circle><path d="m10.5 10.5 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"></path></svg>
+        <input aria-label="Buscar" placeholder="Buscar conversas e pessoas" style="flex: 1; min-width: 0; border: 0; background: transparent; color: #f2f2f2; font: inherit; outline: none">
+      </label>
+      <div style="display: flex; flex-direction: column; gap: 2px">
+        <a href="4-inicio.dc.html" style="display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 9px; color: #d6d6d6; text-decoration: none">Início</a>
+        <div style="display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 9px; background: rgba(255,255,255,.08); font-weight: 500">Agora<span style="margin-left: auto; min-width: 20px; height: 20px; padding: 0 6px; box-sizing: border-box; border-radius: 10px; background: #e2deba; color: #0a0a0a; font-size: 12px; font-weight: 600; display: grid; place-items: center">{{ total }}</span></div>
+        <a href="5-painel.dc.html" style="display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 9px; color: #d6d6d6; text-decoration: none">Pessoas</a>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 4px">
+        <div style="font-size: 12px; color: #8a8a8a; padding: 0 10px 4px">O Claude acompanha</div>
+        <sc-for list="{{ conversas }}" as="c" hint-placeholder-count="3">
+          <div style="display: grid; grid-template-columns: 8px minmax(0, 1fr); column-gap: 10px; padding: 7px 10px; border-radius: 9px">
+            <span style="width: 7px; height: 7px; border-radius: 50%; margin-top: 7px; background: {{ c.cor }}"></span>
+            <div style="min-width: 0">
+              <div style="font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ c.nome }}</div>
+              <div style="font-size: 12.5px; color: #8a8a8a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ c.estado }}</div>
+            </div>
+          </div>
+        </sc-for>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 2px">
+        <div style="font-size: 12px; color: #8a8a8a; padding: 0 10px 4px">Slack</div>
+        <div style="display: flex; justify-content: space-between; padding: 6px 10px; color: #d6d6d6">Projetos<span style="color: #8a8a8a; font-size: 12.5px">2 novas</span></div>
+        <div style="display: flex; justify-content: space-between; padding: 6px 10px; color: #d6d6d6">Canais<span style="color: #8a8a8a; font-size: 12.5px">5</span></div>
+        <div style="display: flex; justify-content: space-between; padding: 6px 10px; color: #d6d6d6">Mensagens diretas<span style="color: #8a8a8a; font-size: 12.5px">1 nova</span></div>
+      </div>
+    </nav>
+
+    <main style="flex: 1; min-width: 0; padding: 18px 28px 24px; box-sizing: border-box; display: flex; flex-direction: column; gap: 14px; overflow: hidden">
+      <div style="display: flex; align-items: baseline; gap: 12px">
+        <h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -.01em">Agora</h1>
+        <span style="color: #8a8a8a">{{ resumoFila }}</span>
+      </div>
+      <div role="tablist" aria-label="Filtrar" style="display: flex; gap: 18px; font-size: 13px">
+        <sc-for list="{{ filtros }}" as="f" hint-placeholder-count="5">
+          <button class="tab" role="tab" onClick="{{ f.pick }}" style="border: 0; background: transparent; padding: 4px 0; cursor: pointer; color: {{ f.cor }}; font-weight: {{ f.peso }}">{{ f.nome }} <span style="color: #8a8a8a; font-weight: 400">{{ f.n }}</span></button>
+        </sc-for>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 4px; margin: 0 -10px">
+        <sc-for list="{{ grupos }}" as="g" hint-placeholder-count="3">
+          <div style="display: flex; flex-direction: column">
+            <div style="display: flex; align-items: center; gap: 8px; padding: 12px 10px 6px; font-size: 12px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .06em">{{ g.nome }}<span>{{ g.n }}</span></div>
+            <sc-for list="{{ g.itens }}" as="it" hint-placeholder-count="2">
+              <button class="lin" onClick="{{ it.pick }}" style="{{ it.linStyle }}">
+                <span style="{{ it.glifo }}"></span>
+                <span style="min-width: 0; display: flex; flex-direction: column; gap: 3px">
+                  <span style="font-size: 14.5px; line-height: 1.45; color: #f2f2f2">{{ it.titulo }}</span>
+                  <span style="font-size: 12.5px; color: #8a8a8a">{{ it.contexto }}</span>
+                </span>
+                <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; white-space: nowrap; color: {{ it.prazoCor }}; padding-top: 2px">{{ it.prazo }}</span>
+              </button>
+            </sc-for>
+          </div>
+        </sc-for>
+        <sc-if value="{{ vazio }}" hint-placeholder-val="{{ false }}">
+          <div style="padding: 60px 10px; color: #8a8a8a; text-align: center">Nada aqui agora.</div>
+        </sc-if>
+      </div>
+    </main>
+
+    <aside aria-label="Detalhe" style="width: 440px; flex: none; padding: 22px 28px; box-sizing: border-box; background: #0f0f0f; overflow: hidden">
+      <sc-if value="{{ temSel }}" hint-placeholder-val="{{ true }}">
+        <div style="{{ detAnim }}">
+          <div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .06em"><span style="{{ sel.glifo }}"></span>{{ sel.tipoNome }}</div>
+          <h2 style="margin: 12px 0 8px; font-size: 21px; line-height: 1.35; font-weight: 600; letter-spacing: -.005em">{{ sel.titulo }}</h2>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: #8a8a8a">
+            <span style="font-family: 'IBM Plex Mono', monospace; color: {{ sel.prazoCor }}">{{ sel.prazo }}</span><span>{{ sel.onde }}</span><span>{{ sel.quem }}</span>
+          </div>
+          <div style="margin-top: 26px; font-size: 12px; color: #8a8a8a">O que o Claude entendeu</div>
+          <p style="margin: 6px 0 0; font-size: 14px; line-height: 1.6; color: #d6d6d6">{{ sel.resumo }}</p>
+          <div style="margin-top: 24px; font-size: 12px; color: #8a8a8a">A mensagem</div>
+          <div style="margin-top: 8px; display: grid; grid-template-columns: 26px minmax(0, 1fr); column-gap: 10px">
+            <span style="width: 26px; height: 26px; border-radius: 7px; background: rgba(255,255,255,.08); display: grid; place-items: center; font-size: 10.5px; font-weight: 600; color: #d6d6d6">{{ sel.ini }}</span>
+            <div><div style="font-size: 13px"><b style="font-weight: 600">{{ sel.de }}</b> <span style="color: #8a8a8a">{{ sel.msgQuando }}</span></div>
+            <div style="margin-top: 2px; font-size: 14px; line-height: 1.5; color: #d6d6d6">{{ sel.msg }}</div></div>
+          </div>
+          <div style="margin-top: 24px; font-size: 12px; color: #8a8a8a">Até aqui</div>
+          <div style="margin-top: 8px; display: flex; flex-direction: column; gap: 9px">
+            <sc-for list="{{ sel.etapas }}" as="e" hint-placeholder-count="3">
+              <div style="display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; column-gap: 10px; align-items: center; font-size: 13.5px">
+                <span style="width: 7px; height: 7px; border-radius: 50%; background: {{ e.cor }}"></span><span style="color: {{ e.txtCor }}">{{ e.t }}</span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #8a8a8a">{{ e.quando }}</span>
+              </div>
+            </sc-for>
+          </div>
+          <div style="margin-top: 28px; display: flex; gap: 8px">
+            <a href="2-tarefa.dc.html" style="height: 36px; padding: 0 14px; border-radius: 9px; background: #f2f2f2; color: #0a0a0a; font-weight: 600; font-size: 13.5px; display: flex; align-items: center; text-decoration: none">{{ sel.acao }}</a>
+            <button onClick="{{ concluir }}" style="height: 36px; padding: 0 14px; border: 0; border-radius: 9px; background: rgba(255,255,255,.07); cursor: pointer; font-size: 13.5px">Feita</button>
+            <button style="height: 36px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; color: #8a8a8a; cursor: pointer; font-size: 13.5px">Adiar</button>
+          </div>
+        </div>
+      </sc-if>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+const ITENS = [
+  { id: 'a1', tipo: 'precisa', grupo: 'Atrasado', titulo: 'Rui pediu a sua revisão da seção de onboarding, que é o que falta para o deploy', contexto: '#proj-aurora › Migração do portal · pedido de Rui', prazo: 'atrasada 2h', urg: 'err', onde: '#proj-aurora', quem: 'Rui Campos', resumo: 'A migração do portal da Aurora vai ao ar na sexta às 10h. O Rui só libera o deploy depois da sua revisão da seção de onboarding; o prazo que ele deu era ontem às 17h.', de: 'Rui Campos', ini: 'RC', msgQuando: 'ontem 12:56', msg: 'consegue revisar a seção de onboarding até quinta 17h? é o que falta pro deploy', etapas: [['Rui pediu a revisão', 'ontem 12:56', 1], ['Prazo dele passou', 'ontem 17:00', 2], ['Deploy marcado', 'sex 10:00', 0]], acao: 'Responder' },
+  { id: 'a2', tipo: 'tarefa', grupo: 'Hoje', titulo: 'Rodar o db/23 no banco antes das 18h, porque o dashboard novo depende dele', contexto: '#sales-system › Fase 8 do dashboard · pedido de Bia · bloqueia a Bia', prazo: 'hoje 18:00', urg: 'warn', onde: '#sales-system', quem: 'pedido de Bia Nunes', resumo: 'A Bia terminou a fase 8 do dashboard e precisa do db/23 rodado para testar. Ela marcou como urgente: sem isso o teste dela fica parado amanhã.', de: 'Bia Nunes', ini: 'BN', msgQuando: 'hoje 11:58', msg: 'você consegue rodar o db/23 hoje, antes das 18h? aí eu já testo de manhã', etapas: [['Bia pediu', 'hoje 11:58', 1], ['Você disse que roda', 'hoje 12:10', 1], ['Rodar o db/23', 'até 18:00', 0]], acao: 'Abrir a conversa' },
+  { id: 'a5', tipo: 'precisa', grupo: 'Hoje', titulo: 'Bia perguntou se o export pode ficar para sexta, por causa do limite da API', contexto: 'grupo: Ana, Bia e você · há 40 min', prazo: 'hoje', urg: 'warn', onde: 'grupo: Ana, Bia e você', quem: 'Bia Nunes', resumo: 'O limite diário da API acabou no meio do export. A Bia quer saber se pode terminar na sexta ou se você prefere pedir mais limite ao cliente.', de: 'Bia Nunes', ini: 'BN', msgQuando: 'hoje 13:20', msg: 'o limite da API estourou de novo. tudo bem terminar o export na sexta?', etapas: [['Export começou', 'ontem', 1], ['Limite da API acabou', 'hoje 13:05', 2], ['Sua resposta', 'falta', 0]], acao: 'Responder' },
+  { id: 'a3', tipo: 'prometi', grupo: 'Amanhã', titulo: 'Mandar o orçamento do portal para a Ana, com a planilha que o cliente mandou', contexto: '@Ana Prado · você prometeu ontem', prazo: 'amanhã 12:00', urg: '', onde: '@Ana Prado', quem: 'para Ana Prado', resumo: 'Você disse à Ana que manda o orçamento até amanhã ao meio-dia. Ela já mandou a planilha do cliente, que é a base do orçamento.', de: 'Você', ini: 'EU', msgQuando: 'ontem 18:02', msg: 'te mando o orçamento amanhã até meio-dia, pode ser?', etapas: [['Ana pediu o orçamento', 'ontem 17:40', 1], ['Você prometeu', 'ontem 18:02', 1], ['Mandar', 'amanhã 12:00', 0]], acao: 'Abrir a conversa' },
+  { id: 'a6', tipo: 'tarefa', grupo: 'Amanhã', titulo: 'Escrever o passo a passo de importação para o time de suporte', contexto: '#proj-aurora › Migração do portal · combinado na reunião', prazo: 'amanhã 17:00', urg: '', onde: '#proj-aurora', quem: 'pedido de Rui Campos', resumo: 'Depois do deploy, o suporte vai receber as dúvidas do cliente. O Rui pediu um passo a passo curto de como importar as páginas antigas.', de: 'Rui Campos', ini: 'RC', msgQuando: 'ter 10:31', msg: 'depois do deploy, alguém escreve o passo a passo da importação pro suporte?', etapas: [['Rui pediu', 'ter 10:31', 1], ['Você assumiu', 'ter 10:40', 1], ['Entregar', 'amanhã 17:00', 0]], acao: 'Abrir a conversa' },
+  { id: 'a4', tipo: 'espera', grupo: 'Esperando dos outros', titulo: 'Rui ainda não aprovou o PR #12 do importador', contexto: '#proj-aurora · você pediu há 1 dia', prazo: 'há 1 dia', urg: 'mute', onde: '#proj-aurora', quem: 'Rui Campos', resumo: 'Você pediu a revisão do PR #12 ontem. O Rui respondeu a outras mensagens depois, mas não a esta.', de: 'Você', ini: 'EU', msgQuando: 'ontem 09:12', msg: 'Rui, consegue olhar o PR #12 hoje? é o importador', etapas: [['Você pediu', 'ontem 09:12', 1], ['Rui falou de outro assunto', 'ontem 15:40', 2], ['Aprovação', 'falta', 0]], acao: 'Lembrar o Rui' },
+  { id: 'a7', tipo: 'espera', grupo: 'Esperando dos outros', titulo: 'Caio ficou de mandar o acesso ao repositório do cliente', contexto: '@Caio Moreira · ele disse que mandava hoje', prazo: 'há 5h', urg: 'mute', onde: '@Caio Moreira', quem: 'Caio Moreira', resumo: 'O Caio disse de manhã que mandava o acesso ao repositório hoje. Sem ele, a importação do código não começa.', de: 'Caio Moreira', ini: 'CM', msgQuando: 'hoje 09:05', msg: 'te passo o acesso ao repo ainda hoje', etapas: [['Caio prometeu', 'hoje 09:05', 1], ['Acesso', 'falta', 0]], acao: 'Lembrar o Caio' }
+];
+const GRUPOS = ['Atrasado', 'Hoje', 'Amanhã', 'Esperando dos outros'];
+const TIPOS = { precisa: 'Precisa de você', tarefa: 'Tarefa', prometi: 'Você prometeu', espera: 'Esperando dos outros' };
+const FILTROS = [['tudo', 'Tudo'], ['precisa', 'Responder'], ['tarefa', 'Tarefas'], ['prometi', 'Prometi'], ['espera', 'Esperando']];
+const COR = { err: '#e08a8a', warn: '#e2deba', '': '#d6d6d6', mute: '#8a8a8a' };
+const ROTEIRO = ['a2', 'a5', 'feita', 'a3', 'a6', 'a4', 'tudo-volta', 'a1'];
+function glifo(t, tam) {
+  const s = 'flex: none; margin-top: 7px; box-sizing: border-box; width: ' + tam + 'px; height: ' + tam + 'px;';
+  if (t === 'precisa') return s + 'border-radius: 50%; background: #e2deba;';
+  if (t === 'prometi') return s + 'transform: rotate(45deg); border-radius: 2px; border: 1.5px solid #f2f2f2;';
+  if (t === 'tarefa') return s + 'border-radius: 3px; border: 1.5px solid #f2f2f2;';
+  return s + 'border-radius: 50%; border: 1.5px dashed #8a8a8a;';
+}
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { sel: 'a1', feitos: [], saindo: null, filtro: 'tudo', demo: true, passo: 0, troca: 0 }; }
+  componentDidMount() { this.t = setInterval(() => this.tick(), 2600); }
+  componentWillUnmount() { clearInterval(this.t); clearTimeout(this.s); }
+  tick() {
+    if (!this.state.demo) return;
+    const a = ROTEIRO[this.state.passo % ROTEIRO.length];
+    this.setState({ passo: this.state.passo + 1 });
+    if (a === 'feita') return this.concluir();
+    if (a === 'tudo-volta') return this.setState({ feitos: [], filtro: 'tudo' });
+    this.escolher(a);
+  }
+  escolher(id) { this.setState({ sel: id, troca: this.state.troca + 1 }); }
+  concluir() {
+    const id = this.state.sel;
+    this.setState({ saindo: id });
+    this.s = setTimeout(() => {
+      const visiveis = ITENS.filter((i) => i.id !== id && this.state.feitos.indexOf(i.id) < 0);
+      this.setState({ feitos: this.state.feitos.concat([id]), saindo: null, sel: visiveis.length ? visiveis[0].id : null, troca: this.state.troca + 1 });
+    }, 650);
+  }
+  renderVals() {
+    const st = this.state;
+    const abertos = ITENS.filter((i) => st.feitos.indexOf(i.id) < 0);
+    const vis = abertos.filter((i) => st.filtro === 'tudo' || i.tipo === st.filtro);
+    const item = (i) => ({ ...i, glifo: glifo(i.tipo, 9), prazoCor: COR[i.urg],
+      linStyle: 'width: 100%; text-align: left; border: 0; cursor: pointer; display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; column-gap: 8px; align-items: start; padding: 10px; border-radius: 10px; overflow: hidden; background: ' + (i.id === st.sel ? 'rgba(255,255,255,.07)' : 'transparent') + ';' + (i.id === st.saindo ? ' animation: sai .65s ease forwards;' : ''),
+      pick: () => { this.setState({ demo: false }); this.escolher(i.id); } });
+    const grupos = GRUPOS.map((g) => ({ nome: g, itens: vis.filter((i) => i.grupo === g).map(item) })).filter((g) => g.itens.length).map((g) => ({ ...g, n: g.itens.length }));
+    const s = ITENS.find((i) => i.id === st.sel && st.feitos.indexOf(i.id) < 0);
+    const sel = s ? { ...s, glifo: glifo(s.tipo, 8).replace('margin-top: 7px;', ''), tipoNome: TIPOS[s.tipo], prazoCor: COR[s.urg],
+      etapas: s.etapas.map(([t, quando, k]) => ({ t, quando, cor: k === 1 ? '#99d399' : k === 2 ? '#e08a8a' : '#4c4c4c', txtCor: k ? '#d6d6d6' : '#8a8a8a' })) } : null;
+    const nAtras = abertos.filter((i) => i.urg === 'err').length, nHoje = abertos.filter((i) => i.grupo === 'Hoje').length;
+    return {
+      total: abertos.filter((i) => i.tipo !== 'espera').length,
+      resumoFila: (nAtras ? nAtras + ' atrasada · ' : '') + nHoje + ' para hoje · ' + abertos.length + ' no total',
+      filtros: FILTROS.map(([k, n]) => ({ nome: n, n: k === 'tudo' ? abertos.length : abertos.filter((i) => i.tipo === k).length, cor: st.filtro === k ? '#f2f2f2' : '#8a8a8a', peso: st.filtro === k ? 600 : 400, pick: () => this.setState({ filtro: k, demo: false }) })),
+      grupos, vazio: !grupos.length, temSel: !!sel, sel: sel || {},
+      detAnim: 'animation: ' + (st.troca % 2 ? 'entraA' : 'entraB') + ' .35s ease both',
+      conversas: [
+        { nome: '#proj-aurora', estado: 'precisa de você · Rui: consegue revisar…', cor: '#e2deba' },
+        { nome: '#sales-system', estado: 'tarefa para hoje · db/23 até 18h', cor: '#e2deba' },
+        { nome: '@Ana Prado', estado: 'em dia · orçamento amanhã', cor: '#99d399' }
+      ],
+      demoTexto: st.demo ? 'Demonstração andando' : 'Ver a demonstração',
+      demoCor: st.demo ? '#99d399' : '#8a8a8a',
+      alternarDemo: () => this.setState({ demo: !st.demo }),
+      concluir: () => { this.setState({ demo: false }); this.concluir(); }
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,28 +1,44 @@
 "use strict";
-// ======================================================================
-// painel da direita: Thread · Claude · Detalhes · Hoje
-// ======================================================================
+// O contexto escolhe o conteúdo. Detalhes e agenda ficam acessíveis por clique.
 let threadMontada=null;
 function renderRight(){
-  const ch=chatAberto();
-  const tabs=[];
-  if(UI.thread) tabs.push(['thread', ICON.thread+' Thread']);
-  if(ch){ tabs.push(['claude', ICON.spark+' Claude']); tabs.push(['detalhes', ICON.list+' Detalhes']); }
-  // o número da aba Hoje: só o que vence hoje ou já atrasou
-  const tar=tarefasAbertas().filter(t=>paraHoje(t.pi.grupo)).length+promessasItens().filter(p=>paraHoje(p.pi.grupo)).length;
-  tabs.push(['hoje', ICON.cal+' Hoje'+(tar?` <span class="n" title="Vencem hoje ou estão atrasadas">${tar}</span>`:'')]);
-  let tab=UI.rtab; if(!tabs.some(t=>t[0]===tab)) tab = ch ? 'claude' : 'hoje';
-  $('#tabs').classList.toggle('compacta', tabs.length>=4);
-  $('#tabs').innerHTML=tabs.map(([k,t])=>`<button class="tab ${tab===k?'on':''}" data-rtab="${k}">${t}</button>`).join('')+
-    `<button class="tbtn icon fechar" data-act="painel" title="Esconder o painel">${ICON.x}</button>`;
-  const R=$('#rbody');
-  if(tab==='thread'){ R.classList.add('thread'); return renderThread(R); }
+  const ch=chatAberto(), pessoa=UI.sel?.startsWith('p:')?UI.sel.slice(2):null;
+  const fila=naFila(UI.sel);
+  const item=fila && UI.sel!=='lista:tarefas'?filaVisivel.find(i=>i.key===UI.itemAgora):null;
+  const R=$('#rbody'), tabs=$('#tabs'), th=UI.thread && UI.rtab==='thread';
+  let titulo='Hoje', acao='', corpo;
+  const trocar=(id,txt)=>`<button class="btn sm ghost" data-rtab="${id}">${txt}</button>`;
+  if(ch){
+    pintarAviso(ch);
+    const det=UI.rtab==='detalhes';
+    titulo=th?'Thread':det?'Detalhes':UI.thread?'Nesta thread':'Nesta conversa';
+    acao=(UI.thread&&!th?trocar('thread','Thread'):'')+(det||th?trocar('claude','Claude'):trocar('detalhes','Detalhes'));
+    if(!th) corpo=det?painelDetalhes(ch):painelClaude(ch);
+  } else if(item){
+    titulo=forma(item.tipo)+TIPOS[item.tipo];
+    corpo=detalheFila(item);
+  } else if(pessoa){
+    titulo='Com '+esc(infoPessoa(pessoa).nome);
+    corpo=painelPessoa(pessoa);
+  } else if(!UI.sel && UI.rtab!=='hoje'){
+    titulo='Agora'; acao=trocar('hoje','Agenda');
+    corpo=focoDia(agendaDoDia());
+  } else {
+    if(!UI.sel) acao=trocar('claude','Sugestão');
+    corpo=painelHoje();
+  }
+  tabs.innerHTML=`<div class="nome-painel">${titulo}</div>${acao}<button class="tbtn icon fechar" data-act="painel" title="Esconder o painel">${ICON.x}</button>`;
+  // Na fila, o mesmo item ou a mesma agenda pode continuar visível em outro filtro.
+  const chave=[fila?'fila':UI.sel,UI.thread?.ts,UI.rtab,item?.key].join('|');
+  const mudou=R._contexto!==chave;
+  R._contexto=chave;
+  if(th){ R._html=null; R.classList.add('thread'); return renderThread(R); }
   R.classList.remove('thread'); threadMontada=null;
-  const st=R.scrollTop;
-  const inp=$('#askin'), val=inp?inp.value:'', foco=inp&&document.activeElement===inp;
-  R.innerHTML = tab==='claude' ? painelClaude(ch) : tab==='detalhes' ? painelDetalhes(ch) : painelHoje();
-  R.scrollTop=st;
-  const ni=$('#askin'); if(ni){ ni.value=val; if(foco) ni.focus(); }
+  if(!mudou && R._html===corpo) return;
+  const st=mudou?0:R.scrollTop;
+  const inp=!mudou && $('#askin'), restaurar=guardarSelecao(inp);
+  R.innerHTML=corpo; R._html=corpo; R.scrollTop=st;
+  const ni=$('#askin'); if(inp && ni){ ni.value=inp.value; restaurar?.(ni); }
   pedirImagens(R);
 }
 
@@ -30,9 +46,10 @@ function renderRight(){
 function renderThread(R){
   const {channel:ch, ts}=UI.thread, k=chaveCH(ch,ts);
   if(threadMontada!==k || !$('#tmsgs')){
-    R.innerHTML=`<div class="tthead" id="tthead"></div><div class="tmsgs" id="tmsgs"></div>${composerHTML('thread')}
+    R.innerHTML=`<div class="tthead" id="tthead"></div><div class="tmsgs" id="tmsgs"></div>${barraNovas('thread')}${composerHTML('thread')}
       <div class="solta" id="solta-thread">${ICON.upload}<div class="big">Solte para anexar</div><div class="muted">Vai junto com a resposta na thread</div></div>`;
     threadMontada=k;
+    $('#tmsgs').addEventListener('scroll',rolouThread,{passive:true});
     prepararComposer('thread', ch, ts);
     pintarMensagens('thread', true);
   } else pintarMensagens('thread');
@@ -47,10 +64,10 @@ function renderThread(R){
 function linhaTarefa(t, mostrarConv){
   const pi=prazoInfo(t.prazo), done=feito(t.key), sc=D.seguidas[t.chave];
   const al=mostrarConv && sc ? alvoSeg({...sc, k:t.chave}) : null;
-  const ao=t.origem && sc ? alvoOrigem({...sc, k:t.chave}, t.origem) : null;
+  const ao=t.origem ? alvoTarefa(t) : null;
   return `<div class="task${done?' done':''}"><div class="ck" data-tar="${esc(t.key)}" title="${done?'Desmarcar':'Marcar como feita'}">${done?ICON.check:''}</div>
-    <div class="tx"><div class="tt">${esc(t.texto)}</div><div class="meta">
-    ${pi.txt&&!done?`<span class="${pi.cls}">${pi.txt}</span>`:''}${t.bloqueante&&!done?'<span class="warn">bloqueante</span>':''}
+    <div class="tx"><div class="tt">${t.kind==='pessoal'&&!done?`<button class="ver-pessoal" data-ir-item="${esc(t.key)}">${esc(t.texto)}</button>`:esc(t.texto)}</div><div class="meta">
+    ${pi.txt&&!done?`<span class="${pi.cls}">${esc(pi.txt)}</span>`:''}${t.bloqueante&&!done?'<span class="warn">bloqueante</span>':''}
     ${al?`<a ${attrAlvo(al)}>${esc(label(t.conv))}</a>`:''}
     ${t.prazo&&!done&&D.tem_lembrete?`<a data-lembrar="${esc(t.key)}" title="Criar um lembrete no sino da barra">lembrar</a>`:''}
     ${ao?`<a ${attrAlvo(ao)} title="Ver a mensagem: ${esc(curto(textoPlano(t.origem.texto),140))}">${esc(origemTxt(t))}</a>`:''}</div></div></div>`;
@@ -90,7 +107,7 @@ function linhaAguardo(c, x){
   const ao=x.origem ? alvoOrigem(c, x.origem) : null;
   return `<div class="task${done?' done':''}"><div class="ck" data-tar="${esc(key)}" title="${done?'Desmarcar':'Já recebi'}">${done?ICON.check:''}</div>
     <div class="tx"><div class="tt">${esc(x.o_que)}</div><div class="meta"><span class="fg">${esc(x.quem||'?')}</span>
-    ${pi.txt&&!done?`<span class="${pi.cls}">${pi.txt}</span>`:''}
+    ${pi.txt&&!done?`<span class="${pi.cls}">${esc(pi.txt)}</span>`:''}
     ${ao?`<a ${attrAlvo(ao)} title="Ver a mensagem em que você pediu">pedido ${esc(quandoCurto(x.origem.ts))}</a>`:x.desde?`<span>pedido ${esc(quandoCurto(x.desde))}</span>`:''}</div></div></div>`;
 }
 // tarefa de outra pessoa na conversa ("Caio · entregar a migração · 15/12"): quem é da sua equipe aparece marcado
@@ -101,7 +118,7 @@ function linhaOutro(c, x){
   const de=o.de ? (propria?'disse ':'pedido de '+nomeCurtoDe(o.de)+' ')+quandoCurto(o.ts) : '';
   return `<div class="task${done?' done':''}"><div class="ck" data-tar="${esc(key)}" title="${done?'Desmarcar':'Marcar como feita'}">${done?ICON.check:''}</div>
     <div class="tx"><div class="tt">${esc(x.texto)}</div><div class="meta"><span class="fg"${eq?` data-sel="p:${esc(x.quem_id)}" style="cursor:pointer" title="Da sua equipe: ver a página"`:''}>${esc(nomeCurtoDe(x.quem,true)||'?')}${eq?' · sua equipe':''}</span>
-    ${x.para?`<span>para ${esc(nomeCurtoDe(x.para))}</span>`:''}${pi.txt&&!done?`<span class="${pi.cls}">${pi.txt}</span>`:''}${x.bloqueante&&!done?'<span class="warn">bloqueante</span>':''}
+    ${x.para?`<span>para ${esc(nomeCurtoDe(x.para))}</span>`:''}${pi.txt&&!done?`<span class="${pi.cls}">${esc(pi.txt)}</span>`:''}${x.bloqueante&&!done?'<span class="warn">bloqueante</span>':''}
     ${ao&&de?`<a ${attrAlvo(ao)} title="Ver a mensagem: ${esc(curto(textoPlano(o.texto),140))}">${esc(de)}</a>`:''}</div></div></div>`;
 }
 // concluída pelo Claude, com a mensagem que mostrou (e "Desfazer" se ele se enganou)
@@ -118,27 +135,42 @@ function linhaPromessaP(p){
   return `<div class="task"><div class="ck" data-tar="${esc(p.key)}" title="Feito"></div><div class="tx"><div class="tt">${esc(p.texto)}</div>
     <div class="meta"><span class="${ct.cls==='fervendo'?'late':ct.cls==='quente'?'today':''}">${esc(ct.txt)}</span><a data-abrir="${esc(p.alvo.channel)}" ${p.alvo.thread?`data-thread="${esc(p.alvo.thread)}"`:''}>${esc(p.onde)}</a></div></div></div>`;
 }
+function pendenciasLocais(ch,th,c){
+  const daqui=i=>i.alvo.channel===ch && (!th || i.alvo.thread===th || i.alvo.msg===th);
+  // O caderno abaixo já mostra as tarefas da conversa acompanhada.
+  const abertas=filaAgora().filter(i=>daqui(i) && i.key!==UI.avisoItem?.key &&
+    (!c?.analise || i.c?.k!==c.k || ['pessoal','msg','ao','aw','cobrar'].includes(i.kind)));
+  const adiadas=adiadosTodos().filter(daqui);
+  if(!abertas.length && !adiadas.length) return '';
+  const atalho=(i,atributos,meta)=>`<button class="atalho-fila" ${atributos} title="${esc(i.texto)}">${forma(i.tipo)}
+    <span>${esc(curto(i.tituloFila||i.texto,125))}</span><span class="quando ${i.pi.cls}">${esc(meta)}</span></button>`;
+  const linhas=abertas.map(i=>atalho(i,`data-ir-item="${esc(i.key)}"`,(i.kind==='pessoal'?'Tarefa pessoal':FILTROS[i.tipo])+' · '+i.rotulo));
+  for(const i of adiadas) linhas.push(atalho(i,`data-act="achar-adiado" data-key="${esc(i.key)}"`,'Adiado · '+voltaQuando(i.retorno)));
+  return `<div class="rs pendencias-locais"><h3>Pendências no Fio <span class="n">${linhas.length}</span></h3>${linhas.join('')}</div>`;
+}
 function painelClaude(ch){
   const th=UI.thread&&UI.thread.channel===ch?UI.thread.ts:null;
-  const c=seguidaDoChat(ch, th);
-  const rk=chaveRasc(ch, null), rs=RESUMO[rk], ocR=(D.ocupado||{})[rk];
+  const seguida=seguidaDoChat(ch,th), c=th && seguida?.thread_ts!==th?null:seguida;
+  const locais=pendenciasLocais(ch,th,c);
+  const rk=chaveRasc(ch,th), rs=RESUMO[rk], ocR=(D.ocupado||{})[rk];
+  const resumir=`data-resumir="${esc(ch)}"${th?' data-raiz="'+esc(th)+'"':''}`;
   const blocoResumo = ocR==='resumindo' ? `<div class="busy-line"><span class="spin"></span>O Claude está lendo as últimas mensagens…</div>`
     : rs ? `<div class="rs"><h3>Resumo rápido <span class="r">${haQuanto(rs.t)}</span></h3>${rs.erro?`<p class="err">${esc(rs.erro)}</p>`:`<div class="body" style="white-space:pre-wrap">${fmtSlack(rs.texto)}</div>`}
-        <div class="row" style="margin-top:8px"><button class="btn sm ghost" data-resumir="${esc(ch)}">${ICON.refresh} Resumir de novo</button></div></div>` : '';
+        <div class="row" style="margin-top:8px"><button class="btn sm ghost" ${resumir}>${ICON.refresh} Resumir de novo</button></div></div>` : '';
   if(!c){
     const segTh=th?[]:threadsSeguidas(ch);
     const jaTh=segTh.length ? `<div class="rs"><p class="muted" style="font-size:12.5px;margin-bottom:4px">O Claude já acompanha ${segTh.length>1?segTh.length+' threads':'uma thread'} desta conversa.</p>
       <div class="row" style="margin-left:-9px">${segTh.map(t=>`<button class="btn sm ghost" data-thread="${esc(t.thread_ts)}">${ICON.thread} ${segTh.length>1?esc(curto(tituloThread(t),36)):'Abrir a thread'}</button>`).join('')}</div></div>` : '';
-    return jaTh+`<div class="cta">
-      <div class="t">${ICON.spark} Acompanhar com o Claude</div>
-      <p>O Claude passa a ler as novidades desta conversa (usando o modelo mais leve) e:</p>
-      <ul><li>resume o que está acontecendo</li><li>separa as suas tarefas, com prazo</li><li>avisa quando alguém espera você</li></ul>
-      <button class="btn primary" data-seguir="${esc(ch)}">${ICON.spark} Acompanhar esta conversa</button></div>
-      <div class="rs" style="margin-top:6px"><h3>Só uma vez</h3><p class="muted" style="font-size:12.5px">Um resumo das últimas mensagens, sem acompanhar.</p>
-        ${ocR==='resumindo'||rs?'':`<button class="btn sm" data-resumir="${esc(ch)}">${ICON.spark} Resumir agora</button>`}</div>${blocoResumo}`;
+    const acompanhar=th?'data-seguir-thread="1"':`data-seguir="${esc(ch)}"`;
+    const resumo=blocoResumo||`<div class="rs"><h3>Resumo rápido</h3>
+      <p class="muted">Leia um resumo das últimas mensagens ${th?'desta thread':'desta conversa'}.</p>
+      <button class="btn sm" ${resumir}>${ICON.spark} Resumir agora</button></div>`;
+    return locais+jaTh+resumo+`<div class="rs"><h3>Acompanhar com o Claude</h3>
+      <p class="muted">${cfg().claude_auto===false?'Clique em Ler agora para atualizar as tarefas e os pedidos de resposta.':'O Claude lê as novidades para identificar tarefas, prazos e pedidos de resposta.'}</p>
+      <button class="btn sm" ${acompanhar}>${ICON.spark} Acompanhar esta ${th?'thread':'conversa'}</button></div>`;
   }
   const a=c.analise, oc=(D.ocupado||{})[c.k];
-  let h='';
+  let h=locais;
   if(c.thread_ts && !th) h+=`<div class="rs"><p class="muted" style="font-size:12.5px">O Claude acompanha uma thread desta conversa. <a class="lk" data-thread="${esc(c.thread_ts)}">Abrir a thread</a></p></div>`;
   if(!a){
     h+=`<div class="rs">${oc?'<div class="busy-line"><span class="spin"></span>O Claude está lendo a conversa…</div>'
@@ -150,17 +182,17 @@ function painelClaude(ch){
   if(c.analise_pendente && !oc && !parou(c)) h+=`<div class="aviso" style="margin:12px 0 0"><div class="tx"><div class="a">Mensagens novas</div><div class="b">O Claude ainda não leu.</div></div><button class="btn sm" data-analisar="${esc(c.k)}">${ICON.spark} Ler agora</button></div>`;
   if(oc==='lendo') h+=`<div class="busy-line" style="padding-top:12px"><span class="spin"></span>Lendo as novidades…</div>`;
   h+=`<div class="rs"><h3>Resumo <span class="r">${a.prioridade==='alta'?'<span class="prio alta">PRIORIDADE ALTA</span> · ':''}${haQuanto(c.lido_claude_em||c.atualizado)}</span></h3><p>${esc(a.resumo)}</p>${ritmoHTML(c, oc)}</div>`;
-  if(pendente(c) && a.pergunta){
+  if(pendente(c) && !pedidoAdiado({key:chavePend(c),...esperaSeguida(c)}) && a.pergunta){
     h+=`<div class="rs"><h3>Esperam de você</h3><p class="ask">${esc(a.pergunta)}</p>
-      <div class="row"><button class="btn sm" data-claude="escrever" data-onde="${c.thread_ts&&th?'thread':'main'}">${ICON.spark} Escrever pra mim</button><button class="btn sm ghost" data-pend="${esc(chavePend(c))}">${ICON.check} Já resolvi</button></div></div>`;
+      <div class="row"><button class="btn sm" data-claude="escrever" data-onde="${c.thread_ts&&th?'thread':'main'}">${ICON.spark} Escrever a resposta</button><button class="btn sm ghost" data-pend="${esc(chavePend(c))}">${ICON.check} Já resolvi</button></div></div>`;
   }
   if(a.assunto && a.assunto.trim()!==String(a.resumo||'').trim()) h+=`<div class="rs"><h3>Do que se trata</h3><p>${esc(a.assunto)}</p></div>`;
   const dec=a.decisoes||[];
   if(dec.length) h+=`<div class="rs"><h3>Decisões <span class="n">${dec.length}</span></h3>${dec.map(d=>`<div class="dec"><span class="d">${esc(d.data||(d.ts?quandoCurto(d.ts):''))}</span><span class="t">${esc(d.texto)}</span></div>`).join('')}</div>`;
-  const ts=tarefasDe(c);
+  const ts=tarefasDe(c).filter(t=>!adiado(t.key,0));
   h+=`<div class="rs"><h3>Suas tarefas aqui <span class="n">${ts.filter(t=>!feito(t.key)).length}</span></h3>`+
      (ts.length ? ts.map(t=>linhaTarefa(t,false)).join('') : `<p class="muted">Nenhuma tarefa sua nesta conversa.</p>`)+`</div>`;
-  const ag=a.aguardando_de||[];
+  const ag=(a.aguardando_de||[]).filter(x=>!adiado(chaveAg(c.k,x),0));
   if(ag.length) h+=`<div class="rs"><h3>Esperando dos outros <span class="n">${ag.filter(x=>!feito(chaveAg(c.k,x))).length}</span></h3>${ag.map(x=>linhaAguardo(c,x)).join('')}</div>`;
   // as de quem é da sua equipe primeiro; depois por prazo
   const ou=(a.outros||[]).slice().sort((x,y)=>(liderOn()&&naEquipe(y.quem_id)?1:0)-(liderOn()&&naEquipe(x.quem_id)?1:0) || prazoInfo(x.prazo).ord-prazoInfo(y.prazo).ord);
@@ -222,7 +254,7 @@ function painelDetalhes(ch){
 function painelHoje(){
   let h=`<div class="rs"><h3>${dataLonga()}</h3></div>`;
   // agenda: a sua; com o modo líder e agendas da equipe no Thunderbird, filtros Eu · Equipe · pessoa
-  const agenda=(D.reunioes||[]).map(r=>({...r,t:new Date(r.inicio_iso||0).getTime()/1000}));
+  const agenda=reunioesLocais();
   const deles=liderOn() ? [...new Set(agenda.filter(r=>r.pessoa && naEquipe(r.pessoa)).map(r=>r.pessoa))] : [];
   let f=deles.length ? (UI.agenda||'eu') : 'eu';
   if(f!=='eu' && f!=='equipe' && !deles.includes(f)) f='eu';
@@ -232,22 +264,25 @@ function painelHoje(){
     const chip=(v,t,av)=>`<button class="pchip${av===undefined?' so':''}${f===v?' on':''}" data-agenda="${esc(v)}">${av!==undefined?avatar(av,t):''}${esc(t)}</button>`;
     h+=`<div class="pchips">${chip('eu','Eu')}${chip('equipe','Equipe')}${deles.map(uid=>{ const i=infoPessoa(uid); return chip(uid, primeiroNome(i.nome)||i.nome, i.avatar||null); }).join('')}</div>`;
   }
-  if(!reun.length) h+=`<p class="muted">${f==='eu'?'Nenhuma reunião sua hoje.':f==='equipe'?'Ninguém da equipe tem reunião hoje.':'Nenhuma reunião hoje.'}</p>`;
+  const situacao=situacaoAgenda();
+  if(situacao!=='ok') h+=`<p class="muted">${esc(avisoAgenda(situacao))}</p>`;
+  else if(!reun.length) h+=`<p class="muted">${f==='eu'?'Nenhuma reunião sua hoje.':f==='equipe'?'Ninguém da equipe tem reunião hoje.':'Nenhuma reunião hoje.'}</p>`;
   for(const r of reun){
-    const now=agora(), ja = r.t && now>=r.t-600 && now<r.t+3600, passou = r.t && now>=r.t+3600;
+    const now=agora(), ja = r.t && now>=r.t && now<fimReuniao(r), passou = r.t && now>=fimReuniao(r);
     const falta = r.t && r.t>now ? (r.t-now<3600?`em ${Math.max(1,Math.round((r.t-now)/60))} min`:'') : (ja?'agora':'');
     const quem = r.pessoa && f==='equipe' ? primeiroNome(infoPessoa(r.pessoa).nome) : '';
-    h+=`<div class="meet${ja?' now':''}${passou?' past':''}"><span class="h">${esc(r.inicio)}</span><span class="tx">${esc(r.titulo)}${quem?`<span class="muted"> · ${esc(quem)}</span>`:''}</span>
+    h+=`<div class="meet${ja?' now':''}${passou?' past':''}"><span class="h" title="${esc(r.t?compararHora(r.t):'')}">${esc(r.inicio)}</span><span class="tx">${esc(r.titulo)}${quem?`<span class="muted"> · ${esc(quem)}</span>`:''}</span>
       ${falta?`<span class="tag">${falta}</span>`:''}${r.url&&!passou&&!r.pessoa?`<button class="btn sm ${ja?'primary':'ghost'}" data-url="${esc(r.url)}">Entrar</button>`:''}</div>`;
   }
   h+=`</div>`;
-  const proms=promessasItens();
+  const proms=promessasItens().filter(p=>paraHoje(p.pi.grupo));
   if(proms.length) h+=`<div class="rs"><h3>Você prometeu <span class="n">${proms.length}</span></h3>${proms.map(linhaPromessaP).join('')}</div>`;
   const todas=todasTarefas().filter(t=>t.tipo!=='prometi');
-  const tar=todas.map(t=>({...t,pi:prazoInfo(t.prazo)})).filter(t=>!feito(t.key)&&!adiado(t.key,0)).sort((a,b)=>a.pi.ord-b.pi.ord);
-  const feitas=todas.filter(t=>feito(t.key) && (agora()-D.feitos[t.key])<86400);
+  const tar=todas.map(t=>({...t,pi:prazoInfo(t.prazo)})).filter(t=>!feito(t.key)&&!adiado(t.key,0)&&paraHoje(t.pi.grupo)).sort((a,b)=>a.pi.ord-b.pi.ord);
+  const inicio=hoje0();
+  const feitas=todas.filter(t=>feito(t.key) && D.feitos[t.key]>=inicio);
   h+=`<div class="rs"><h3>Tarefas <span class="n">${tar.length}</span></h3>`;
-  if(!tar.length) h+=`<p class="muted">${seguidas().length?'Nenhuma tarefa sua nas conversas acompanhadas.':'As suas tarefas aparecem aqui quando o Claude acompanha conversas: ele separa o que é seu, com prazo.'}</p>`;
+  if(!tar.length) h+=`<p class="muted">Nenhuma tarefa vencida ou para hoje.</p>`;
   let g='';
   for(const t of tar){ if(t.pi.grupo!==g){ g=t.pi.grupo; h+=`<div class="tgrp">${g}</div>`; } h+=linhaTarefa(t,true); }
   if(feitas.length) h+=`<div class="tgrp">Feitas</div>`+feitas.map(t=>linhaTarefa(t,true)).join('');
@@ -320,6 +355,5 @@ function escolherPal(i){
   if(r.link){ send({action:'seguir',channel:r.channel,ts:r.ts,thread_ts:r.thread_ts}); toast('O Claude está lendo a conversa'); return; }
   if(!r.ja){ send({action:'seguir',channel:r.id,name:r.label}); toast('O Claude está lendo '+r.label); }
   // a conversa abre já com o painel do Claude à vista
-  UI.rtab='claude'; if(!UI.painel){ UI.painel=true; localStorage.setItem('fio.painel','1'); }
-  abrirChat(r.id);
+  abrirChat(r.id,{painel:true});
 }

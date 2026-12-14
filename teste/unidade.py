@@ -559,6 +559,562 @@ def ritmo_espaco_entre_leituras():
     igual(round(r["ate"] - T0), 540, "10 min depois da última leitura")
 
 
+def _marcacao(n, raiz=None):
+    return dict(msg(n, texto="[Portal] @Lucas pode revisar?", user="U0RUI01", thread=raiz),
+                channel="G1", channelName="Projeto", mencionaMe=True)
+
+
+def _fila_grupo(topo, mencoes, minhas=(), seguidas=()):
+    def ler(ch, th, oldest, limite):
+        if not th:
+            return topo
+        return [m for m in mencoes if m["channel"] == ch and (m["thread_ts"] or m["ts"]) == th]
+    recentes = [{"id": "G1", "tipo": "grupo", "label": "Projeto", "latest": topo[-1]["ts"]}]
+    return PD.Varredura(ME, ler, {}, agora=AGORA).rodar(recentes, mencoes, minhas, set(seguidas))["voce"]
+
+
+@teste
+def fila_mesma_mensagem_no_grupo_e_nas_mencoes():
+    a = _marcacao(1)
+    x, = _fila_grupo([a, msg(2, de="Ana Prado")], [a])
+    igual((x["tipo"], x["ultima_ts"], x["de"], x["n"]), ("mencao", a["ts"], "Rui Campos", 1))
+    igual([m["ts"] for m in x["marcacoes"]], [a["ts"]])
+
+
+@teste
+def fila_nova_marcacao_na_thread():
+    a = _marcacao(1)
+    b = _marcacao(2, a["ts"])
+    x, = _fila_grupo([a], [a, b])
+    igual((x["thread_ts"], x["ultima_ts"]), (a["ts"], b["ts"]))
+    igual([m["ts"] for m in x["marcacoes"]], [a["ts"], b["ts"]])
+    x, = PD.Varredura(ME, lambda *_: None, {}, agora=AGORA).rodar([], [b, a, b], [], set())["voce"]
+    igual([m["ts"] for m in x["marcacoes"]], [a["ts"], b["ts"]])
+
+
+@teste
+def fila_texto_igual_em_mensagens_distintas_e_pergunta_separada():
+    a, b = _marcacao(1), _marcacao(3)
+    outra = msg(2, de="Ana Prado", texto="Qual é o prazo?")
+    itens = _fila_grupo([a, outra, b], [a, b, dict(a, channel="G2")])
+    igual({(x["channel"], x["ultima_ts"]) for x in itens},
+          {("G1", a["ts"]), ("G1", b["ts"]), ("G2", a["ts"]), ("G1", outra["ts"])})
+    igual(next(x["n"] for x in itens if x["tipo"] == "grupo"), 1)
+
+
+@teste
+def fila_thread_respondida_ou_acompanhada_nao_volta_pelo_grupo():
+    a = _marcacao(1)
+    minha = dict(msg(2, thread=a["ts"], user=ME), channel="G1", eu=True)
+    igual(_fila_grupo([a], [a], [minha]), [])
+    igual(_fila_grupo([a], [a], seguidas=["G1:" + a["ts"]]), [])
+
+
+@teste
+def fila_guardada_respeita_resolucao_e_adiamento_da_duplicata():
+    from fio.store import _unificar_grupos
+    a = _marcacao(1)
+    x, = _fila_grupo([a], [a])
+    g = dict(x, tipo="grupo", key="aw:G1", n=5)
+    d = {"pendencias": {"voce": [x, g]}, "feitos": {"ok:aw:G1:" + a["ts"]: AGORA},
+         "adiados": {"aw:G1": {"ate": AGORA + 600, "n": 5}}, "rascunhos": {}}
+    _unificar_grupos(d)
+    igual(d["pendencias"]["voce"], [x])
+    igual(d["feitos"]["ok:" + x["key"] + ":" + a["ts"]], AGORA)
+    igual(d["adiados"], {x["key"]: {"ate": AGORA + 600, "n": 1}})
+
+
+def _estado_local():
+    """Mantenha todas as escritas dos testes longe do perfil do Fio."""
+    from contextlib import ExitStack
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    from fio import store
+    ctx = ExitStack()
+    pasta = ctx.enter_context(TemporaryDirectory())
+    ctx.enter_context(patch.object(store, "DATA_DIR", pasta))
+    ctx.enter_context(patch.object(store, "STATE_FILE", os.path.join(pasta, "state.json")))
+    return ctx
+
+
+@teste
+def planejamento_persiste_sem_conversa_e_foco_expira():
+    from fio.store import Store
+    with _estado_local():
+        s = Store()
+        igual(s.config()["expediente"], None)
+        s.set_config({"aparencia": "grafite", "fuso_extra": "Europe/Lisbon", "expediente": [22, 6]})
+        k = s.planejar({"action": "tarefa_salvar", "texto": "  Revisar entrega  ", "passo": "Conferir anexos",
+                        "prazo": "2026-12-24", "prioridade": True})
+        s = Store()
+        t = s.snapshot()["pessoais"][k]
+        igual((t["texto"], t["passo"], t["origem"]), ("Revisar entrega", "Conferir anexos", None))
+        igual(s.snapshot()["dia"]["prioridades"], [k])
+        igual(s.config()["expediente"], [22, 6])
+        igual(s.config()["fuso_extra"], "Europe/Lisbon")
+        s.set_config({"expediente": None})
+        s.data["dia"]["data"] = "ontem"
+        s.save()
+        dados = Store().snapshot()
+        igual(dados["config"]["expediente"], None)
+        igual(dados["dia"].get("prioridades", []), [])
+        igual(dados["pessoais"][k]["prazo"], "2026-12-24")
+
+
+@teste
+def pessoal_origem_imutavel_sem_duplicar():
+    from fio.store import Store
+    with _estado_local():
+        s = Store()
+        origem = {"channel": "G1", "ts": "1783509000.123456", "thread_ts": "1783509000.123450", "de": "Ana"}
+        pedido = {"action": "tarefa_salvar", "texto": "Conferir os valores", "origem": origem}
+        k = s.planejar(pedido)
+        for invalido in (pedido, dict(pedido, origem=None, texto="  "), dict(pedido, origem=None, prazo="2026-02-29"),
+                         dict(pedido, origem=None, prazo="2026-02-05T28:70"), dict(pedido, origem={"channel": "G1"})):
+            try:
+                s.planejar(invalido)
+                raise AssertionError("deveria recusar")
+            except ValueError:
+                pass
+        igual(len(s.data["pessoais"]), 1)
+        outro = s.planejar(dict(pedido, origem=dict(origem, channel="G2")))
+        s.planejar(dict(pedido, key=k, origem=None, texto="Entregar planilha"))
+        igual(s.data["pessoais"][k]["origem"]["thread_ts"], origem["thread_ts"])
+        igual(s.data["seguidas"], {})
+        s.adiar(k, AGORA + 100)
+        s.dispensar(k, titulo="Planilha")
+        s.planejar({"action": "tarefa_excluir", "key": k})
+        dados = Store().snapshot()
+        igual(list(dados["pessoais"]), [outro])
+        igual((dados["feitos"], dados["adiados"], dados["dia"]["resolvidas"]), ({}, {}, []))
+
+
+@teste
+def planejamento_falha_de_disco_preserva_tarefa():
+    from fio.store import Store
+    from unittest.mock import patch
+    with _estado_local():
+        s = Store()
+        k = s.planejar({"action": "tarefa_salvar", "texto": "Primeira versão", "prioridade": True})
+        antes = s.snapshot()
+        with patch.object(s, "save", side_effect=OSError):
+            try:
+                s.planejar({"action": "tarefa_excluir", "key": k})
+                raise AssertionError("deveria recusar")
+            except OSError:
+                pass
+        igual(s.snapshot(), antes)
+        igual(Store().snapshot(), antes)
+
+
+@teste
+def lembrete_pessoal_sem_slack_respeita_conclusao_adiamento_e_edicao():
+    from fio.store import Store
+    from fio.bridge import Bridge
+    from unittest.mock import Mock
+    with _estado_local():
+        b = Bridge.__new__(Bridge)
+        b.store = Store()
+        b._notificar = Mock()
+        agora = dt.datetime.now()
+        prazo = lambda m: (agora + dt.timedelta(minutes=m)).isoformat(timespec="minutes")
+        t = {"action": "tarefa_salvar", "prazo": prazo(20), "texto": "Ligar"}
+        k = b.store.planejar(t)
+        b.store.adiar(k, agora.timestamp()+300)
+        b._lembretes(so_pessoais=True)
+        b.store.adiar(k, None)
+        b.store.dispensar(k)
+        b._lembretes(so_pessoais=True)
+        igual(b._notificar.call_count, 0)
+        b.store.dispensar(k, desfazer=True)
+        b._lembretes(so_pessoais=True)
+        b._lembretes()
+        igual(b._notificar.call_count, 1)
+        b.store.planejar(dict(t, key=k, prazo=prazo(25)))
+        b._lembretes()
+        igual(b._notificar.call_count, 2)
+
+
+@teste
+def agenda_no_pacote_windows_funciona_sem_arquivo_py():
+    import os
+    from fio import calendario
+    from unittest.mock import patch
+    with patch.dict(os.environ, {"FIO_AGENDA_FALSA": "0"}), patch.object(calendario.sys, "platform", "win32"), \
+            patch.object(calendario.os.path, "exists", return_value=False), \
+            patch.object(calendario, "_tem_thunderbird", return_value=True):
+        certo(calendario.disponivel(), "pacote tem o leitor embutido")
+
+
+@teste
+def promessas_de_outras_threads_continuam_visiveis_e_avisam_uma_vez():
+    from fio.store import Store
+    from fio.bridge import Bridge
+    from unittest.mock import Mock
+    with _estado_local():
+        b = Bridge.__new__(Bridge)
+        b.store, b._notificar = Store(), Mock()
+        prazo = (dt.datetime.now() + dt.timedelta(minutes=15)).isoformat(timespec="minutes")
+        raiz = {"key": "pr:C1:10", "channel": "C1", "ts": "10", "texto": "Entregar o relatório", "prazo": prazo}
+        outra = dict(raiz, key="pr:C1:25", ts="25", thread_ts="20", texto="Conferir o orçamento")
+        b.store.set_pendencias({"promessas": [raiz, outra]})
+        b.store.seguir("C1", "#geral", "10")
+        igual(b.store.snapshot()["pendencias"]["promessas"], [raiz, outra])
+        b.store.data["seguidas"]["C1:10"]["analise"] = {
+            "tarefas": [{"tipo": "prometi", "id": 1, "texto": raiz["texto"], "prazo": prazo, "origem": {"ts": "10"}}]}
+        igual(b.store.snapshot()["pendencias"]["promessas"], [outra])
+        igual(b.store.data["pendencias"]["promessas"], [raiz, outra])
+        b._lembretes()
+        b._lembretes()
+        igual(b._notificar.call_count, 2)
+        igual({a.args[1].split(" · ")[0] for a in b._notificar.call_args_list}, {raiz["texto"], outra["texto"]})
+
+
+@teste
+def calendario_indisponivel_nao_significa_agenda_vazia():
+    from fio import calendario
+    from fio.store import Store
+    from unittest.mock import patch
+    with _estado_local(), patch.object(calendario, "disponivel") as disponibilidade, patch.object(calendario, "_ler") as ler:
+        disponibilidade.return_value = False
+        igual(calendario.consultar_hoje(), ("ausente", []))
+        ler.assert_not_called()
+        disponibilidade.return_value = True
+        ler.side_effect = [TimeoutError(), {"ok": False}, {"ok": True}, {"ok": True, "events": []}]
+        for _ in range(3):
+            igual(calendario.consultar_hoje(), ("erro", []))
+        igual(calendario.consultar_hoje(), ("ok", []))
+        ler.side_effect = [{"ok": True, "calendars": [{"offline": False}], "events": []},
+                           {"ok": True, "calendars": [{"offline": True}], "events": []}]
+        igual(calendario.consultar_hoje(), ("ausente", []))
+        igual(calendario.consultar_hoje(), ("ok", []))
+        s = Store()
+        s.set_reunioes([{"titulo": "Revisão"}])
+        confirmada = s.data["agenda"]["atualizada"]
+        s.set_reunioes([], "erro")
+        igual(s.data["agenda"], {"estado": "erro", "atualizada": confirmada})
+        igual(s.data["reunioes"], [{"titulo": "Revisão"}])
+        s.set_reunioes([], "ausente")
+        igual(s.data["reunioes"], [])
+        igual(s.data["agenda"]["atualizada"], None)
+
+
+@teste
+def calendario_respeita_intersecao_com_o_dia_local():
+    from fio import calendario
+    from unittest.mock import patch
+    hoje = dt.date.today()
+    inicio = dt.datetime.combine(hoje, dt.time())
+    fim = inicio + dt.timedelta(days=1)
+    ms = lambda d: int(d.timestamp() * 1000)
+    eventos = [
+        {"title": "virada", "start": ms(inicio)-600000, "end": ms(inicio)+900000},
+        {"title": "acabou", "start": ms(inicio)-600000, "end": ms(inicio)},
+        {"title": "amanhã", "start": ms(fim), "end": ms(fim)+600000},
+        {"title": "sai amanhã", "start": ms(fim)-600000, "end": ms(fim)+600000},
+        {"title": "viagem", "allDay": True, "startDate": str(hoje-dt.timedelta(days=1)), "endDate": str(fim.date())},
+        {"title": "passou", "allDay": True, "startDate": str(hoje-dt.timedelta(days=1)), "endDate": str(hoje)},
+    ]
+    with patch.object(calendario, "disponivel", return_value=True), patch.object(calendario, "_ler", return_value={"ok": True, "events": eventos}):
+        lista = calendario.reunioes_hoje()
+    igual([r["titulo"] for r in lista], ["viagem", "virada", "sai amanhã"])
+    igual(ms(dt.datetime.fromisoformat(lista[1]["inicio_iso"])), eventos[0]["start"])
+    certo(dt.datetime.fromisoformat(lista[1]["inicio_iso"]).tzinfo is not None, "preserva deslocamento do fuso")
+
+
+@teste
+def lembrete_nao_confunde_falha_na_conversa_com_falta_de_resposta():
+    from fio.store import Store
+    from fio.bridge import Bridge
+    from unittest.mock import Mock, patch
+    with _estado_local(), patch("fio.extras.time.time") as agora:
+        b = Bridge.__new__(Bridge)
+        b.store, b.on_change, b._notificar = Store(), Mock(), Mock()
+        b._me = {"userId": ME}
+        agora.return_value = AGORA
+        b.cobrar("D1", "10.0", None, AGORA - 1, "Tudo certo?")
+        b._call = Mock(side_effect=[{"ok": True, "messages": []}, {"ok": False}] * 5)
+        for i in range(5):
+            agora.return_value = AGORA + i * 61
+            b._ver_cobrancas()
+            igual(b._notificar.call_count, 1 if i == 4 else 0)
+        certo(b.store.data["cobrar"]["D1:10.0"]["inconclusivo"], "lida só a thread da DM")
+        igual(b._notificar.call_args.args[0], "Confira se responderam")
+        b._ver_cobrancas()
+        igual(b._notificar.call_count, 1)
+
+
+@teste
+def lembrete_trocado_durante_a_leitura_nao_e_perdido():
+    from fio.store import Store
+    from fio.bridge import Bridge
+    from unittest.mock import Mock, patch
+    with _estado_local(), patch("fio.extras.time.time", return_value=AGORA):
+        b = Bridge.__new__(Bridge)
+        b.store, b.on_change, b._notificar = Store(), Mock(), Mock()
+        b._me = {"userId": ME}
+        b.cobrar("C1", "10", None, AGORA - 1, "Pergunta")
+        def remarcar(*args, **kwargs):
+            b.cobrar("C1", "10", None, AGORA + 600, "Pergunta")
+            return {"ok": True, "messages": []}
+        b._call = remarcar
+        b._ver_cobrancas()
+        igual(b._notificar.call_count, 0)
+        igual(Store().data["cobrar"]["C1:10"]["ate"], AGORA + 600)
+
+
+@teste
+def rascunho_resiste_a_uma_sugestao_e_confirmacao_antigas():
+    from fio.store import Store
+    from fio.bridge import Bridge
+    from unittest.mock import Mock, patch
+    with _estado_local():
+        b = Bridge.__new__(Bridge)
+        b.store = Store()
+        b._marcar, b.on_change, b.pedir_pendencias = Mock(), Mock(), Mock()
+        b._msgs_para_claude, b._rotulo_chat, b._nome = Mock(return_value=[]), Mock(), Mock()
+        key = "t:G1:100.000001"
+        b.store.set_rascunho_item(key, "Texto inicial", revisao="1")
+        b.store.set_rascunho_item(key, "Outra ideia para @Rui", revisao="2", mencoes={"Rui": "U2", "Ana": "U1"})
+        with patch("fio.chat.claude.reescrever", return_value={"texto": "Resultado demorado"}):
+            b.rascunhar_chat("G1", "100.000001", "Encurtar", "Texto inicial", revisao="1")
+        b._depois_de_responder("G1", "100.000001", revisao="1")
+        r = Store().data["rascunhos"][key]
+        igual((r["texto"], r["revisao"], r["mencoes"]), ("Outra ideia para @Rui", "2", {"Rui": "U2"}))
+        b._depois_de_responder("G1", "100.000001", revisao="2")
+        igual(Store().data["rascunhos"], {})
+
+
+@teste
+def falha_ao_gravar_ou_ao_limpar_rascunho_nao_repete_envio():
+    from fio.store import Store
+    from fio.bridge import Bridge
+    from unittest.mock import Mock, patch
+    with _estado_local():
+        b = Bridge.__new__(Bridge)
+        b.store = Store()
+        b._marcar, b.on_change, b.pedir_pendencias = Mock(), Mock(), Mock()
+        b._slack, b._call = Mock(return_value=True), Mock(return_value={"ok": True})
+        b.store.set_rascunho_item("c:G1", "Texto inicial", revisao="1")
+        with patch.object(b.store, "save", side_effect=OSError):
+            try:
+                b.store.set_rascunho_item("c:G1", "Editado", revisao="2")
+                raise AssertionError("erro no disco deveria ser informado")
+            except OSError:
+                pass
+            igual(b.store.data["rascunhos"]["c:G1"]["texto"], "Texto inicial")
+            with patch("fio.chat.threading.Thread"):
+                r = b.enviar_chat("G1", None, "Texto inicial", [], revisao="1")
+            certo(r["ok"] and r.get("aviso_local"), "envio feito não deve oferecer tentar enviar novamente")
+            igual(b._call.call_count, 1)
+
+
+@teste
+def leitura_atrasada_preserva_a_mensagem_mais_nova():
+    from fio.store import Store
+    from fio.bridge import Bridge
+    from unittest.mock import Mock
+    with _estado_local():
+        b = Bridge.__new__(Bridge)
+        b.store, b.on_change = Store(), Mock()
+        b._slack = Mock(return_value=True)
+        b._call = Mock(return_value={"ok": True})
+        conversa = {"id": "D1", "unread": True, "mentions": 1, "latest": "21.005"}
+        b.store.set_recentes([conversa])
+        b.marcar_lida("D1", "21.001")
+        igual((conversa["unread"], conversa["mentions"]), (True, 1))
+        b.marcar_lida("D1", "21.005")
+        igual((conversa["unread"], conversa["mentions"]), (False, 0))
+
+
+@teste
+def pergunta_e_resposta_nao_misturam_threads():
+    from fio.store import Store
+    from fio.bridge import Bridge
+    from unittest.mock import Mock
+    with _estado_local():
+        b = Bridge.__new__(Bridge)
+        b.store = Store()
+        b.on_change, b.pedir_pendencias = Mock(), Mock()
+        a = {"key": "aw:G1:10", "tipo": "mencao", "channel": "G1", "root": "10", "thread_ts": "10", "texto": "Primeira"}
+        b2 = dict(a, key="aw:G1:20", root="20", thread_ts="20", texto="Segunda")
+        b.store.set_pendencias({"voce": [a, b2]})
+        igual(b._pergunta_aberta("G1", None), None)
+        igual(b._pergunta_aberta("G1", "20"), "Segunda")
+        igual(b._pergunta_aberta("G2", "10"), None)
+        b._depois_de_responder("G1", None)
+        igual(b.store.data["pendencias"]["voce"], [a, b2])
+        b._depois_de_responder("G1", "20")
+        igual(b.store.data["pendencias"]["voce"], [a])
+
+
+@teste
+def lista_antiga_nao_desfaz_cancelamento_nem_apaga_agendamento():
+    from fio.store import Store
+    from fio.bridge import Bridge
+    from unittest.mock import Mock, patch
+    with _estado_local():
+        b = Bridge.__new__(Bridge)
+        b.store, b.on_change = Store(), Mock()
+        b._slack = Mock(return_value=True)
+        b._call = Mock(return_value={"ok": True, "id": "AG1"})
+        instante = dt.datetime.now().timestamp()+3600
+        antes = b.store.data["agendadas"]
+        b.agendar("G1", "19", "Oi <@U2>", instante, exibicao="Oi @Ana")
+        igual(b._call.call_count, 1)
+        igual(b.store.sincronizar_agendadas(antes, []), False)
+        estado = b.store.data["agendadas"]
+        igual(estado["itens"][0]["thread_ts"], "19")
+        igual(Store().data["agendadas"]["itens"][0]["text"], "Oi @Ana")
+        b.desagendar("G1", "AG1")
+        igual(b.store.sincronizar_agendadas(estado, estado["itens"]), False)
+        igual(Store().data["agendadas"]["itens"], [])
+        with patch.object(b.store, "save", side_effect=OSError):
+            r = b.agendar("G1", None, "Teste", instante)
+            certo(r["ok"] and r.get("aviso_local"), "informa a falha local e preserva o sucesso do agendamento")
+            igual(len(b.store.data["agendadas"]["itens"]), 1)
+            r = b.desagendar("G1", "AG1")
+            certo(r["ok"] and r.get("aviso_local"), "o cancelamento foi confirmado")
+            igual(b.store.data["agendadas"]["itens"], [])
+
+
+@teste
+def resposta_ou_agendamento_afetam_so_o_destino_original():
+    from fio.store import Store
+    from fio.bridge import Bridge
+    from unittest.mock import Mock
+    with _estado_local():
+        b = Bridge.__new__(Bridge)
+        b.store = Store()
+        b.on_change, b.pedir_pendencias, b.agendadas = Mock(), Mock(), Mock()
+        b._slack, b._call = Mock(return_value=True), Mock(return_value={"ok": True})
+        a = {"key": "aw:G1", "tipo": "grupo", "channel": "G1", "ultima_ts": "20.111"}
+        th = {"key": "aw:G1:30.222", "tipo": "mencao", "channel": "G1", "ultima_ts": "32.555", "root": "30.222"}
+        b.store.set_pendencias({"voce": [a, th]})
+        b.store.adiar(a["key"], AGORA+3600, n=1)
+        b.store.set_rascunho_item("c:G1", "Geral", revisao="1")
+        b.store.set_rascunho_item("t:G1:30.222", "Resposta", revisao="2")
+        b._depois_de_responder("G1", "30.222", revisao="2")
+        igual(b.store.data["pendencias"]["voce"], [a])
+        igual(list(b.store.data["adiados"]), [a["key"]])
+        igual(list(b.store.data["rascunhos"]), ["c:G1"])
+        quando = dt.datetime.now().timestamp()+600
+        b.agendar("G1", None, "Geral antigo", quando, revisao="0")
+        igual(list(b.store.data["rascunhos"]), ["c:G1"])
+        b.agendar("G1", None, "Geral", quando, revisao="1")
+        igual(Store().data["rascunhos"], {})
+        igual(b.store.data["pendencias"]["voce"], [a])
+
+
+@teste
+def adiamento_reabre_na_segunda_marcacao_da_mesma_pessoa():
+    from fio.store import Store
+    with _estado_local():
+        s = Store()
+        pedido = {"key": "aw:G1:100", "ultima_ts": "100.000001", "n": 1}
+        s.set_pendencias({"voce": [pedido]})
+        s.adiar(pedido["key"], AGORA+3600, n=1)
+        igual(s.data["adiados"][pedido["key"]]["ts"], pedido["ultima_ts"])
+        s.set_pendencias({"voce": [pedido]})
+        igual(len(s.data["adiados"]), 1)
+        nova = dict(pedido, ultima_ts="100.000002")
+        s.set_pendencias({"voce": [nova]})
+        igual(Store().data["adiados"], {})
+        try:
+            s.adiar(pedido["key"], AGORA+3600, n=1, ts=pedido["ultima_ts"])
+            raise AssertionError("só a cobrança anterior foi vista")
+        except ValueError:
+            pass
+        s.adiar(nova["key"], AGORA+3600, n=1)
+        s.dispensar("ok:" + nova["key"] + ":" + nova["ultima_ts"])
+        igual(s.data["adiados"], {})
+        s.adiar(nova["key"], AGORA+3600, n=1)
+        s.tirar_pendencia(nova["key"])
+        igual(s.data["adiados"], {})
+
+
+@teste
+def adiar_o_dia_salva_uma_vez_e_reverte_se_falhar():
+    from fio.store import Store
+    from unittest.mock import patch
+    with _estado_local():
+        s = Store()
+        itens = [{"key": "tar:C1:t" + str(i), "ate": AGORA+60, "titulo": "Tarefa"} for i in range(15)]
+        with patch.object(s, "save", wraps=s.save) as gravar:
+            s.adiar_varios(itens)
+            igual(gravar.call_count, 1)
+        dados = Store().data["adiados"]
+        igual(len(dados), len(itens))
+        desfazer = [dict(i, ate=None) for i in itens]
+        with patch.object(s, "save", return_value=False):
+            for fn in [lambda: s.adiar_varios(desfazer), lambda: s.dispensar(itens[0]["key"])]:
+                try:
+                    fn()
+                    raise AssertionError("deveria recusar")
+                except OSError:
+                    pass
+                igual(s.data["adiados"], dados)
+                igual(s.data["feitos"], {})
+        s.adiar_varios(desfazer)
+        igual(Store().data["adiados"], {})
+
+
+@teste
+def retorno_no_mesmo_instante_do_aviso_de_prazo_nao_repete():
+    from fio.store import Store
+    from fio.bridge import Bridge
+    from unittest.mock import Mock, patch
+    with _estado_local(), patch("fio.bridge.time.time", return_value=AGORA):
+        b = Bridge.__new__(Bridge)
+        b.store = Store()
+        b._notificar = Mock()
+        prazo = dt.datetime.fromtimestamp(AGORA + 1800).isoformat(timespec="minutes")
+        k = b.store.planejar({"action": "tarefa_salvar", "prazo": prazo, "texto": "Revisar"})
+        b.store.adiar(k, AGORA - 1, "Revisar")
+        b._lembretes(so_pessoais=True)
+        b._lembretes()
+        igual(b._notificar.call_count, 1)
+        igual(b._notificar.call_args.args[2], "promessa")
+
+
+@teste
+def agenda_vira_a_meia_noite_mesmo_sem_slack():
+    from fio.bridge import Bridge
+    from fio.store import Store
+    from unittest.mock import Mock, patch
+    with _estado_local(), patch("fio.bridge.calendario.consultar_hoje") as ler, patch("fio.bridge.time.time") as relogio:
+        b = Bridge.__new__(Bridge)
+        b.store = Store()
+        b._garantir_agente = Mock(return_value=False)
+        b.on_change = Mock()
+        ler.side_effect = [("ok", [{"titulo": "Primeiro dia"}]), ("ok", [{"titulo": "Segundo dia"}])]
+        meia_noite = dt.datetime(2026, 7, 8).timestamp()
+        relogio.return_value = meia_noite - 40
+        b._ciclo()
+        relogio.return_value = meia_noite - 10
+        b._ciclo()
+        igual(ler.call_count, 1)
+        igual(b.store.data["reunioes"][0]["titulo"], "Primeiro dia")
+        relogio.return_value = meia_noite + 5
+        b._ciclo()
+        igual(ler.call_count, 2)
+        igual(b.store.data["reunioes"][0]["titulo"], "Segundo dia")
+        igual(b.store.data["slack_ok"], False)
+
+
+@teste
+def contraste_dos_temas_de_leitura():
+    from fio.tema import CLARO, GRAFITE
+    def luminancia(cor):
+        v = [int(cor[i:i+2], 16)/255 for i in (1, 3, 5)]
+        return sum(p*(n/12.92 if n<=0.04045 else ((n+0.055)/1.055)**2.4) for n,p in zip(v,(.2126,.7152,.0722)))
+    for t in (CLARO, GRAFITE):
+        for base in ("bg","bar","elevated"):
+            for nome in ("fg","muted","ok","warn","err"):
+                a,b = sorted([luminancia(t[base]),luminancia(t[nome])])
+                certo((b+.05)/(a+.05)>=4.5, f"contraste de {nome} com {base}")
+
+
 @teste
 def ritmo_dm_e_mencao_sao_urgentes():
     igual(_ritmo([_m(T0)], [0], T0 + 70, lido=T0 - 200, ch="D1")["motivo"], "urgente", "DM")

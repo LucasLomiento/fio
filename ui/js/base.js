@@ -11,13 +11,15 @@ const DMNOME = {};                // conversa direta aberta pelo Fio -> '@Nome' 
 const UI = {
   sel: localStorage.getItem('fio.sel') || null,   // null (início) | 'lista:x' | 'c:<canal>' | 'dia' | 'estilo' | 'ajustes'
   thread: null,                                    // {channel, ts} aberta no painel da direita
-  rtab: localStorage.getItem('fio.rtab') || 'claude',
+  rtab: 'claude',
   painel: localStorage.getItem('fio.painel') !== '0',
+  painelCompacto: false,
   q: '',
   fechadas: JSON.parse(localStorage.getItem('fio.fechadas') || '{}'),  // seções recolhidas na lateral
   todas: {},                                       // seções com "mostrar todas"
   comp: {},                                        // caixas de escrever: 'main' | 'thread' -> estado
-  pessoa: null,
+  itemAgora:null, expandido:null, buscaFila:'', buscaPessoas:'',
+  agendaLista:localStorage.getItem('fio.agendaLista')==='1',
   focoVisto: Number(localStorage.getItem('fio.foco') || 0),
   passosEscondidos: localStorage.getItem('fio.passos') === '0',
   hist: [],                                        // de onde você veio: [{sel, thread}] (o botão Voltar)
@@ -27,12 +29,13 @@ const UI = {
 const $ = (s, r=document) => r.querySelector(s);
 const $$ = (s, r=document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-// para o Fio: no Linux pelo WebKit (window.webkit), no Windows pelo pywebview (window.pywebview.api),
+// No Linux pelo Electron (fioLocal) ou WebKit (window.webkit). No Windows pelo pywebview,
 // que só fica pronto depois do evento "pywebviewready": até lá as mensagens esperam na fila
 const FILA_PV = [];
 function send(msg){
   const t = JSON.stringify(msg);
   try{
+    if(window.fioLocal){ window.fioLocal.enviar(t); return; }
     if(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.fio){ window.webkit.messageHandlers.fio.postMessage(t); return; }
     if(window.pywebview && window.pywebview.api && window.pywebview.api.msg){ window.pywebview.api.msg(t); return; }
     FILA_PV.push(t);
@@ -42,7 +45,14 @@ window.addEventListener('pywebviewready', ()=>{ while(FILA_PV.length) window.pyw
 function hash(s){ let h=0; for(const c of String(s)) h=(h*31 + c.charCodeAt(0))|0; return (h>>>0).toString(36); }
 // Voltar e Avançar, como num navegador: cada ida a outro lugar (outra tela, outra conversa, outra
 // thread) guarda de onde você veio; voltar guarda onde você estava para poder avançar de novo
-function aqui(){ return {sel:UI.sel||null, thread:UI.thread&&UI.thread.ts||null}; }
+function aqui(){
+  const lugar={sel:UI.sel||null, thread:UI.thread?.ts||null};
+  if(naFila(UI.sel)){
+    lugar.fila={itemAgora:UI.itemAgora, expandido:UI.expandido, buscaFila:UI.buscaFila};
+    lugar.rolagem=$('#main .home')?.scrollTop||0;
+  }
+  return lugar;
+}
 function mesmoLugar(a, b){ return !!a && !!b && a.sel===b.sel && a.thread===b.thread; }
 function marcarVolta(sel, thread){
   const de=aqui();
@@ -56,8 +66,11 @@ function irPara(v){
   try{
     if(v.sel && v.sel.startsWith('c:')){
       abrirChat(v.sel.slice(2), {thread:v.thread||undefined, foco:false});
-      if(!v.thread && UI.thread){ UI.thread=null; if(UI.rtab==='thread') UI.rtab='claude'; renderRight(); }
-    } else selecionar(v.sel);
+    } else {
+      selecionar(v.sel,v.fila);
+      const home=$('#main .home');
+      if(v.fila && home) home.scrollTop=v.rolagem;
+    }
   } finally { UI.voltando=false; }
   renderTop();
 }
@@ -66,8 +79,8 @@ function lugarNome(v){
   if(!s) return 'Início';
   if(s.startsWith('c:')) return (v.thread?'a thread em ':'')+label(nomeConversa(s.slice(2)));
   if(s.startsWith('p:')) return (pessoaPorId(s.slice(2))||{}).nome || 'a pessoa';
-  if(s.startsWith('lista:')){ const n={precisa:'Precisa de você', prometi:'Você prometeu', esperando:'Esperando dos outros', tarefas:'Tarefas'}[s.slice(6)]; return n||'a lista'; }
-  return {dia:'Fechar o dia', estilo:'Seu jeito', ajustes:'Ajustes', busca:'a busca'}[s] || 'a tela anterior';
+  if(s.startsWith('lista:')){ const n={agora:'Agora', precisa:'Responder', prometeu:'Prometi', outros:'Esperando dos outros', tarefas:'Tarefas', adiados:'Adiados',rascunhos:'Rascunhos e agendadas'}[s.slice(6)]; return n||'a lista'; }
+  return {pessoas:'Pessoas', dia:'Fechar o dia', estilo:'Seu jeito', ajustes:'Ajustes', busca:'a busca'}[s] || 'a tela anterior';
 }
 function voltar(){
   const v=UI.hist.pop(); if(!v) return;
@@ -80,6 +93,17 @@ function avancar(){
 function guardar(){ if(UI.sel) localStorage.setItem('fio.sel', UI.sel); else localStorage.removeItem('fio.sel'); }
 function cfg(){ return (D && D.config) || {}; }
 function meId(){ return D && D.me && D.me.userId; }
+
+// Um campo recriado durante a sincronização mantém inclusive a seleção de trás para frente.
+function guardarSelecao(campo){
+  if(!campo || campo!==document.activeElement) return;
+  const {value,selectionStart,selectionEnd,selectionDirection}=campo;
+  return novo=>{
+    if(!novo || novo.value!==value) return;
+    novo.focus({preventScroll:true});
+    novo.setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+  };
+}
 
 // aviso rápido, com botões opcionais: toast('Salvo', [{t:'Abrir', fn}])
 function toast(t, acoes, ms){
@@ -170,7 +194,7 @@ function rel(ts){
   if(d < 6*86400) return DIAS[dt.getDay()];
   return dt.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
 }
-function hhmm(ts){ return new Date(ts*1000).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); }
+function hhmm(ts){ return new Date(ts*1000).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}); }
 function diaRotulo(ts){
   const dt=new Date(ts*1000), hoje=new Date(), ont=new Date(); ont.setDate(hoje.getDate()-1);
   if(dt.toDateString()===hoje.toDateString()) return 'Hoje';
@@ -179,14 +203,14 @@ function diaRotulo(ts){
 }
 function dataLonga(){ const d=new Date(); return cap(DIAS[d.getDay()])+', '+d.getDate()+' de '+MESES[d.getMonth()]; }
 function prazoInfo(p){
-  if(!p) return {txt:'', cls:'', ord:9e15, grupo:'Sem prazo'};
+  if(!p || typeof p!=='string') return {txt:'', cls:'', ord:9e15, grupo:'Sem prazo'};
   const temHora = p.includes('T');
-  const d = new Date(temHora ? p : p+'T23:59');
+  const d = new Date(temHora ? p : p+'T23:59:59.999');
   if(isNaN(d)) return {txt:p, cls:'', ord:9e15, grupo:'Sem prazo'};
   const hoje=new Date(); const h0=new Date(hoje.getFullYear(),hoje.getMonth(),hoje.getDate());
   const dd=new Date(d.getFullYear(),d.getMonth(),d.getDate());
   const dias=Math.round((dd-h0)/86400000);
-  const hora = temHora ? ' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}) : '';
+  const hora = temHora ? ' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}) : '';
   let txt, cls='', grupo;
   if(d < hoje){ txt='atrasada · '+(dias===0?'hoje':dd.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'}))+hora; cls='late'; grupo='Atrasadas'; }
   else if(dias===0){ txt='hoje'+hora; cls='today'; grupo='Hoje'; }
@@ -293,9 +317,14 @@ function pendente(c){ const a=c.analise; return !!(a && a.pendente_resposta && !
 function chaveTar(k, t){ return t && t.id!=null ? 'tar:'+k+':t'+t.id : 'tar:'+k+':'+hash(t.texto); }
 function chaveAg(k, a){ return a && a.id!=null ? 'ag:'+k+':t'+a.id : 'ag:'+k+':'+hash(a.quem+'|'+a.o_que); }
 function tarefasDe(c){ const a=c.analise; if(!a||!a.tarefas) return []; return a.tarefas.map(t=>({...t, chave:c.k, conv:c.name, key:chaveTar(c.k,t)})); }
-function todasTarefas(){ return seguidas().flatMap(tarefasDe); }
+function todasTarefas(){ return [...tarefasPessoais(),...seguidas().flatMap(tarefasDe)]; }
 const P = () => (D && D.pendencias) || {};
-function adiado(key, n){ const a=(D.adiados||{})[key]; return !!(a && a.ate>agora() && !((n||0)>(a.n||0))); }
+function adiado(key,n=0,ts){
+  const a=D.adiados?.[key];
+  if(!a || a.ate<=agora()) return false;
+  return ts && a.ts ? Number(ts)<=Number(a.ts) : n<=(a.n||0);
+}
+function pedidoAdiado(i){ return adiado(i.key,i.n||0,ultimaCobranca(i)); }
 function okKey(x){ return 'ok:'+x.key+':'+(x.ultima_ts||x.ts||''); }
 function espera(desde){
   const d=agora()-desde;
@@ -307,17 +336,25 @@ function espera(desde){
   const dias=Math.round(d/86400); return 'há '+dias+' dia'+(dias>1?'s':'');
 }
 function calor(desde, n){ const h=(agora()-desde)/3600; if(h>=24||n>=3) return 'fervendo'; if(h>=2||n>=2) return 'quente'; return ''; }
-function cobrou(i){ if((i.n||1)<2) return ''; return (i.pessoas||[]).length>1 ? i.n+' pedidos' : 'cobrou '+i.n+'×'; }
+function cobrou(i){
+  if(i.x?.tipo==='mencao'){
+    const n=i.x.marcacoes?.length||i.n;
+    return n>1?n+' menções':'1 menção';
+  }
+  if((i.n||1)<2) return '';
+  return (i.pessoas||[]).length>1 ? i.n+' pedidos' : 'cobrou '+i.n+'×';
+}
 function esperaSeguida(c){
   const ms=c.mensagens||[]; let ult=-1; ms.forEach((m,i)=>{ if(m.eu) ult=i; });
   const dep=ms.slice(ult+1).filter(m=>!m.eu);
   if(!dep.length){ const u=ms.slice(-1)[0]; return {desde:Number(u?u.ts:c.atualizado||agora()), n:1, de:u&&u.userName, avatar:u&&u.avatar, pessoas:[]}; }
   const eu=(D.me&&D.me.nomeCompleto)||'\u0000';
-  const ped=dep.filter(m=>(m.text||'').includes('@'+eu));
+  const ped=dep.filter(m=>m.mencionaMe||(m.text||'').includes('@'+eu));
+  const ultima=String(c.channel||c.k).startsWith('D')?dep.at(-1):ped.at(-1);
   let n=0, ant=null; for(const m of ped){ if(!ant||m.user!==ant.user||Number(m.ts)-Number(ant.ts)>1800) n++; ant=m; }
   n=Math.max(1,n);
   const l=dep[dep.length-1];
-  return {desde:Number(dep[0].ts), n, de:l.userName, avatar:l.avatar, pessoas:[...new Set((ped.length?ped:dep).map(m=>m.userName))]};
+  return {desde:Number(dep[0].ts), ultima_ts:ultima?.ts, n, de:l.userName, avatar:l.avatar, pessoas:[...new Set((ped.length?ped:dep).map(m=>m.userName))]};
 }
 // cada item sabe abrir a conversa certa no chat: {channel, thread}
 function alvoAw(x){ return {channel:x.channel, thread: x.tipo==='mencao' && x.thread_ts ? x.thread_ts : null}; }
@@ -349,19 +386,20 @@ function textoPlano(t){
 function curto(t, n){ t=String(t||''); return t.length>n ? t.slice(0,n-1).trimEnd()+'…' : t; }
 // "Rui: “subi o hotfix” · 14:32": a mensagem que mostrou que a tarefa foi feita
 function provaTxt(p){ return p ? `${nomeCurtoDe(p.de,true)||'Alguém'}: “${curto(textoPlano(p.texto),70)}”`+(p.ts?' · '+quandoCurto(p.ts):'') : ''; }
-// quem pode ser arrastado para "Minha equipe" (só com o modo líder ligado)
+// quem pode ser arrastado para Pessoas (só com o modo líder ligado)
 function attrPessoa(uid, nome, av){
   if(!uid || !/^[UW]/.test(uid) || uid===meId() || !cfg().modo_lider) return '';
   const ja=(D.equipe||[]).some(p=>p.id===uid);
-  return `draggable="true" data-arr-id="${esc(uid)}" data-arr-nome="${esc(nome||'')}" data-arr-av="${esc(av||'')}"`+(ja?'':` title="Arraste para “Minha equipe”, na lateral"`);
+  return `draggable="true" data-arr-id="${esc(uid)}" data-arr-nome="${esc(nome||'')}" data-arr-av="${esc(av||'')}"`+(ja?'':` title="Arraste para “Pessoas”, na lateral"`);
 }
 // pessoas do Slack: da equipe, da lista do espaço (ESC.usuarios) ou do que o Fio já leu dela
 function pessoaPorId(uid){
   if(!uid) return null;
   const eq=(D&&D.equipe||[]).find(p=>p.id===uid), u=ESC.usuarios.find(p=>p.id===uid);
+  const dm=(D&&D.recentes||[]).find(r=>r.tipo==='dm' && r.user===uid);
   const info=((D&&D.equipe_dados||{})[uid]||{}).info||{};
-  if(!eq && !u && !info.nome) return null;
-  return {id:uid, nome:info.nome||(eq&&eq.nome)||(u&&u.nome)||uid, avatar:info.avatar||(eq&&eq.avatar)||(u&&u.avatar)||null, apelido:u&&u.apelido};
+  if(!eq && !u && !info.nome && !dm) return null;
+  return {id:uid, nome:info.nome||(eq&&eq.nome)||(u&&u.nome)||(dm&&dm.label||'').replace(/^@/,'')||uid, avatar:info.avatar||(eq&&eq.avatar)||(u&&u.avatar)||(dm&&dm.avatar)||null, apelido:u&&u.apelido};
 }
 function precisaTodos(){
   const out=[];
@@ -374,7 +412,7 @@ function precisaTodos(){
   const respondeu=c=>{ const u=(c.mensagens||[]).slice(-1)[0]; return !!(u && u.eu); };
   for(const c of seguidas().filter(c=>pendente(c) && !respondeu(c))){
     const w=esperaSeguida(c);
-    out.push({kind:'seg', key:chavePend(c), ok:chavePend(c), desde:w.desde, n:w.n, pessoas:w.pessoas, de:w.de||label(c.name), avatar:w.avatar,
+    out.push({kind:'seg', key:chavePend(c), ok:chavePend(c), desde:w.desde, ultima_ts:w.ultima_ts, n:w.n, pessoas:w.pessoas, de:w.de||label(c.name), avatar:w.avatar,
       onde:label(c.name), titulo:(c.analise&&c.analise.titulo)||c.titulo, texto:c.analise.pergunta||c.analise.resumo||'', alvo:alvoSeg(c), c});
   }
   const peso=i=>({fervendo:2,quente:1})[calor(i.desde,i.n)]||0;
@@ -387,13 +425,14 @@ function quemEspera(i){
   if(ps.length===2) return {nome:ps[0]+' e '+ps[1], plural:true};
   return {nome:ps[0]||i.de||'Alguém', plural:false};
 }
-function precisaItens(){ return precisaTodos().filter(i=>!adiado(i.key,i.n)); }
+function precisaItens(){ return precisaTodos().filter(i=>!pedidoAdiado(i)); }
 function promessasTodas(){
-  const out=[], chSeg=new Set(seguidas().map(c=>c.channel||c.k.split(':')[0]));
+  const out=[];
   for(const c of seguidas()) for(const t of tarefasDe(c)) if(t.tipo==='prometi')
-    out.push({kind:'tarefa', key:t.key, texto:t.texto, prazo:t.prazo, onde:label(c.name), para:t.para, alvo:alvoOrigem(c, t.origem)});
-  for(const p of P().promessas||[]){ if(chSeg.has(p.channel)) continue;
-    out.push({kind:'msg', key:p.key, texto:p.texto, prazo:p.prazo, onde:label(p.label), p, alvo:{channel:p.channel, thread:p.thread_ts||null}}); }
+    out.push({...t, kind:'tarefa', onde:label(c.name), para:t.para, alvo:alvoOrigem(c, t.origem)});
+  // O núcleo já remove as promessas das conversas e threads que têm análise.
+  for(const p of P().promessas||[]){
+    out.push({kind:'msg', key:p.key, texto:p.texto, prazo:p.prazo, onde:label(p.label), p, alvo:{channel:p.channel, thread:p.thread_ts||null, msg:p.ts}}); }
   return out.filter(x=>!feito(x.key)).map(x=>({...x, pi:prazoInfo(x.prazo)})).sort((a,b)=>a.pi.ord-b.pi.ord);
 }
 function promessasItens(){ return promessasTodas().filter(x=>!adiado(x.key,0)); }
@@ -405,21 +444,22 @@ function outrosTodos(){
   for(const c of seguidas()) for(const a of ((c.analise||{}).aguardando_de||[])){
     const key=chaveAg(c.k,a); if(feito(key)) continue;
     const u=a.quem_id && pessoaPorId(a.quem_id);
-    out.push({kind:'ag', key, ok:key, quem:a.quem, avatar:u&&u.avatar, texto:a.o_que, desde:Number(a.desde||c.atualizado||agora()), temDesde:!!a.desde, onde:label(c.name), alvo:alvoOrigem(c, a.origem)}); }
-  // "me lembre se ninguém responder" (extras.js)
-  out.push(...cobrarItens());
-  return out.sort((a,b)=>a.desde-b.desde);
+    out.push({kind:'ag', chave:c.k, origem:a.origem, prazo:a.prazo, quem_id:a.quem_id, key, ok:key, quem:a.quem, avatar:u&&u.avatar, texto:a.o_que, desde:Number(a.desde||c.atualizado||agora()), temDesde:!!a.desde, onde:label(c.name), alvo:alvoOrigem(c, a.origem)}); }
+  // A pergunta detectada e o lembrete criado sobre a mesma mensagem são uma espera só.
+  const lembretes=new Map(cobrarItens().map(i=>[i.ck,i]));
+  for(const i of out){
+    const ts=i.x?.ts||i.alvo.msg, ck=i.alvo.channel+':'+ts, lembrete=lembretes.get(ck);
+    if(!lembrete) continue;
+    Object.assign(i,{ck,ate:lembrete.ate,avisado:lembrete.avisado,inconclusivo:lembrete.inconclusivo});
+    lembretes.delete(ck);
+  }
+  out.push(...lembretes.values());
+  return out.sort((a,b)=>Number(!!b.avisado)-Number(!!a.avisado)||a.desde-b.desde);
 }
-function outrosItens(){ return outrosTodos().filter(x=>!adiado(x.key,0)); }
+function outrosItens(){ return outrosTodos().filter(x=>!pedidoAdiado(x)); }
 function tarefasAbertas(){
   return todasTarefas().filter(t=>t.tipo!=='prometi' && !feito(t.key) && !adiado(t.key,0))
-    .map(t=>({...t,pi:prazoInfo(t.prazo),alvo:alvoOrigem({...D.seguidas[t.chave],k:t.chave}, t.origem)})).sort((a,b)=>a.pi.ord-b.pi.ord);
-}
-function adiadosTodos(){
-  return [...precisaTodos().filter(i=>adiado(i.key,i.n)).map(i=>({key:i.key,t:i.de+' · '+i.onde,alvo:i.alvo})),
-    ...promessasTodas().filter(p=>adiado(p.key,0)).map(p=>({key:p.key,t:'Promessa: '+p.texto,alvo:p.alvo})),
-    ...outrosTodos().filter(o=>adiado(o.key,0)).map(o=>({key:o.key,t:'Esperando '+(o.quem||o.onde),alvo:o.alvo})),
-    ...todasTarefas().filter(t=>!feito(t.key)&&adiado(t.key,0)).map(t=>({key:t.key,t:t.texto,alvo:alvoSeg({...D.seguidas[t.chave],k:t.chave})}))];
+    .map(t=>({...t,pi:prazoInfo(t.prazo),alvo:alvoTarefa(t)})).sort((a,b)=>a.pi.ord-b.pi.ord);
 }
 function contagem(prazo){
   if(!prazo) return {txt:'sem prazo', cls:''};
@@ -444,5 +484,7 @@ function seguidaDoChat(ch, th){
   return null;
 }
 function pendenciaDoChat(ch, th){
-  return precisaItens().find(i=>i.alvo.channel===ch && (th ? i.alvo.thread===th : true)) || null;
+  const fila=precisaItens().filter(i=>i.alvo.channel===ch);
+  if(th) return fila.find(i=>i.alvo.thread===th)||null;
+  return fila.find(i=>!i.alvo.thread)||fila[0]||null;
 }

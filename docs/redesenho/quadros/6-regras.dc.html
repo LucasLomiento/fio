@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Regras do visual</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#050505}
+@keyframes botoes{0%,30%{opacity:0;transform:translateY(-4px)}40%,85%{opacity:1;transform:none}95%,100%{opacity:0}}
+@keyframes fundo{0%,30%{background:transparent}40%,85%{background:rgba(255,255,255,.06)}95%,100%{background:transparent}}
+@keyframes sai{0%,35%{opacity:1;transform:none;max-height:60px}60%{opacity:0;transform:translateX(30px);max-height:60px}75%,100%{opacity:0;transform:translateX(30px);max-height:0}}
+@keyframes entra{0%,20%{opacity:0;transform:translateY(8px)}35%,100%{opacity:1;transform:none}}
+@keyframes pisca{0%,30%{box-shadow:0 0 0 0 rgba(226,222,186,.6)}55%,100%{box-shadow:0 0 0 10px rgba(226,222,186,0)}}
+</style>
+</helmet>
+<div style="width: 1280px; height: 860px; box-sizing: border-box; background: #0a0a0a; color: #f2f2f2; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; padding: 44px 48px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto auto; gap: 56px 56px">
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <h2 style="margin: 0; font-size: 16px; font-weight: 600">1. Três níveis de texto</h2>
+    <p style="margin: 0; color: #b5b5b5; line-height: 1.55">O que fazer em branco e inteiro; de onde veio em cinza menor; hora e prazo em fonte fixa, à direita.</p>
+    <div style="margin-top: 14px; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 10px; align-items: start">
+      <span style="width: 9px; height: 9px; margin-top: 7px; border-radius: 3px; border: 1.5px solid #f2f2f2; box-sizing: border-box"></span>
+      <div><div style="font-size: 15px; line-height: 1.45">Rodar o db/23 no banco antes das 18h, porque o dashboard depende dele</div><div style="margin-top: 3px; font-size: 12.5px; color: #8a8a8a">#sales-system › Fase 8 · pedido de Bia</div></div>
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #e2deba; padding-top: 3px">18:00</span>
+    </div>
+    <div style="display: flex; gap: 18px; font-size: 12px; color: #8a8a8a; font-family: 'IBM Plex Mono', monospace; padding-left: 28px"><span>15 · 600</span><span>12,5 · cinza</span><span>12 · fixa</span></div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <h2 style="margin: 0; font-size: 16px; font-weight: 600">2. Uma forma para cada tipo</h2>
+    <p style="margin: 0; color: #b5b5b5; line-height: 1.55">Dá para ler a lista sem ler as palavras. A forma diz o que é; a cor diz a urgência.</p>
+    <div style="margin-top: 14px; display: grid; grid-template-columns: 18px minmax(0, 1fr); row-gap: 14px; column-gap: 10px; align-items: center">
+      <span style="width: 9px; height: 9px; border-radius: 50%; background: #e2deba"></span><span>Precisa de você (responder)</span>
+      <span style="width: 9px; height: 9px; transform: rotate(45deg); border-radius: 2px; border: 1.5px solid #f2f2f2; box-sizing: border-box"></span><span>Você prometeu</span>
+      <span style="width: 9px; height: 9px; border-radius: 3px; border: 1.5px solid #f2f2f2; box-sizing: border-box"></span><span>Tarefa</span>
+      <span style="width: 9px; height: 9px; border-radius: 50%; border: 1.5px dashed #8a8a8a; box-sizing: border-box"></span><span style="color: #b5b5b5">Esperando dos outros</span>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <h2 style="margin: 0; font-size: 16px; font-weight: 600">3. Cor só para urgência</h2>
+    <p style="margin: 0; color: #b5b5b5; line-height: 1.55">Tudo é cinza e branco. A cor aparece só quando pede atenção, e sempre com uma palavra junto.</p>
+    <div style="margin-top: 14px; display: flex; flex-direction: column; gap: 12px; font-family: 'IBM Plex Mono', monospace; font-size: 13px">
+      <div style="display: flex; gap: 12px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 50%; background: #e08a8a"></span><span style="color: #e08a8a">atrasada 2h</span><span style="font-family: 'IBM Plex Sans', sans-serif; color: #8a8a8a">passou do prazo</span></div>
+      <div style="display: flex; gap: 12px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 50%; background: #e2deba"></span><span style="color: #e2deba">hoje 18:00</span><span style="font-family: 'IBM Plex Sans', sans-serif; color: #8a8a8a">vence hoje</span></div>
+      <div style="display: flex; gap: 12px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 50%; background: #99d399"></span><span style="color: #99d399">em dia</span><span style="font-family: 'IBM Plex Sans', sans-serif; color: #8a8a8a">feito ou sem pendência</span></div>
+      <div style="display: flex; gap: 12px; align-items: center"><span style="width: 10px; height: 10px; border-radius: 50%; background: #5a5a5a"></span><span style="color: #8a8a8a">amanhã 12:00</span><span style="font-family: 'IBM Plex Sans', sans-serif; color: #8a8a8a">o resto</span></div>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <h2 style="margin: 0; font-size: 16px; font-weight: 600">4. Botões só onde você está</h2>
+    <p style="margin: 0; color: #b5b5b5; line-height: 1.55">A lista fica limpa. Os botões aparecem no item escolhido ou sob o mouse.</p>
+    <div style="margin-top: 14px; padding: 10px; margin-left: -10px; margin-right: -10px; border-radius: 10px; animation: fundo 4s ease infinite">
+      <div style="display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: 10px"><span style="width: 9px; height: 9px; margin-top: 7px; border-radius: 50%; background: #e2deba"></span><div style="line-height: 1.45">Bia perguntou se o export pode ficar para sexta</div></div>
+      <div style="margin-top: 10px; padding-left: 28px; display: flex; gap: 8px; animation: botoes 4s ease infinite">
+        <span style="height: 30px; padding: 0 12px; border-radius: 8px; background: #f2f2f2; color: #0a0a0a; font-weight: 600; font-size: 12.5px; display: flex; align-items: center">Responder</span>
+        <span style="height: 30px; padding: 0 12px; border-radius: 8px; background: rgba(255,255,255,.07); font-size: 12.5px; display: flex; align-items: center">Feita</span>
+        <span style="height: 30px; padding: 0 12px; font-size: 12.5px; color: #8a8a8a; display: flex; align-items: center">Adiar</span>
+      </div>
+    </div>
+    <div style="padding: 0 0 0 28px; color: #8a8a8a">Conferir os links quebrados do portal</div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <h2 style="margin: 0; font-size: 16px; font-weight: 600">5. Espaço no lugar de caixa</h2>
+    <p style="margin: 0; color: #b5b5b5; line-height: 1.55">Grupos separados por espaço e um título pequeno. Sem borda, faixa ou bloco: o mesmo fundo da janela.</p>
+    <div style="margin-top: 14px; display: flex; flex-direction: column; gap: 22px">
+      <div><div style="font-size: 12px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .06em">Hoje 2</div><div style="margin-top: 8px; line-height: 1.9">Rodar o db/23<br>Responder a Bia sobre o export</div></div>
+      <div><div style="font-size: 12px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .06em">Amanhã 2</div><div style="margin-top: 8px; line-height: 1.9">Orçamento para a Ana<br>Passo a passo para o suporte</div></div>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 10px">
+    <h2 style="margin: 0; font-size: 16px; font-weight: 600">6. Movimento curto, uma vez</h2>
+    <p style="margin: 0; color: #b5b5b5; line-height: 1.55">O que sai, sai para a direita; o que entra, sobe 8 px; o que chega pisca uma vez. De 0,15 a 0,4 s, nada em repetição.</p>
+    <div style="margin-top: 14px; display: flex; flex-direction: column; gap: 12px">
+      <div style="overflow: hidden; animation: sai 4.5s ease infinite; display: flex; gap: 10px; align-items: center"><span style="width: 9px; height: 9px; border-radius: 50%; background: #99d399"></span><span style="text-decoration: line-through; color: #8a8a8a">Rodar o db/23</span></div>
+      <div style="animation: entra 4.5s ease infinite; display: flex; gap: 10px; align-items: center"><span style="width: 9px; height: 9px; border-radius: 3px; border: 1.5px solid #f2f2f2; box-sizing: border-box"></span><span>Mandar a lista ao Rui</span></div>
+      <div style="display: flex; gap: 10px; align-items: center"><span style="width: 8px; height: 8px; border-radius: 50%; background: #e2deba; animation: pisca 4.5s ease infinite"></span><span>#proj-aurora · mensagem nova</span></div>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":860}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

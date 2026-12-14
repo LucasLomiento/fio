@@ -471,9 +471,26 @@ class Bridge(ChatMixin, ExtrasMixin):
             self._ciclo()
 
     def _ciclo(self):
+        # A agenda é local, inclusive durante uma queda do Slack. Atualiza também
+        # na virada do dia e quando o fuso do computador muda.
+        agora = time.time()
+        dia = dt.datetime.fromtimestamp(agora).astimezone()
+        referencia = (dia.date(), dia.utcoffset())
+        if referencia != getattr(self, "_dia_agenda", None) or agora >= getattr(self, "_proxima_agenda", 0):
+            self._dia_agenda = referencia
+            self._proxima_agenda = agora + 600
+            try:
+                estado, reunioes = calendario.consultar_hoje()
+                self.store.set_reunioes(self._donos_agenda(reunioes), estado)
+                if estado == "erro":
+                    self._proxima_agenda = agora + 60
+            except Exception:
+                self._proxima_agenda = agora + 60
         ok = self._garantir_agente()
         self.store.set_slack_ok(bool(ok and self._me.get("hasToken")))
         if not ok:
+            if self.store.data.get("pessoais") and self._lembretes(so_pessoais=True):
+                self.store.save()
             self.on_change()
             return
         mudou = False
@@ -544,14 +561,6 @@ class Bridge(ChatMixin, ExtrasMixin):
                 and time.time() - self._estilo_tentado > 3600):
             self._estilo_tentado = time.time()
             threading.Thread(target=self.aprender_estilo, daemon=True).start()
-
-        # 6) reuniões de hoje (a cada ~10 min)
-        if self._ciclos % max(1, int(600 / self._cadencia)) == 0:
-            try:
-                self.store.set_reunioes(self._donos_agenda(calendario.reunioes_hoje()))
-                mudou = True
-            except Exception:
-                pass
 
         self.store.data["ultimo_ciclo"] = time.time()
         self._ciclos += 1
@@ -855,7 +864,8 @@ class Bridge(ChatMixin, ExtrasMixin):
             self._falhou(c, k, str(erro), agora)
             return True
         try:
-            res = caderno.aplicar(cad, delta, mapa, k, feitos, me_id, me_nome, self._nomes(msgs), agora,
+            # A pessoa pode ter concluído uma tarefa durante a leitura.
+            res = caderno.aplicar(cad, delta, mapa, k, self.store.data["feitos"], me_id, me_nome, self._nomes(msgs), agora,
                                   zero=(modo == "zero"))
             c["caderno"] = cad
             base = {x: delta.get(x) for x in ("titulo", "resumo", "me_envolve", "pendente_resposta", "pergunta",
@@ -1171,19 +1181,34 @@ class Bridge(ChatMixin, ExtrasMixin):
         self.store.set_pendencias(p, respondidas)
         return True
 
-    def _lembretes(self) -> bool:
-        """Avisa 30 min antes do prazo de uma promessa sua, e quando um item adiado volta."""
+    def _lembretes(self, so_pessoais=False) -> bool:
+        """Um lembrete por prazo ou retorno, mesmo que coincidam no mesmo ciclo."""
         agora = time.time()
         d = self.store.data
         av, feitos, adiados = d.setdefault("avisados", {}), d.get("feitos") or {}, d.setdefault("adiados", {})
         mudou = False
-        proms = list((d.get("pendencias") or {}).get("promessas") or [])
-        for k, c in d["seguidas"].items():
-            for t in (c.get("analise") or {}).get("tarefas") or []:
+        proms = [] if so_pessoais else self.store.promessas_avulsas()
+        for t in (d.get("pessoais") or {}).values():
+            origem = t.get("origem") or {}
+            proms.append({**t, "tipo": "minha", "label": origem.get("conv"),
+                          "channel": origem.get("channel"), "thread_ts": origem.get("thread_ts")})
+        ativas = {}
+        for k, c in (() if so_pessoais else d["seguidas"].items()):
+            analise = c.get("analise") or {}
+            if analise.get("pendente_resposta"):
+                chave = f"pend:{k}:" + js_hash(analise.get("pergunta") or analise.get("resumo") or "")
+                ms = c.get("mensagens") or []
+                if chave in adiados and (not ms or not ms[-1].get("eu")):
+                    dm = (c.get("channel") or k).startswith("D")
+                    ativas[chave] = next((m["ts"] for m in reversed(ms) if not m.get("eu")
+                                         and (dm or m.get("mencionaMe"))), None)
+            for t in analise.get("tarefas") or []:
                 chave = f"tar:{k}:t{t['id']}" if t.get("id") is not None else f"tar:{k}:{js_hash(t.get('texto', ''))}"
                 proms.append({"key": chave, "texto": t.get("texto"), "abrir": k,
                               "prazo": t.get("prazo"), "label": c.get("name"), "tipo": t.get("tipo")})
+        avisadas = set()
         for pr in proms:
+            ativas[pr["key"]] = None
             prazo = pr.get("prazo") or ""
             if "T" not in prazo or pr["key"] in feitos:
                 continue
@@ -1195,8 +1220,11 @@ class Bridge(ChatMixin, ExtrasMixin):
             except ValueError:
                 continue
             ak = "prom:" + pr["key"]
+            if pr["key"].startswith("local:"):
+                ak += ":" + prazo  # o horário corrigido merece um novo aviso
             if 0 < fim - agora <= 1800 and ak not in av:
                 av[ak] = agora
+                avisadas.add(pr["key"])
                 mudou = True
                 self._notificar((f"Você prometeu para as {_hhmm(prazo)}" if pr.get("tipo", "prometi") == "prometi"
                                  else f"Prazo às {_hhmm(prazo)}"),
@@ -1205,11 +1233,19 @@ class Bridge(ChatMixin, ExtrasMixin):
                                                           else pr.get("channel")))
         voltaram = []
         for key, a in list(adiados.items()):
+            if so_pessoais and not key.startswith("local:"):
+                continue
+            if (key in feitos or (key.startswith(("pend:", "tar:", "local:")) and key not in ativas)
+                    or (a.get("ts") and ativas.get(key) and float(ativas[key]) > float(a["ts"]))):
+                adiados.pop(key, None)
+                mudou = True
+                continue
             ak = "adiado:" + key
             if a.get("ate", 0) <= agora and ak not in av:
                 av[ak] = agora
                 mudou = True
-                voltaram.append(a)
+                if key not in avisadas:
+                    voltaram.append(a)
             if a.get("ate", 0) < agora - 86400:
                 adiados.pop(key, None)
                 mudou = True

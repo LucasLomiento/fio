@@ -1,8 +1,8 @@
 """O chat do Fio: qualquer conversa do Slack, ao vivo, sem gastar Claude.
 
 Lê, manda (texto e arquivos), reage, edita, apaga, marca como lida e baixa
-arquivos pela sessão do Slack (o agente da página). Tudo isso fica em memória:
-nada do chat vai para o state.json. O Claude só entra quando você clica
+arquivos pela sessão do Slack (o agente da página). O histórico do chat fica
+em memória. Rascunhos de texto ficam no computador. O Claude só entra quando você clica
 ("Escrever pra mim", "Resumir").
 """
 from __future__ import annotations
@@ -62,6 +62,17 @@ def nome_livre(pasta: str, nome: str) -> str:
 def chave_chat(channel: str, thread_ts: Optional[str] = None) -> str:
     """A mesma chave que a janela usa para rascunhos e "ocupado"."""
     return f"t:{channel}:{thread_ts}" if thread_ts else f"c:{channel}"
+
+
+def _pedido_do_destino(x: dict, ch: str, th: Optional[str]) -> bool:
+    """Uma pergunta que pertence a outra thread não participa desta resposta."""
+    if x.get("channel") != ch:
+        return False
+    if not th:
+        return not x.get("thread_ts")
+    if x.get("tipo") == "mencao":
+        return th in {x.get("root"), x.get("thread_ts")}
+    return th == x.get("ultima_ts")
 
 
 class ChatMixin:
@@ -201,7 +212,7 @@ class ChatMixin:
         self.emit("__escrita", {"usuarios": self._usuarios or [], "emojis": self._emojis or {}})
 
     # ---- mandar -----------------------------------------------------------------------
-    def enviar_chat(self, ch: str, th: Optional[str], texto: str, arquivos: list) -> dict:
+    def enviar_chat(self, ch: str, th: Optional[str], texto: str, arquivos: list, revisao=None) -> dict:
         texto = (texto or "").strip()
         k = chave_chat(ch, th)
         try:
@@ -224,7 +235,11 @@ class ChatMixin:
                 r = self._call(f"window.__FIO.upConcluir({json.dumps(ids)}, {json.dumps(ch)}, {json.dumps(th)}, "
                                f"{json.dumps(texto)})", timeout=90) or {}
             if r.get("ok"):
-                self._depois_de_responder(ch, th)
+                try:
+                    self._depois_de_responder(ch, th, revisao)
+                except OSError:
+                    # O envio já aconteceu. Uma falha ao limpar o estado local não deve sugerir reenvio.
+                    r["aviso_local"] = "Mensagem enviada. Não consegui atualizar os rascunhos deste computador."
                 threading.Thread(target=self._reler_depois, args=(ch, th), daemon=True).start()
             else:
                 self.store.evento(f"O Slack recusou a mensagem: {r.get('error')}")
@@ -272,19 +287,13 @@ class ChatMixin:
         if th and (ch, None) in self._abertos:
             self._ler_chat(ch, None, forcar=True)   # o "N respostas" do canal muda
 
-    def _depois_de_responder(self, ch: str, th: Optional[str]):
+    def _depois_de_responder(self, ch: str, th: Optional[str], revisao=None):
         """Respondeu pelo chat: tira a pendência daqui na hora e apaga o rascunho."""
         k = chave_chat(ch, th)
-        self.store.set_rascunho_item(k, None)
+        self.store.set_rascunho_item(k, None, se_revisao=revisao)
         p = self.store.data.get("pendencias") or {}
         for x in list(p.get("voce") or []):
-            if x.get("channel") != ch:
-                continue
-            if x.get("tipo") == "mencao":
-                casa = (th or None) in {x.get("root"), x.get("thread_ts")} or (not th and not x.get("thread_ts"))
-            else:
-                casa = True
-            if casa:
+            if _pedido_do_destino(x, ch, th):
                 self.store.tirar_pendencia(x["key"], self._titulo_item(x))
                 self.store.evento(f"Você respondeu {self._titulo_item(x)}")
                 break
@@ -325,7 +334,7 @@ class ChatMixin:
             return
         if r.get("ok"):
             for c in self.store.data.get("recentes") or []:
-                if c.get("id") == ch:
+                if c.get("id") == ch and float(c.get("latest") or 0) <= float(ts):
                     c["unread"], c["mentions"] = False, 0
             self.on_change()
 
@@ -397,11 +406,12 @@ class ChatMixin:
         if a.get("pendente_resposta") and a.get("pergunta"):
             return a["pergunta"]
         for x in (self.store.data.get("pendencias") or {}).get("voce") or []:
-            if x.get("channel") == ch and (not th or th in {x.get("root"), x.get("thread_ts")}):
+            if _pedido_do_destino(x, ch, th):
                 return texto_plano(x.get("texto") or "")
         return None
 
-    def rascunhar_chat(self, ch: str, th: Optional[str], instrucao: Optional[str] = None, rascunho: str = ""):
+    def rascunhar_chat(self, ch: str, th: Optional[str], instrucao: Optional[str] = None, rascunho: str = "",
+                       revisao=None):
         k = chave_chat(ch, th)
         self._marcar(k, "escrevendo")
         try:
@@ -412,7 +422,8 @@ class ChatMixin:
             else:
                 r = claude.rascunhar(self._nome(), rotulo, msgs, self._pergunta_aberta(ch, th))
             if r.get("texto"):
-                self.store.set_rascunho_item(k, r["texto"], do_claude=True)
+                if not self.store.set_rascunho_item(k, r["texto"], do_claude=True, se_revisao=revisao):
+                    self.store.evento("Mantive sua edição mais recente no rascunho.")
             else:
                 self.store.evento("O Claude não conseguiu escrever: " + (r.get("_erro") or "?")[:100])
         finally:

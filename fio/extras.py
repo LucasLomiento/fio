@@ -7,6 +7,8 @@ import time
 import uuid
 from typing import Optional
 
+from .chat import chave_chat
+
 
 # a mensagem (ou a conversa) não existe mais para você: o lembrete não tem como valer
 _SUMIU = {"thread_not_found", "message_not_found", "channel_not_found", "not_in_channel", "is_archived"}
@@ -30,7 +32,7 @@ class ExtrasMixin:
         self.emit("__busca", {"q": q, "pagina": int(pagina or 1), **r})
 
     # ---- agendar envio ---------------------------------------------------------------
-    def agendar(self, ch: str, th: Optional[str], texto: str, quando: float) -> dict:
+    def agendar(self, ch: str, th: Optional[str], texto: str, quando: float, revisao=None, exibicao=None) -> dict:
         texto = (texto or "").strip()
         if not texto:
             return {"ok": False, "error": "nada para mandar"}
@@ -44,11 +46,26 @@ class ExtrasMixin:
         except Exception as e:
             r = {"ok": False, "error": str(e)[:160]}
         if r.get("ok"):
+            if revisao is not None:
+                try:
+                    self.store.set_rascunho_item(chave_chat(ch, th), None, se_revisao=revisao)
+                except OSError:
+                    r["aviso_local"] = "Mensagem agendada. Não consegui limpar o rascunho deste computador."
             self.store.evento("Mensagem agendada para " + time.strftime("%d/%m %H:%M", time.localtime(quando)))
-            self.agendadas()
+            if r.get("id"):
+                item = {"id": r["id"], "channel": ch, "thread_ts": th, "text": exibicao or texto,
+                        "post_at": r.get("post_at") or quando}
+                try:
+                    self.store.confirmar_agendamento(r["id"], item)
+                except OSError:
+                    r["aviso_local"] = "Mensagem agendada. Não consegui gravar a alteração no computador."
+                self.on_change()
+            else:
+                self.agendadas()
         return r
 
     def agendadas(self):
+        anterior = self.store.data["agendadas"]
         if not self._slack():
             return
         try:
@@ -59,8 +76,8 @@ class ExtrasMixin:
             itens = r.get("itens") or []
             for x in itens:
                 x["text"] = self._preparar([{"text": x.get("text", "")}])[0]["text"]
-            self.store.data["agendadas"] = {"itens": itens, "t": time.time()}
-            self.on_change()
+            if self.store.sincronizar_agendadas(anterior, itens):
+                self.on_change()
 
     def desagendar(self, ch: str, mid: str) -> dict:
         try:
@@ -68,82 +85,78 @@ class ExtrasMixin:
         except Exception as e:
             r = {"ok": False, "error": str(e)[:160]}
         if r.get("ok"):
-            ag = self.store.data.get("agendadas") or {}
-            ag["itens"] = [x for x in ag.get("itens") or [] if x.get("id") != mid]
-            self.store.data["agendadas"] = ag
+            try:
+                self.store.confirmar_agendamento(mid)
+            except OSError:
+                r["aviso_local"] = "Envio cancelado. Não consegui gravar a alteração no computador."
             self.on_change()
         return r
 
     # ---- "me lembre se ninguém responder" -------------------------------------------
-    def cobrar(self, ch: str, ts: str, th: Optional[str], ate: float, texto: str, onde: str = ""):
-        d = self.store.data.setdefault("cobrar", {})
-        d[f"{ch}:{ts}"] = {"channel": ch, "ts": ts, "thread_ts": th, "ate": float(ate),
-                           "texto": (texto or "")[:200], "onde": onde, "criado": time.time()}
-        self.store.save()
+    def cobrar(self, ch: str, ts: str, th: Optional[str], ate: float, texto: str, onde: str = "",
+               avisado=None, inconclusivo=False):
+        x = {"channel": ch, "ts": ts, "thread_ts": th, "ate": float(ate), "texto": (texto or "")[:200],
+             "onde": onde, "criado": time.time()}
+        if avisado:  # desfazer a remoção de um lembrete que já avisou
+            x.update(avisado=avisado, inconclusivo=bool(inconclusivo))
+        self.store.gravar_cobranca(f"{ch}:{ts}", x)
         self.on_change()
 
     def descobrar(self, key: str):
-        (self.store.data.setdefault("cobrar", {})).pop(key, None)
-        self.store.save()
+        self.store.gravar_cobranca(key, None)
         self.on_change()
 
+    def _responderam(self, x: dict) -> tuple[bool, Optional[str]]:
+        """Em grupos e DMs confira também a conversa. Uma falha não confirma silêncio."""
+        ch, ts = x["channel"], x["ts"]
+        tipo = next((c.get("tipo") for c in self.store.data.get("recentes") or [] if c.get("id") == ch),
+                    "dm" if ch.startswith("D") else None)
+        consultas = [(x.get("thread_ts") or ts, None, 100)]
+        if not x.get("thread_ts") and tipo in ("dm", "grupo"):
+            consultas.append((None, ts, 20))
+        me = self._me.get("userId")
+        for raiz, desde, limite in consultas:
+            try:
+                r = self._call(f"window.__FIO.ler({json.dumps(ch)}, {json.dumps(raiz)}, "
+                               f"{json.dumps(desde)}, {limite})", timeout=30) or {}
+            except Exception:
+                return False, "sem Slack"
+            if not r.get("ok"):
+                return False, r.get("error") or "falha de leitura"
+            if any(m.get("user") and m["user"] != me and not m.get("bot") and float(m["ts"]) > float(ts)
+                   for m in r.get("messages") or []):
+                return True, None
+        return False, None
+
     def _ver_cobrancas(self) -> bool:
-        """Na hora marcada: se ninguém respondeu, avisa (é um lembrete que você pediu). Se responderam, some."""
-        d = self.store.data.setdefault("cobrar", {})
+        """Na hora marcada, avise uma vez. Dê tempo de reconectar se a leitura falhar."""
         agora = time.time()
         mudou = False
-        for key, x in list(d.items()):
-            if x.get("avisado") or x.get("ate", 0) > agora:
-                if x.get("avisado") and agora - x["avisado"] > 3 * 86400:
-                    d.pop(key, None)
+        for key, x in list(self.store.data.get("cobrar", {}).items()):
+            if x.get("avisado"):
+                if agora - x["avisado"] > 3 * 86400:
+                    mudou |= self.store.gravar_cobranca(key, None, x)
+                continue
+            if x.get("ate", 0) > agora or agora - float(x.get("tentou") or 0) < 60:
+                continue
+            resposta, erro = self._responderam(x)
+            if resposta or erro in _SUMIU:
+                if self.store.gravar_cobranca(key, None, x):
                     mudou = True
+                    evento = "Responderam" if resposta else "Lembrete cancelado porque a mensagem não está disponível"
+                    self.store.evento(evento + " · " + (x.get("texto") or "")[:60])
                 continue
-            if agora - float(x.get("tentou") or 0) < 60:
+            falhas = int(x.get("falhas") or 0) + 1
+            if erro and falhas < 5:
+                mudou |= self.store.gravar_cobranca(key, dict(x, tentou=agora, falhas=falhas), x)
                 continue
-            raiz = x.get("thread_ts") or x["ts"]
-            try:
-                r = self._call(f"window.__FIO.ler({json.dumps(x['channel'])}, {json.dumps(raiz)}, null, 100)",
-                               timeout=30) or {}
-            except Exception:
-                r = {"ok": False, "error": "sem Slack"}
-            if not r.get("ok"):
-                x["tentou"], x["falhas"] = agora, int(x.get("falhas") or 0) + 1
-                mudou = True
-                if r.get("error") in _SUMIU:
-                    d.pop(key, None)
-                    self.store.evento("Lembrete cancelado: a mensagem não está mais lá — " + (x.get("texto") or "")[:50])
-                elif x["falhas"] >= 5:
-                    # não deu para conferir: lembra assim mesmo (foi você que pediu)
-                    x["avisado"] = agora
-                    self._notificar("Lembrete: confira se responderam", (x.get("texto") or "")[:100]
-                                    + (f" · {x['onde']}" if x.get("onde") else ""), "cobrar",
-                                    abrir=f"{x['channel']}:{x['thread_ts']}" if x.get("thread_ts") else x["channel"])
+            if not self.store.gravar_cobranca(key, dict(x, avisado=agora, inconclusivo=bool(erro)), x):
                 continue
-            me = self._me.get("userId")
-            respostas = [m for m in r.get("messages") or [] if m.get("user") != me and not m.get("bot")
-                         and float(m["ts"]) > float(x["ts"])]
-            tipo = next((c.get("tipo") for c in self.store.data.get("recentes") or [] if c.get("id") == x["channel"]),
-                        "dm" if x["channel"].startswith("D") else None)
-            if not respostas and not x.get("thread_ts") and tipo in ("dm", "grupo"):
-                # DM ou grupo: vale resposta solta na conversa também
-                try:
-                    r2 = self._call(f"window.__FIO.ler({json.dumps(x['channel'])}, null, {json.dumps(x['ts'])}, 20)",
-                                    timeout=30) or {}
-                    respostas = [m for m in r2.get("messages") or [] if m.get("user") != me and not m.get("bot")]
-                except Exception:
-                    pass
-            if respostas:
-                d.pop(key, None)
-                self.store.evento("Responderam: " + (x.get("texto") or "")[:60])
-            else:
-                x["avisado"] = agora
-                self._notificar("Ninguém respondeu ainda", f"{(x.get('texto') or '')[:100]}"
-                                + (f" · {x['onde']}" if x.get("onde") else ""), "cobrar",
-                                abrir=f"{x['channel']}:{x['thread_ts']}" if x.get("thread_ts") else x["channel"])
-                self.store.evento("Ninguém respondeu: " + (x.get("texto") or "")[:60])
             mudou = True
-        if mudou:
-            self.store.save()
+            titulo = "Confira se responderam" if erro else "Ninguém respondeu ainda"
+            self._notificar(titulo, (x.get("texto") or "")[:100] + (f" · {x['onde']}" if x.get("onde") else ""),
+                            "cobrar", abrir=f"{x['channel']}:{x['thread_ts']}" if x.get("thread_ts") else x["channel"])
+            self.store.evento(titulo + " · " + (x.get("texto") or "")[:60])
         return mudou
 
     def abrir_dm(self, uid: str) -> dict:

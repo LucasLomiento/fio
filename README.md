@@ -1,10 +1,9 @@
 # Fio
 
-Um assistente pessoal, só seu, que acompanha o **Slack** com o **Claude**: você
-escolhe uma conversa, e o Claude te mostra num painel bonito e minimalista o que
-é tarefa sua, o que está pendente de resposta, quem te marcou, os prazos e as
-reuniões de hoje. E, sem gastar Claude nenhum, o Fio descobre sozinho quem está
-esperando resposta sua, o que você prometeu e o que você está esperando dos outros.
+O Fio reúne suas tarefas, mensagens do **Slack**, compromissos e prazos.
+Dá para organizar o dia mesmo sem conexão. Com o Slack aberto, o Fio identifica
+pedidos de resposta, promessas e o que você espera dos outros. Você escolhe
+quais conversas o **Claude** pode acompanhar para resumir e identificar tarefas.
 
 Nada é instalado no Slack e nada é pedido ao admin do workspace. O Fio lê pela
 **mesma sessão que você já usa** no app do Slack, na sua máquina.
@@ -13,60 +12,106 @@ Nada é instalado no Slack e nada é pedido ao admin do workspace. O Fio lê pel
 
 ## A janela
 
-Feita para quem abre pela primeira vez: tudo tem botão com nome, e passar o
-mouse explica o que cada coisa faz. Não precisa decorar atalho.
+Use os botões da janela. Passe o mouse sobre os ícones para ver o que fazem.
 
 - **Boas-vindas (primeira vez):** o que o Fio faz → **Conectar** (confere o
   Slack, o Claude e a agenda a cada 3 s, com botões *Abrir o Slack pelo Fio*,
   *Fechar e abrir pelo Fio* e *Entrar no Claude*) → aprender o seu jeito de
   escrever (opcional) → escolher as conversas que o Claude acompanha (opcional)
   → um mapa da tela. Dá para rever em *Ajustes*.
-- **Lateral:** Início, *Precisa de você*, *Você prometeu*, *Esperando dos outros*,
-  *Tarefas*, *Adiados*; depois **Favoritos**, **Claude acompanha** e **as mesmas
-  seções do seu Slack, na mesma ordem** (com o emoji delas), *Canais* e
-  *Mensagens diretas*. Não lidas em negrito, menções em vermelho, ✦ = o Claude
-  acompanha, ● = alguém espera você ali. Seções recolhem; listas longas têm
-  *Mostrar todas*.
+- **Início** mostra os compromissos, prazos e intervalos livres na linha do dia.
+  Durante uma reunião, você vê quando ela termina. Nos intervalos, o Fio sugere
+  uma pendência e um tempo para começar, usando a agenda e os prazos já salvos.
+  A sugestão reserva até 5 minutos para responder ou até 25 para começar uma
+  tarefa. O Fio não cria eventos nem chama o Claude para fazer essa conta.
+  O botão *Lista* coloca reuniões e prazos em ordem de horário e sinaliza
+  reuniões simultâneas e prazos que vencem durante um compromisso. Uma falha
+  de leitura mantém a última agenda disponível com um aviso. O Fio só indica
+  tempo livre com uma leitura recente do calendário.
+- **Meu dia** vai da meia-noite local até a próxima meia-noite, inclusive nos
+  dias de mudança de horário de verão. Em *Ajustes → Horários*, você pode
+  escolher um intervalo para sugestões, inclusive um turno que atravesse a
+  meia-noite. A linha do dia recolhe apenas as primeiras horas vazias que já
+  passaram. Use *Mostrar desde 00:00* para ver o dia inteiro. Em *Segundo fuso*, escolha
+  outra cidade para comparar horários na agenda, nos prazos pessoais e ao agendar
+  uma mensagem. Na régua, +1 significa amanhã e −1 significa ontem na outra cidade.
+  Os prazos pessoais seguem o relógio do computador.
+- **Nova tarefa** fica no Início e em Agora. Você também pode usar *Criar tarefa*
+  na mensagem ou em *Responder*. O Fio guarda o trecho de origem para voltar
+  à mensagem exata. Repetir o clique abre a tarefa existente. O próximo passo,
+  a data e a hora são opcionais. Sem hora, o prazo vale até o fim do dia.
+  As anotações ficam neste computador. Criar a tarefa não envia a resposta,
+  não marca o pedido como resolvido e não aciona o Claude.
+- **Foco de hoje** destaca tarefas, promessas e pedidos no topo da fila e no
+  Início. À meia-noite o destaque sai. A pendência continua com o prazo original.
+- **Agora** reúne pedidos de resposta, tarefas, promessas e o que você espera
+  dos outros. O número na lateral conta só o que depende de você. Filtre pelo
+  tipo ou busque palavras da mensagem, da pessoa e da conversa, mesmo sem acentos.
+  Selecione uma linha para ver a origem, o resumo disponível e as próximas ações.
+  Em *Responder*, uma mensagem encontrada no grupo e na busca de menções aparece
+  uma vez. Marcações na mesma thread ficam juntas, com a mais recente primeiro.
+  A fila separa as respostas que já estavam pendentes ontem das pedidas hoje.
+  Clique em uma delas para ir até a mensagem ou em *Responder na thread* para
+  abrir a conversa. Perguntas de outras threads continuam separadas.
+  Em *Tarefas*, clique no título para abrir os detalhes ali mesmo ou no círculo
+  para concluir. Use *Concluídas* para buscar e reabrir uma tarefa ou *Adiados*
+  para mudar o horário de retorno ou trazer uma pendência de volta antes da hora.
+- **Adiar** permite escolher uma data e uma hora, conferir o segundo fuso e
+  ver um aviso se o retorno for depois do prazo. Uma nova cobrança na mesma
+  conversa antecipa a volta do pedido. Em *Fechar o dia*, dá para desfazer
+  em um só clique o adiamento em lote.
+- **Esperando** permite criar, mudar ou cancelar o lembrete de uma pergunta.
+  O Fio reúne a pergunta e o lembrete da mesma mensagem em uma linha.
+  *Hora de conferir* mostra os retornos no Início. Se o Fio não conseguir
+  verificar as respostas, pede que você confira a conversa.
+- **Pessoas** mostra os contatos e o que está pendente de cada lado. Clique num
+  nome para ver as entregas, ir à conversa ou abrir uma mensagem direta.
+- **Conversas que o Claude lê** mostra o estado de cada conversa acompanhada.
+  Abaixo, abra *Favoritas*, *Diretas* ou *Canais e projetos* para ver o Slack.
+  Uma mensagem nova destaca a conversa uma vez.
 - **Chat (qualquer conversa, ao vivo, sem gastar Claude):** mensagens com
   formatação, menções, emojis (inclusive os do seu espaço), imagens (clique
   amplia), arquivos com *Baixar* (vai para Downloads, com *Abrir* / *Mostrar na
   pasta*), reações (clique para reagir junto), apps, "(editada)", separador de
-  *Novas mensagens*, rolar para cima carrega as anteriores e marca como lida.
+  *Novas mensagens*. Ao abrir, você vai para a primeira não lida carregada
+  e pode clicar em *Ir ao fim*. Role para cima para carregar o histórico sem perder
+  a posição. Quando chegam mensagens abaixo da leitura, clique no aviso
+  para ir até a primeira nova. O Fio só marca a conversa como lida após
+  1,5 segundo no fim da conversa com a janela em primeiro plano.
   Passando o mouse numa mensagem: **reagir, responder na thread, copiar** e
   **⋯** (abrir no Slack, acompanhar a thread com o Claude, **editar** e
-  **apagar** as suas).
+  **apagar** as suas). Quando a mensagem deu origem a uma tarefa, promessa ou
+  pedido seu, um link abaixo dela abre o item em *Agora*.
 - **Caixa de escrever:** **arraste arquivos** (ou cole uma imagem, ou 📎), até
   10 por mensagem e 50 MB cada; emojis; **@** sugere pessoas do espaço;
-  negrito, itálico, riscado, código, lista e citação. Enter envia,
-  Shift+Enter quebra a linha. **✦ Escrever pra mim** (o Claude escreve a
+  negrito, itálico, riscado, código, lista e citação. Enter quebra a linha.
+  Clique em **Enviar** para mandar a mensagem. **✦ Escrever pra mim** (o Claude escreve a
   resposta no seu jeito) e **✦ Ajustar** (outra versão, mais curta, mais
   formal, mais simpática, corrigir o português, em inglês). Texto escrito pelo
-  Claude pede um segundo clique (**Revisei, enviar**). O rascunho fica guardado
-  por conversa, com os anexos.
+  Claude pede um segundo clique (**Revisei, enviar**).
+- **Rascunhos e agendadas** aparece na lateral quando há textos por enviar.
+  Cada conversa e cada thread guarda o próprio rascunho neste computador.
+  Os anexos ficam disponíveis só enquanto a janela estiver aberta. Clique
+  no texto para continuar ou descarte com confirmação. Ao cancelar um envio
+  agendado, você pode recuperar o texto na conversa de origem.
 - **Aviso no topo do chat:** quando alguém espera você naquela conversa, com
   *Escrever pra mim*, *Já resolvi* e *Adiar*.
-- **Painel da direita:** **Thread** (com a própria caixa de escrever e arrastar
-  arquivos), **Claude** (resumo, o que esperam de você, suas tarefas, perguntar
-  ao Claude; numa conversa não acompanhada: *Acompanhar* ou *Resumir agora*,
-  uma vez só), **Detalhes** (tema, pessoas, arquivos recentes) e **Hoje**
-  (reuniões e tarefas por prazo). Esconde pelo botão do canto.
-- **Início:** a *linha do dia* (reuniões, prazos, agora e janelas livres no seu
-  expediente), quatro cartões que abrem a lista inteira, *Primeiros passos*
-  (some quando você termina) e as listas com botões sempre à vista:
-  **Responder**, **Já resolvi** (com *Desfazer*) e **Adiar**.
-  - **Precisa de você:** DMs, grupos e menções em que outra pessoa falou por
-    último e você não respondeu nem reagiu (até 7 dias), com *há quanto tempo*
-    e *cobrou 2×*. Um "valeu!" / "ok 👍" no fim não conta.
-  - **Você prometeu:** frases suas com compromisso e prazo, com contagem; aviso
-    30 min antes.
-  - **Esperando dos outros:** perguntas suas sem resposta há mais de 1 h.
-- **Fechar o dia:** o que você respondeu e resolveu, o que fica para amanhã
-  (*Adiar tudo para amanhã às 9:00*) e o que ainda espera dos outros.
-- **Avisos na área de trabalho:** só de **tarefas**, com o ícone do Fio: tarefa
-  nova que alguém te passou numa conversa acompanhada, prazo chegando (30 min
-  antes) e item adiado de volta. Mensagens e menções quem avisa é o Slack.
-- **Ajustes:** conexões (com o que fazer quando algo falta), o Claude ler
-  sozinho ou só quando você pede, cada tipo de aviso, texto maior, expediente.
+- **Painel da direita** acompanha o que você abriu. No Início, alterne entre
+  a sugestão e a agenda. Em Agora, veja o item selecionado. Em Pessoas, veja o
+  que cada um espera do outro. No chat, veja o resumo, tarefas e detalhes da
+  conversa. As pendências locais que vieram dela ficam no painel mesmo sem
+  acompanhamento. Uma thread aberta tem sua própria caixa de resposta. Use o botão
+  do canto para mostrar ou esconder o painel. Em janelas estreitas, os detalhes
+  da fila aparecem no próprio item e a thread ocupa o espaço da conversa.
+- **Fechar o dia** reúne o que você respondeu, resolveu, deixou pendente e ainda
+  espera dos outros. Para retomar amanhã, o Fio sugere 9h locais ou o início do
+  intervalo escolhido. Adiar mantém o vencimento original.
+- **Avisos na área de trabalho** incluem tarefas novas em conversas acompanhadas,
+  prazos com hora marcada nos próximos 30 minutos e itens adiados de volta.
+  Com o Fio aberto, as tarefas pessoais também geram avisos sem o Slack conectado.
+- **Ajustes → Aparência** permite trocar o tema *Claro*, que vem por padrão,
+  por *Grafite* ou pelas cores do *Zed*, e aumentar o texto. Nos demais ajustes
+  você controla as conexões, a leitura das conversas e os avisos.
 - **Sem o Slack conectado:** um aviso com *Abrir o Slack pelo Fio* aparece no
   início e no chat; nada se perde, o envio só volta quando reconectar.
 
@@ -95,9 +140,9 @@ respostas, reescritas e resumos de pessoa usam o Sonnet, e só quando você clic
 
 ## Modo líder
 
-Para quem lidera uma equipe (ligue em *Ajustes*). A lateral ganha **Minha
-equipe**: arraste uma pessoa para lá (do nome numa mensagem ou da lista de
-mensagens diretas) ou use o **+**. Para cada pessoa, sem gastar Claude:
+Ative o modo líder em *Ajustes*. Arraste um nome de uma mensagem ou da lista
+de conversas diretas até **Pessoas** na lateral, ou clique em **Minha equipe**
+na página Pessoas. O Fio mostra as seguintes informações de cada integrante.
 
 - o status do Slack agora (em reunião, almoço) e se está online;
 - as **entregas** dela: tarefas que o Claude registrou nas conversas
@@ -114,7 +159,10 @@ mensagens diretas dela com outras pessoas.
 
 ## Extras
 
-- **Buscar em todas as mensagens** do Slack sem sair do Fio.
+- **Buscar no Fio e no Slack** filtra as conversas e, a partir de duas letras,
+  mostra também pendências, tarefas concluídas, adiados, rascunhos e envios
+  agendados. A busca local funciona sem conexão e aceita palavras sem acento.
+  Só o clique em *Buscar no Slack* consulta o histórico de mensagens.
 - **Agendar envio** (o mesmo "agendar mensagem" do Slack; só texto).
 - **Respostas prontas**: guarde um texto e use com um clique.
 - **Me lembre se ninguém responder**: numa mensagem sua, escolha quando; se
@@ -176,6 +224,12 @@ reabrir o Fio). Depois, uma vez:
 1. feche o Slack **por completo** (bandeja → Sair; fechar a janela não basta);
 2. abra o **Fio**: ele confere o Slack e o Claude e tem o botão *Abrir o Slack pelo Fio*.
 
+Em monitores acima de 60 Hz, o Fio tenta usar o Electron do sistema se ele estiver
+instalado em `/usr/bin`. Nos demais casos ou se a janela falhar, usa o WebKit.
+Para escolher o motor ao abrir, feche a janela e use `FIO_JANELA=webkit fio` ou
+`FIO_JANELA=electron fio`. Os dois usam os mesmos dados do Fio. Cada motor lembra
+separadamente a tela inicial, a visibilidade do painel e as seções recolhidas.
+
 Para desfazer: `~/.local/lib/fio/instalar.sh --remover` (os dados em `~/.local/share/fio` ficam).
 
 Para montar o pacote: `pacote/montar.sh` (sai em `dist/`, só com o que está salvo no git). O instalador do
@@ -207,11 +261,19 @@ ao lado do `Fio.exe`); em Ajustes dá para escolher outra. O ciclo:
 
 ```bash
 teste/rodar.sh              # abre o Fio contra um "Slack de mentira"
+teste/rodar.sh --previa     # janela Linux com recarga automática do HTML, CSS e JavaScript
 teste/rodar.sh --offscreen  # roda escondido e salva teste/ultimo-print.png
 FOTOS=/tmp/f teste/fotos.sh preparar                  # para tirar prints de telas específicas
 FOTOS=/tmp/f teste/fotos.sh foto chat "abrirChat('C0AURO1')"
 FOTOS=/tmp/f teste/fotos.sh parar
 ```
+
+A prévia usa dados temporários e versões simuladas do Slack, da agenda e do
+Claude. Ao mudar o CSS, a janela troca os estilos no lugar. Alterações no HTML
+e no JavaScript recarregam a página. Mudanças no Python exigem reabrir a prévia.
+Em *Agora → Responder*, abra *Integração do portal* para testar duas marcações
+na mesma thread e a rolagem de uma conversa longa.
+Feche a janela para encerrar o ambiente de teste.
 
 No Windows (o mesmo Slack e Claude de mentira, com o Edge no lugar do Chromium; a janela WebView2 abre com a
 porta do DevTools, por onde o teste confere a página). Com o Python do build, que tem o pywebview:
@@ -225,6 +287,11 @@ build\windows\venv\Scripts\python.exe teste\rodar_windows.py --print --exe build
 Testes automáticos (sem a conta real, sem gastar o Claude):
 
 ```bash
+GDK_BACKEND=x11 GDK_SCALE=1 FIO_JANELA=webkit xvfb-run -a -s '-screen 0 1920x1080x24' python3 teste/interface.py
+GDK_BACKEND=x11 GDK_SCALE=1 FIO_JANELA=electron xvfb-run -a -s '-screen 0 1920x1080x24' python3 teste/interface.py
+TZ=America/New_York GDK_BACKEND=x11 GDK_SCALE=1 FIO_JANELA=electron xvfb-run -a -s '-screen 0 1920x1080x24' python3 teste/interface.py
+TZ=Europe/Lisbon GDK_BACKEND=x11 GDK_SCALE=1 FIO_JANELA=webkit xvfb-run -a -s '-screen 0 1920x1080x24' python3 teste/interface.py
+python3 teste/interface.py --fluidez  # rolagem simulada no monitor com 50 e 200 mensagens
 python3 teste/unidade.py   # o caderno: numerar, aplicar o que o Claude devolve, migrar o estado antigo
 python3 teste/ponta.py     # ponta a ponta (~4 min): ritmo, caderno, limite do plano, modo líder, busca, agendar, lembrete
 ```
@@ -288,16 +355,24 @@ seletores (`window.__FIO._alvo(el)` mostra o que ele entende de um elemento).
 | `fio/calendario.py` | reuniões de hoje (cache do Thunderbird; marca as da equipe no modo líder) |
 | `fio/agenda_thunderbird.py` | leitor do cache de agenda do Thunderbird (cópia do plugin do relógio) |
 | `fio/store.py` | estado em `~/.local/share/fio/state.json` |
-| `fio/tema.py` | cores e fontes lidas do Zed (a cara do Crew) |
+| `fio/tema.py` | temas Claro e Grafite e integração com o Zed |
+| `fio/pessoais.py` | validação de tarefas locais e da mensagem de origem |
 | `fio/chat.py` | o chat: ler ao vivo, imagens, enviar com arquivos, reagir, editar, apagar, baixar |
-| `fio/app.py` | a janela (GTK4 + WebKit) e as ações da página |
+| `fio/app.py` | instância única no Linux, seleção da janela e WebKit |
+| `fio/janela_electron.py`, `fio/janela.cjs`, `fio/preload.cjs` | janela opcional para monitores de alta frequência, ligada ao Python por pipes |
 | `ui/index.html`, `ui/fio.css` | a página e o visual |
 | `ui/js/base.js` | estado, ícones, emojis, texto do Slack → HTML, pendências |
 | `ui/js/lateral.js` | barra de cima, lateral (seções do Slack) e barra de baixo |
 | `ui/js/chat.js` | mensagens, caixa de escrever, anexos, @menção, emojis, menus |
-| `ui/js/telas.js` | início, listas, fechar o dia, seu jeito, ajustes, boas-vindas |
+| `ui/js/rascunhos.js` | gravação por conversa e por thread, revisão de rascunhos e agendadas |
+| `ui/js/inicio.js` | linha do dia, lista, conflitos de horário, tempo livre e sugestão local |
+| `ui/js/horarios.js` | limites do dia, segundo fuso e preferências de exibição |
+| `ui/js/pessoais.js` | editor, foco diário e vínculo com a mensagem |
+| `ui/js/agora.js` | fila unificada, filtros, detalhes, conclusão e histórico |
+| `ui/js/adiados.js` | escolha de data, retorno, avisos de prazo e adiamento em lote |
+| `ui/js/telas.js` | navegação, fechar o dia, seu jeito, ajustes, boas-vindas |
 | `ui/js/painel.js` | painel da direita (thread, Claude, detalhes, hoje) e a paleta |
-| `ui/js/equipe.js` | modo líder: "Minha equipe" na lateral, página da pessoa, arrastar pessoas |
+| `ui/js/equipe.js` | Pessoas, pendências por contato e modo líder |
 | `ui/js/extras.js` | busca nas mensagens, enviar mais tarde, respostas prontas, "me lembre se ninguém responder" |
 | `ui/js/eventos.js` | cliques, digitação, arrastar e soltar, respostas do app |
 | `slack/manifest.json.ref` | o caminho "app no workspace" — **não usado** (pedia aprovação do admin) |

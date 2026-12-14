@@ -61,7 +61,7 @@ class Nucleo:
         self._checar_trava = threading.Lock()
         self._checar_ultimo = None
         self.bridge = None
-        self._tema = tema_mod.carregar()
+        self._tema = tema_mod.carregar(self.store.config()["aparencia"])
         self._pronto = False
         self._atualizacao: dict = {}       # o que a última procura achou (Ajustes > Atualizações)
         self._atualizacao_depois = None    # versão mandada para "Depois" (não avisa de novo até o Fio fechar)
@@ -205,15 +205,27 @@ class Nucleo:
         elif a == "parar":
             self.store.parar(msg.get("channel", ""))
             self._push()
-        elif a == "dispensar":
-            self.store.dispensar(msg.get("key", ""), desfazer=bool(msg.get("desfazer")), titulo=msg.get("titulo"))
+        elif a in ("tarefa_salvar", "tarefa_excluir", "priorizar"):
+            try:
+                chave = self.store.planejar(msg)
+            except (ValueError, OSError) as e:
+                erro = str(e) if isinstance(e, ValueError) else "Não foi possível salvar no computador. Tente novamente."
+                self._resultado({"acao": a, "ok": False, "error": erro})
+            else:
+                self._push()
+                self._resultado({"acao": a, "ok": True, "key": chave})
+        elif a in ("dispensar", "adiar"):
+            try:
+                if a == "dispensar":
+                    self.store.dispensar(msg.get("key", ""), desfazer=bool(msg.get("desfazer")), titulo=msg.get("titulo"))
+                else:
+                    self.store.adiar_varios(msg.get("itens", [msg]))
+            except (OSError, ValueError) as e:
+                erro = str(e) if isinstance(e, ValueError) else "Não foi possível salvar a alteração no computador."
+                self._resultado({"acao": a, "ok": False, "error": erro})
             self._push()
         elif a == "visto":
             self.store.marcar_visto(msg.get("ts", ""))
-            self._push()
-        elif a == "adiar":
-            ate = msg.get("ate")
-            self.store.adiar(msg.get("key", ""), float(ate) if ate else None, msg.get("titulo", ""), int(msg.get("n") or 0))
             self._push()
         elif a == "rascunho_item":
             self.store.set_rascunho_item(msg.get("key", ""), msg.get("texto"))
@@ -272,11 +284,18 @@ class Nucleo:
         elif a == "rascunhar_chat":
             if self.bridge and msg.get("channel"):
                 _bg(self.bridge.rascunhar_chat, msg["channel"], msg.get("thread_ts"), msg.get("instrucao"),
-                    msg.get("texto", ""))
+                    msg.get("texto", ""), msg.get("revisao"))
         elif a == "rascunho_chat":
             from .chat import chave_chat
             if msg.get("channel"):
-                self.store.set_rascunho_item(chave_chat(msg["channel"], msg.get("thread_ts")), msg.get("texto"))
+                key = chave_chat(msg["channel"], msg.get("thread_ts"))
+                try:
+                    self.store.set_rascunho_item(key, msg.get("texto"), revisao=msg.get("revisao"),
+                                                 mencoes=msg.get("mencoes"), nome=msg.get("nome", ""))
+                    ok = True
+                except OSError:
+                    ok = False
+                self._resultado({"acao": a, "ok": ok, "key": key, "revisao": msg.get("revisao")})
         elif a == "resumir_chat":
             if self.bridge and msg.get("channel"):
                 _bg(self.bridge.resumir_chat, msg["channel"], msg.get("thread_ts"))
@@ -290,7 +309,9 @@ class Nucleo:
             self.store.set_config(mud)
             if mud.get("modo_lider") and self.bridge:
                 self.bridge.pedir_equipe()
-            self._push()
+            if "aparencia" in mud:
+                self._tema = tema_mod.carregar(mud["aparencia"])
+            self._push(com_tema="aparencia" in mud)
         # ---- caderno da conversa ----
         elif a == "reler_zero":
             if self.bridge and msg.get("chave"):
@@ -311,7 +332,8 @@ class Nucleo:
             if self.bridge:
                 def _ag(m=msg):
                     r = self.bridge.agendar(m.get("channel"), m.get("thread_ts"), m.get("texto", ""),
-                                            float(m.get("quando") or 0))
+                                            float(m.get("quando") or 0), revisao=m.get("revisao"),
+                                            exibicao=m.get("exibicao"))
                     self._na_ui(self._resultado, {"acao": "agendar", "pedido": m.get("pedido"), **(r or {})})
                 _bg(_ag)
         elif a == "agendadas":
@@ -324,13 +346,19 @@ class Nucleo:
                     self._na_ui(self._resultado, {"acao": "desagendar", "id": m["id"], "channel": m["channel"],
                                                     **(r or {})})
                 _bg(_dz)
-        elif a == "cobrar":
-            if self.bridge and msg.get("channel") and msg.get("ts") and msg.get("ate"):
-                self.bridge.cobrar(msg["channel"], msg["ts"], msg.get("thread_ts"), float(msg["ate"]),
-                                   msg.get("texto", ""), msg.get("onde", ""))
-        elif a == "descobrar":
-            if self.bridge and msg.get("key"):
-                self.bridge.descobrar(msg["key"])
+        elif a in ("cobrar", "descobrar"):
+            try:
+                if self.bridge and a == "cobrar" and msg.get("channel") and msg.get("ts") and msg.get("ate"):
+                    self.bridge.cobrar(msg["channel"], msg["ts"], msg.get("thread_ts"), float(msg["ate"]),
+                                       msg.get("texto", ""), msg.get("onde", ""), msg.get("avisado"),
+                                       msg.get("inconclusivo"))
+                elif self.bridge and a == "descobrar" and msg.get("key"):
+                    self.bridge.descobrar(msg["key"])
+                else:
+                    raise ValueError
+            except (OSError, ValueError):
+                self._resultado({"acao": a, "ok": False, "error": "Não consegui salvar o lembrete no Fio."})
+                self._push()
         elif a == "pronta_salvar":
             from .extras import nova_pronta
             if (msg.get("texto") or "").strip():
@@ -413,7 +441,8 @@ class Nucleo:
                     pass
             return falha(f"não consegui preparar os arquivos ({e})")
         def _ir():
-            r = self.bridge.enviar_chat(m.get("channel"), m.get("thread_ts"), m.get("texto", ""), arquivos)
+            r = self.bridge.enviar_chat(m.get("channel"), m.get("thread_ts"), m.get("texto", ""), arquivos,
+                                        revisao=m.get("revisao"))
             self._na_ui(self._resultado, {"acao": "enviar_chat", "pedido": pedido, **(r or {})})
         _bg(_ir)
 

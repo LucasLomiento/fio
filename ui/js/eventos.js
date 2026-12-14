@@ -6,6 +6,7 @@ const LOGO='<svg viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="
 let primeiraVez=true;
 function applyTheme(t){
   const r=document.documentElement.style;
+  r.colorScheme=t.esquema||'light';
   const map={bg:'--bg',fg:'--fg',muted:'--muted',accent:'--accent',elem:'--elem',elemHover:'--elemHover',sel:'--sel',
     border:'--border',hair:'--hair',ok:'--ok',warn:'--warn',err:'--err',elevated:'--elevated',bar:'--bar',ghostHover:'--ghostHover'};
   for(const k in map) if(t[k]) r.setProperty(map[k], t[k]);
@@ -13,7 +14,6 @@ function applyTheme(t){
   if(t.monoFont) r.setProperty('--mono', `"${t.monoFont}", "Cascadia Mono", Consolas, ui-monospace, monospace`);
 }
 function render(data){
-  const antes=D;
   D=data;
   if(data.theme) applyTheme(data.theme);
   // seleções do Fio antigo viram conversas
@@ -26,13 +26,13 @@ function render(data){
     if(!$('#bv').classList.contains('on')){
       const [ch, th]=String(D.foco.chave).split(':');
       const ja = UI.sel==='c:'+ch && ((UI.thread&&UI.thread.ts)||undefined)===th;
-      if(!ja){ UI.rtab='claude'; abrirChat(ch, {thread:th}); }
+      if(!ja) abrirChat(ch, {thread:th, painel:true});
     }
   }
   if(D.slack_ok && !ESC.carregado && !ESC.pedido){ ESC.pedido=true; send({action:'escrita'}); }
   if(primeiraVez){
     primeiraVez=false;
-    if(UI.sel && UI.sel.startsWith('c:')){ abrirChat(UI.sel.slice(2), {foco:false}); return; }
+    if(chatAberto() && !$('#msgs')){ abrirChat(chatAberto(), {foco:false}); return; }
   }
   renderTop(); renderSide(); renderMain(); renderRight(); renderStatus();
   if($('#pal').classList.contains('on')) renderPal();
@@ -86,6 +86,7 @@ window.__imagens = function(json){
 window.__escrita = function(json){
   const r=typeof json==='string'?JSON.parse(json):json;
   ESC.usuarios=r.usuarios||[]; ESC.emojis=r.emojis||{}; ESC.pedido=false; ESC.carregado=true;
+  ESC.versao=(ESC.versao||0)+1;
   if($('#emo').classList.contains('on')) pintarEmojis(($('#emo-q')||{}).value||'');
   if($('#men').classList.contains('on') && $('#men')._onde) sugerirMencao($('#men')._onde);
   // emojis do espaço que já estavam na tela
@@ -93,7 +94,7 @@ window.__escrita = function(json){
   renderSide();
   // a paleta de pessoas e a página da pessoa usam a lista do espaço (nomes e fotos)
   if($('#pal').classList.contains('on')) renderPal();
-  if(UI.sel && UI.sel.startsWith('p:')) renderMain();
+  if(UI.sel==='pessoas'||UI.sel?.startsWith('p:')){ renderMain(); renderRight(); }
 };
 window.__resumo = function(json){
   const r=typeof json==='string'?JSON.parse(json):json;
@@ -103,6 +104,9 @@ window.__resumo = function(json){
 };
 window.__resultado = function(json){
   const r=typeof json==='string'?JSON.parse(json):json;
+  if(r.acao==='rascunho_chat'){ resultadoRascunho(r); return; }
+  if(['adiar','dispensar','cobrar','descobrar'].includes(r.acao) && !r.ok){ toast(r.error); return; }
+  if(['tarefa_salvar','tarefa_excluir','priorizar'].includes(r.acao)){ resultadoPlanejamento(r); return; }
   if(['agendar','desagendar','abrir_dm'].includes(r.acao)){ resultadoExtra(r); return; }
   if(r.acao==='enviar_chat'){ enviou(r); return; }
   if(['reagir','editar_msg','apagar_msg'].includes(r.acao)){
@@ -133,8 +137,9 @@ window.__resultado = function(json){
 function claudeEscrever(onde, instrucao){
   const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta) return;
   if(!D.slack_ok){ toast('O Slack não está conectado ao Fio'); return; }
-  c.servidor=ta.value;
-  send({action:'rascunhar_chat', channel:c.ch, thread_ts:c.th, instrucao:instrucao||null, texto:ta.value});
+  if(onde==='main' && compacta() && painelVisivel()) alternarPainel();
+  salvarRascunho(c);
+  send({action:'rascunhar_chat',revisao:rascunhoDe(c)?.revisao||'', channel:c.ch, thread_ts:c.th, instrucao:instrucao||null, texto:ta.value});
   D.ocupado=D.ocupado||{}; D.ocupado[chaveRasc(c.ch,c.th)]='escrevendo';
   pintarComposer(onde);
 }
@@ -158,14 +163,14 @@ function baixar(fid){
 }
 function seguirConversa(ch){
   const r=conversa(ch); send({action:'seguir', channel:ch, name:r?r.label:ch});
-  UI.rtab='claude'; if(!UI.painel){ UI.painel=true; localStorage.setItem('fio.painel','1'); }
+  mostrarPainel('claude');
   toast('O Claude está lendo '+(r?r.label:'a conversa')); renderTop(); renderRight();
 }
 
 const SELETOR='[data-bv],[data-bvesc],[data-ti],[data-mi],[data-emoji],[data-mencao],[data-it],[data-act],[data-sel],[data-abrir],[data-sec],[data-todas],'+
-  '[data-pessoa],[data-desadiar],[data-desfazer],[data-seguir],[data-seguir-thread],[data-fav],[data-noslack],[data-rtab],[data-mact],[data-reacao],'+
+  '[data-ir-item],[data-descartar],[data-desadiar],[data-readiar],[data-desfazer],[data-seguir],[data-seguir-thread],[data-fav],[data-noslack],[data-rtab],[data-mact],[data-reacao],'+
   '[data-ver],[data-baixar],[data-arqslack],[data-fecharlb],[data-edsalvar],[data-edcancelar],[data-fer],[data-claude],[data-enviar],[data-rmanx],'+
-  '[data-av],[data-tar],[data-lembrar],[data-pend],[data-ask],[data-parar],[data-analisar],[data-resumir],[data-estilo],[data-cfg],[data-texto],[data-exp],'+
+  '[data-av],[data-tar],[data-lembrar],[data-pend],[data-ask],[data-parar],[data-analisar],[data-resumir],[data-estilo],[data-cfg],[data-texto],[data-tema],[data-exp],'+
   '[data-antigas],[data-recarregar],[data-thread],[data-url],[data-canal],[data-pi],#team,'+
   '[data-agenda],[data-reler],[data-reabrir],[data-tirar],[data-dm],[data-resumo-pessoa],[data-pequipe],[data-seguir-frente],[data-x]';
 // confirmação de dois cliques que sobrevive a um redesenho da tela: armado('tirar:U1') -> true por 4 s
@@ -174,6 +179,7 @@ function armar(k, repintar){ UI.armado={k, ate:Date.now()+4000}; repintar(); set
 document.addEventListener('click', e=>{
   const t=e.target.closest(SELETOR); if(!t) return;
   const ds=t.dataset;
+  if(UI.q && t.closest('#list') && (ds.abrir||ds.irItem)) limparFiltro();
   // boas-vindas
   if(ds.x){ acaoExtra(ds.x, t); return; }
   if(ds.bv!==undefined){ bvAcao(ds.bv); return; }
@@ -190,6 +196,21 @@ document.addEventListener('click', e=>{
     const a=ds.act;
     if(a==='voltar') voltar();
     else if(a==='avancar') avancar();
+    else if(a==='ver-novas') irAteNovas(t);
+    else if(a==='fim-chat'){ const p=$('#msgs'); if(p) p.scrollTop=p.scrollHeight; }
+    else if(a==='mais-busca'){ UI.maisBusca=!UI.maisBusca; renderSide(); }
+    else if(a==='achar-adiado'||a==='achar-concluida') irAoResultado(a,ds.key);
+    else if(a==='ajustar-horarios'){ UI.ajFoco='horarios'; selecionar('ajustes'); }
+    else if(a==='ver-linha'||a==='ver-lista'){
+      UI.agendaLista=a==='ver-lista';
+      localStorage.setItem('fio.agendaLista',UI.agendaLista?'1':'0');
+      renderMain(); renderRight();
+    }
+    else if(a==='mais-cedo'){ UI.maisCedo=UI.maisCedo===diaLocal()?null:diaLocal(); renderMain(); }
+    else if(a==='dia-completo'){ UI.diaCompleto=UI.diaCompleto===diaLocal()?null:diaLocal(); renderMain(); }
+    else if(a==='agora-dia') $('.agora-dia')?.scrollIntoView({block:'center'});
+    else if(a==='nova-tarefa') abrirEditorTarefa();
+    else if(a==='concluidas'){ UI.verConcluidas=t.getAttribute('aria-expanded')!=='true'; renderMain(); }
     else if(a==='pal') abrirPal();
     else if(a==='pal-pessoas') abrirPal('pessoas');
     else if(a==='slack'){ send({action:'abrir_slack'}); toast('Abrindo o Slack…'); setTimeout(()=>send({action:'checar'}),4000); }
@@ -203,27 +224,23 @@ document.addEventListener('click', e=>{
     else if(a==='atu-padrao'){ send({action:'atualizacao_pasta_padrao'}); }
     else if(a==='boas-vindas') abrirBoasVindas();
     else if(a==='esconder-passos'){ UI.passosEscondidos=true; localStorage.setItem('fio.passos','0'); renderMain(); }
-    else if(a==='painel'){ UI.painel=!UI.painel; localStorage.setItem('fio.painel',UI.painel?'1':'0'); renderTop(); renderRight(); }
+    else if(a==='painel') alternarPainel();
+    else if(a==='limpar-fila'){ UI.buscaFila=''; selecionar('lista:agora'); }
+    else if(a==='mais-pessoas'){ UI.limPessoas=(UI.limPessoas||60)+60; renderMain(); }
     else if(a==='fechar-thread') fecharThread();
     else if(a==='perguntar') perguntar(($('#askin')||{}).value);
-    else if(a==='adiar-tudo'){
-      const am=new Date(); am.setDate(am.getDate()+1); am.setHours(9,0,0,0); const ate=am.getTime()/1000;
-      const alvos=[...precisaItens().map(i=>({key:i.key,titulo:i.de+' · '+i.onde,n:i.n||0})),
-        ...promessasItens().filter(p=>paraHoje(p.pi.grupo)).map(p=>({key:p.key,titulo:'Promessa: '+p.texto,n:0})),
-        ...tarefasAbertas().filter(t=>paraHoje(t.pi.grupo)).map(t=>({key:t.key,titulo:t.texto,n:0}))];
-      D.adiados=D.adiados||{};
-      for(const x of alvos){ send({action:'adiar',key:x.key,ate,titulo:x.titulo,n:x.n}); D.adiados[x.key]={ate,titulo:x.titulo,n:x.n}; }
-      toast(alvos.length+' ite'+(alvos.length===1?'m adiado':'ns adiados')+' para amanhã às 9:00'); render(D);
-    }
+    else if(a==='adiar-tudo') adiarParaAmanha();
     return;
   }
   if(t.id==='team'){ selecionar(UI.sel==='ajustes'?null:'ajustes'); return; }
   if(ds.sel!==undefined){ selecionar(ds.sel||null); return; }
   if(ds.abrir){ if(t.classList.contains('bres')) limparFiltro(); abrirChat(ds.abrir, {thread:ds.thread||null, msg:ds.msg||null}); return; }
-  if(ds.sec){ UI.fechadas[ds.sec]=!UI.fechadas[ds.sec]; localStorage.setItem('fio.fechadas', JSON.stringify(UI.fechadas)); renderSide(); return; }
+  if(ds.sec){ alternarSecao(t); return; }
   if(ds.todas){ UI.todas[ds.todas]=true; renderSide(); if(ds.todas.startsWith('feitas:')) renderRight(); return; }
-  if(ds.pessoa!==undefined){ UI.pessoa = UI.pessoa===ds.pessoa ? null : ds.pessoa; renderMain(); return; }
+  if(ds.irItem){ irItem(ds.irItem); return; }
+  if(ds.descartar){ descartarRascunho(ds.descartar); return; }
   if(ds.desadiar){ desadiar(ds.desadiar); return; }
+  if(ds.readiar){ const i=adiadosTodos().find(x=>x.key===ds.readiar); if(i) menuAdiar(t,i); return; }
   if(ds.desfazer){ desfazer(ds.desfazer); return; }
   if(ds.seguir){ seguirConversa(ds.seguir); return; }
   if(ds.seguirFrente){ const [ch, th]=ds.seguirFrente.split('|'); const r=conversa(ch);
@@ -234,11 +251,12 @@ document.addEventListener('click', e=>{
     D.favoritos=sim?(D.favoritos||[]).concat([ds.fav]):(D.favoritos||[]).filter(x=>x!==ds.fav);
     toast(sim?'Fixado nos favoritos':'Tirado dos favoritos'); renderSide(); if(chatAberto()) pintarCabecalho(chatAberto()); renderRight(); return; }
   if(ds.noslack){ send({action:'abrir_conversa', channel:ds.noslack}); return; }
-  if(ds.rtab){ UI.rtab=ds.rtab; localStorage.setItem('fio.rtab',ds.rtab); if(!UI.painel){ UI.painel=true; localStorage.setItem('fio.painel','1'); renderTop(); } renderRight(); return; }
+  if(ds.rtab){ mostrarPainel(ds.rtab); renderTop(); if(!UI.sel) renderMain(); renderRight(); return; }
   // mensagens
   if(ds.mact){
     const alvo=acharMsg(t); if(!alvo) return;
-    if(ds.mact==='reagir') abrirEmojis(t, {tipo:'reagir', alvo});
+    if(ds.mact==='tarefa') tarefaDoChat(alvo);
+    else if(ds.mact==='reagir') abrirEmojis(t, {tipo:'reagir', alvo});
     else if(ds.mact==='thread') abrirThread(alvo.ch, alvo.m.ts);
     else if(ds.mact==='copiar'){ send({action:'copiar', texto:decodeEnt(textoEditavel(alvo.m.text).texto)}); toast('Texto copiado'); }
     else if(ds.mact==='mais') menuMensagem(alvo, t);
@@ -264,19 +282,22 @@ document.addEventListener('click', e=>{
     return;
   }
   if(ds.claude){ const o=ds.onde||'main';
+    if(o==='thread' && UI.thread && UI.rtab!=='thread'){
+      mostrarPainel('thread'); renderTop(); renderRight();
+    }
     if(ds.claude==='ajustar') menuAjustar(t, o); else claudeEscrever(o, null); return; }
   if(ds.enviar){ enviar(ds.enviar); return; }
   if(ds.rmanx){ const c=UI.comp[ds.onde]; if(c){ const a=c.arquivos.find(x=>x.id===ds.rmanx); if(a&&a.url) URL.revokeObjectURL(a.url);
-    c.arquivos=c.arquivos.filter(x=>x.id!==ds.rmanx); pintarAnexos(ds.onde); pintarComposer(ds.onde); } return; }
+    c.arquivos=c.arquivos.filter(x=>x.id!==ds.rmanx); pintarAnexos(ds.onde); pintarComposer(ds.onde); renderSide(); } return; }
   // aviso "fulano espera sua resposta" no topo do chat
   if(ds.av){
     const i=UI.avisoItem; if(!i) return;
     if(ds.av==='escrever'){
-      if(i.alvo.thread){ abrirThread(i.alvo.channel, i.alvo.thread); setTimeout(()=>claudeEscrever('thread', null), 60); }
+      if(i.alvo.thread){ abrirThread(i.alvo.channel, i.alvo.thread); claudeEscrever('thread', null); }
       else claudeEscrever('main', null);
     }
     else if(ds.av==='resolvido') resolver(i.ok||i.key, i.de+' · '+i.onde);
-    else if(ds.av==='adiar') menuAdiar(t, {key:i.key, titulo:i.de+' · '+i.onde, n:i.n||0});
+    else if(ds.av==='adiar') menuAdiar(t,{...i,tituloAdiar:i.de+' · '+i.onde});
     return;
   }
   // painel do Claude
@@ -315,7 +336,7 @@ document.addEventListener('click', e=>{
     return;
   }
   if(ds.analisar){ send({action:'analisar_agora', chave:ds.analisar}); D.ocupado=D.ocupado||{}; D.ocupado[ds.analisar]='lendo'; renderRight(); renderSide(); return; }
-  if(ds.resumir){ const k=chaveRasc(ds.resumir,null); delete RESUMO[k]; send({action:'resumir_chat', channel:ds.resumir}); D.ocupado=D.ocupado||{}; D.ocupado[k]='resumindo'; renderRight(); return; }
+  if(ds.resumir){ const k=chaveRasc(ds.resumir,ds.raiz); delete RESUMO[k]; send({action:'resumir_chat', channel:ds.resumir,thread_ts:ds.raiz||null}); D.ocupado=D.ocupado||{}; D.ocupado[k]='resumindo'; renderRight(); return; }
   // estilo
   if(ds.estilo==='aprender'){ send({action:'estilo_aprender'}); D.ocupado=D.ocupado||{}; D.ocupado.__estilo='começando'; if(UI.sel==='estilo') renderEstilo($('#main'),true); renderTop(); pintarBV(); return; }
   if(ds.estilo==='esquecer'){
@@ -328,12 +349,13 @@ document.addEventListener('click', e=>{
     if(ds.cfg==='modo_lider'){
       renderSide(); renderRight();
       if(on){ if(!ESC.usuarios.length && !ESC.pedido){ ESC.pedido=true; send({action:'escrita'}); }
-        toast(equipe().length?'Modo líder ligado: a sua equipe está na lateral':'Modo líder ligado. Arraste pessoas para “Minha equipe”, na lateral',
+        toast(equipe().length?'Sua equipe está em Pessoas':'Modo líder ligado. Arraste os nomes para “Pessoas”, na lateral',
           equipe().length?[]:[{t:'Escolher pessoas', fn:()=>abrirPal('pessoas')}]); }
     }
     return; }
   if(ds.texto){ D.config.texto=ds.texto; send({action:'config', mudancas:{texto:ds.texto}}); renderTop(); renderAjustes($('#main')); return; }
-  if(ds.exp){ const v=ds.exp.split(',').map(Number); D.config.expediente=v; send({action:'config', mudancas:{expediente:v}}); renderAjustes($('#main')); return; }
+  if(ds.tema){ ajustarPreferencias({aparencia:ds.tema}); return; }
+  if(ds.exp){ ajustarPreferencias({expediente:ds.exp==='dia'?null:(limitesDia().personalizado?cfg().expediente:[9,18])}); return; }
   // links
   if(ds.thread){ const ch=chatAberto(); if(ch) abrirThread(ch, ds.thread); return; }
   if(ds.canal){ abrirChat(ds.canal); return; }
@@ -353,7 +375,7 @@ $('#lb').addEventListener('mousedown', e=>{ if(e.target.classList.contains('lbim
 // ======================================================================
 document.addEventListener('input', e=>{
   const t=e.target;
-  if(t.id==='q'){ UI.q=t.value.trim().toLowerCase(); t.parentNode.classList.toggle('tem', !!t.value); renderSide(); return; }
+  if(t.id==='q'){ UI.maisBusca=false; UI.q=t.value.trim().toLowerCase(); t.parentNode.classList.toggle('tem', !!t.value); renderSide(); return; }
   if(t.id==='pq'){ UI.palIdx=0; renderPal(); return; }
   if(t.id==='emo-q'){ pintarEmojis(t.value); return; }
   if(t.id==='guia'){
@@ -372,6 +394,7 @@ document.addEventListener('change', e=>{
 });
 document.addEventListener('keydown', e=>{
   const t=e.target;
+  if(editorTarefa.open||dialogoRetorno.open) return;
   // sugestões de @menção abertas
   const men=$('#men');
   if(men.classList.contains('on') && t.classList && t.classList.contains('resp')){
@@ -383,23 +406,18 @@ document.addEventListener('keydown', e=>{
     if(its.length && (e.key==='Enter'||e.key==='Tab')){ const c=$('#men .it.cur')||its[0]; escolherMencao(c.dataset.onde, c.dataset.mencao, c.dataset.nome); e.preventDefault(); return; }
     if(e.key==='Escape'){ fecharPop('#men'); e.preventDefault(); return; }
   }
-  if(t.classList && t.classList.contains('resp') && e.key==='Enter' && !e.shiftKey && !e.isComposing){ enviar(t.dataset.onde); e.preventDefault(); return; }
   if(t.classList && t.classList.contains('edt')){
-    if(e.key==='Enter' && !e.shiftKey && !e.isComposing){ salvarEdicao(); e.preventDefault(); return; }
     if(e.key==='Escape'){ cancelarEdicao(); e.preventDefault(); return; }
   }
   if(t.id==='emo-q'){
-    if(e.key==='Enter'){ const b=$('#emo-g button'); if(b) escolherEmoji(b.dataset.emoji); e.preventDefault(); return; }
     if(e.key==='Escape'){ fecharPop('#emo'); e.preventDefault(); return; }
   }
   if($('#pal').classList.contains('on')){
     if(e.key==='Escape'){ fecharPal(); e.preventDefault(); }
     else if(e.key==='ArrowDown'){ UI.palIdx++; renderPal(); e.preventDefault(); }
     else if(e.key==='ArrowUp'){ UI.palIdx=Math.max(0,UI.palIdx-1); renderPal(); e.preventDefault(); }
-    else if(e.key==='Enter'){ escolherPal(UI.palIdx); e.preventDefault(); }
     return;
   }
-  if(t.id==='askin' && e.key==='Enter'){ perguntar(t.value); e.preventDefault(); return; }
   if(e.key==='Escape'){
     if($('#menu').classList.contains('on')) return fecharPop('#menu');
     if($('#emo').classList.contains('on')) return fecharPop('#emo');
@@ -414,7 +432,8 @@ document.addEventListener('keydown', e=>{
 // ======================================================================
 let arrastoN=0;
 function ondeSoltar(e){
-  if(UI.thread && UI.rtab==='thread' && UI.painel && e.target.closest && e.target.closest('#right')) return 'thread';
+  if(editorTarefa.open) return null;
+  if(UI.thread && UI.rtab==='thread' && painelVisivel() && e.target.closest && e.target.closest('#right')) return 'thread';
   return chatAberto() ? 'main' : (UI.thread && UI.rtab==='thread' ? 'thread' : null);
 }
 // arquivos de fora; arrastar uma pessoa dentro do Fio (equipe.js) não conta
@@ -445,12 +464,44 @@ document.addEventListener('paste', e=>{
 $('#btn-follow').onclick=abrirPal;
 $('#btn-estilo').onclick=()=>selecionar(UI.sel==='estilo'?null:'estilo');
 $('#btn-ajustes').onclick=()=>selecionar(UI.sel==='ajustes'?null:'ajustes');
-$('#btn-painel').onclick=()=>{ UI.painel=!UI.painel; localStorage.setItem('fio.painel',UI.painel?'1':'0'); renderTop(); renderRight(); };
+function ajustarPainel(){
+  if(!D) return;
+  renderTop();
+  if(naFila(UI.sel) && !painelVisivel()) UI.expandido=UI.itemAgora;
+  if(!UI.sel || naFila(UI.sel) || UI.sel.startsWith('p:')) renderMain();
+  renderRight(); conferirLeitura();
+}
+function alternarPainel(){
+  if(compacta()) UI.painelCompacto=!UI.painelCompacto;
+  else {
+    UI.painel=!UI.painel;
+    UI.painelCompacto=UI.painel && !!UI.thread;
+    localStorage.setItem('fio.painel',UI.painel?'1':'0');
+  }
+  ajustarPainel();
+}
+$('#btn-painel').onclick=alternarPainel;
+window.addEventListener('resize',()=>{
+  if(D && $('#app').classList.contains('sem-painel')===!!painelVisivel()) ajustarPainel();
+  else if(D) renderTop();
+});
+document.addEventListener('input',e=>{
+  if(e.target.id==='busca-fila'){
+    UI.buscaFila=e.target.value; UI.verConcluidas=null;
+    renderMain(); renderRight();
+  } else if(e.target.id==='busca-pessoas'){
+    UI.buscaPessoas=e.target.value; UI.limPessoas=60; renderMain();
+  } else return;
+  const el=$('#main .home'); if(el) el.scrollTop=0;
+});
 $('#btn-refresh').onclick=()=>{ send({action:'refresh'}); send({action:'recentes'}); const ch=chatAberto(); if(ch) send({action:'abrir_chat', channel:ch}); toast('Lendo o Slack agora'); };
 $('#brand').innerHTML=LOGO+'<span>Fio</span>';
 $('#btn-ajustes').innerHTML=ICON.gear;
 setInterval(()=>{ if(!D) return; renderStatus(); renderSide(); renderTop();
-  if(!UI.sel || UI.sel.startsWith('lista:') || UI.sel.startsWith('p:') || UI.sel==='dia') if(!$('#menu').classList.contains('on')) renderMain(); }, 30000);
+  if(!$('#menu').classList.contains('on') && (!UI.sel || UI.sel.startsWith('lista:') || UI.sel.startsWith('p:') || ['dia','pessoas'].includes(UI.sel))){
+    renderMain(); renderRight();
+  }
+}, 30000);
 send({action:'pronto'});
 
 // os botões do lado do mouse também voltam e avançam

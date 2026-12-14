@@ -54,7 +54,7 @@ function reuniaoAgora(uid){
 function fimReuniao(r){ return r.fim_iso ? new Date(r.fim_iso).getTime()/1000 : new Date(r.inicio_iso).getTime()/1000+1800; }
 // o que a varredura achou dela, sem o que você já marcou como feito/resolvido
 function varreduraDe(uid){
-  const d=dadosDe(uid)||{};
+  const d=liderOn() && naEquipe(uid)?dadosDe(uid)||{}:{};
   const proms=(d.promessas||[]).filter(p=>!feito(p.key));
   const esperam=(d.esperam||[]).filter(x=>!feito(x.key) && !feito(okKey(x))).sort((a,b)=>Number(a.desde)-Number(b.desde));
   const espera=(d.espera||[]).filter(x=>!feito(x.key) && !feito('ok:'+x.key+':'+x.ts)).sort((a,b)=>Number(a.ts)-Number(b.ts));
@@ -84,7 +84,7 @@ function addEquipe(p){
   D.equipe=equipe().concat([{id:p.id, nome, avatar:p.avatar||null}]);
   UI.fechadas.equipe=false;
   toast(nome+' entrou na sua equipe', [{t:'Ver', fn:()=>selecionar('p:'+p.id)}]);
-  renderSide(); if(!UI.sel || UI.sel==='ajustes' || UI.sel==='p:'+p.id) renderMain();
+  renderSide(); if(UI.sel==='pessoas' || UI.sel==='ajustes' || UI.sel==='p:'+p.id) renderMain();
   if($('#pal').classList.contains('on')) renderPal();
 }
 function tirarEquipe(uid){
@@ -93,7 +93,7 @@ function tirarEquipe(uid){
   D.equipe=equipe().filter(x=>x.id!==uid);
   const nome=p.nome;
   toast(nome+' saiu da sua equipe no Fio', [{t:'Desfazer', fn:()=>addEquipe(p)}]);
-  if(UI.sel==='p:'+uid) selecionar(null); else render(D);
+  if(UI.sel==='p:'+uid) selecionar('pessoas'); else render(D);
 }
 function abrirDM(uid){
   const r=dmDe(uid), nome=infoPessoa(uid).nome;
@@ -115,43 +115,77 @@ function abriuDM(r){
   else toast('Não consegui abrir a conversa com '+nome+': '+(r.error||'erro'));
 }
 
-// ---------- lateral: "Minha equipe" (também é onde se soltam as pessoas) ----------
-function itemPessoa(p){
-  const i=infoPessoa(p.id), st=statusPessoa(p.id), sel=UI.sel==='p:'+p.id?' sel':'';
-  const av=i.avatar||p.avatar;
-  const ci=av ? `<span class="ci"><img src="${esc(av)}" alt="" draggable="false" onerror="this.parentNode.textContent='${esc(iniciais(i.nome))}'"></span>` : `<span class="ci">${esc(iniciais(i.nome))}</span>`;
-  return `<div class="conv pes${sel}" data-sel="p:${esc(p.id)}" title="${esc(i.nome)}${i.cargo?' · '+esc(i.cargo):''}" ${attrPessoa(p.id,i.nome,av)}>${ci}<span class="nm">${esc(i.nome)}</span>${estHTML(st)}</div>`;
+// A página Pessoas usa os contatos e as pendências que já chegaram na janela.
+// O acompanhamento ampliado de canais continua restrito ao modo líder.
+function pessoasDaFila(fila){
+  const pessoas=new Map(), nomes=new Map(), diretas=new Map();
+  function incluir(id,nome,av){
+    if(!id||id===meId()||pessoas.has(id)) return;
+    nome=String(nome||id).replace(/^@/,'');
+    const n=semAcento(nome);
+    nomes.set(n,nomes.has(n)?null:id);
+    pessoas.set(id,{id,nome,avatar:av,minhas:[],dela:[],entregas:[],membro:liderOn()&&naEquipe(id)});
+  }
+  if(liderOn()) for(const p of equipe()) incluir(p.id,p.nome,p.avatar);
+  for(const u of ESC.usuarios) incluir(u.id,u.nome,u.avatar);
+  for(const r of D.recentes||[]) if(r.tipo==='dm' && r.user){
+    incluir(r.user,r.label,r.avatar); diretas.set(r.id,r.user);
+    const p=pessoas.get(r.user); if(p) p.recente=Number(r.latest||0);
+  }
+  for(const {c,t} of tarefasCaderno()){
+    if(!t.dono_id||!tarefaAberta(c.k,t)||t.tipo==='pedi') continue;
+    incluir(t.dono_id,t.dono);
+    pessoas.get(t.dono_id)?.entregas.push(t);
+  }
+  for(const i of fila){
+    const uid=i.quem_id||i.x?.de_id||i.o?.uid||diretas.get(i.alvo.channel)||nomes.get(semAcento(i.quem).replace(/^@/,''))||
+      (i.tipo!=='outros' && nomes.get(semAcento(i.o?.de).replace(/^@/,'')));
+    if(!uid) continue;
+    incluir(uid,i.quem,i.avatar);
+    const p=pessoas.get(uid);
+    if(p) (i.tipo==='outros'?p.dela:p.minhas).push(i);
+  }
+  return pessoas;
 }
-function secaoEquipe(){
-  if(!liderOn()) return '';
-  const eq=equipe().filter(p=>casa(p.nome));
-  if(UI.q && !eq.length) return '';
-  const add=`<button class="add" data-act="pal-pessoas" title="Escolher quem faz parte da sua equipe">${ICON.plus}</button>`;
-  const corpo = eq.length ? eq.map(itemPessoa).join('')
-    : `<div class="side-empty">Arraste uma pessoa para cá ou clique no <b>+</b>. Dá para arrastar o nome de quem escreveu uma mensagem ou uma conversa da lateral.</div>`;
-  return `<div class="zona${UI.zona?' sobre':''}" data-zona="equipe">`+secao('equipe','Minha equipe', eq.length||null, corpo, add, ICON.users)+
-    `<div class="zona-dica">${ICON.plus}<span>Solte para pôr na equipe</span></div></div>`;
+function renderPessoas(M){
+  const todas=[...pessoasDaFila(filaAgora()).values()];
+  const lista=todas.filter(p=>combinarBusca(UI.buscaPessoas,p.nome));
+  for(const p of lista){
+    const v=p.membro?varreduraDe(p.id):null;
+    p.n=p.minhas.length+p.dela.length+p.entregas.length;
+    p.extra=v && (v.espera.length||v.esperam.length||v.proms.length);
+    p.atraso=[...p.minhas,...p.dela,...p.entregas].some(i=>prazoInfo(i.prazo).cls==='late');
+  }
+  lista.sort((a,b)=>Number(b.atraso)-Number(a.atraso)||b.n-a.n||(b.recente||0)-(a.recente||0)||a.nome.localeCompare(b.nome));
+  let h=`<div class="home pessoas"><div class="titulo-fila"><h2>Pessoas</h2><span class="muted">${lista.length}</span>
+    ${campoFiltro('busca-pessoas','Buscar por nome',UI.buscaPessoas)}
+    ${liderOn()?`<button class="btn sm" data-act="pal-pessoas">${ICON.plus} Minha equipe</button>`:''}</div>${avisoConexao()}`;
+  const linha=p=>{
+    const resumo=[p.minhas.length?p.minhas.length+' com você':'',p.dela.length?p.dela.length+' aguardando retorno':'',
+      p.entregas.length?p.entregas.length+(p.entregas.length===1?' entrega':' entregas'):'',p.extra?'pendências da equipe':''].filter(Boolean);
+    return `<button class="contato" data-sel="p:${esc(p.id)}" ${attrPessoa(p.id,p.nome,p.avatar)}>${avatar(p.avatar,p.nome)}
+      <span><b>${esc(p.nome)}</b><small>${esc(resumo.join(' · ')||(p.recente?'Última conversa '+haQuanto(p.recente):'Sem pendências registradas'))}</small></span>
+      ${p.membro?estHTML(statusPessoa(p.id)):p.atraso?'<span class="err">Prazo vencido</span>':''}</button>`;
+  };
+  const grupo=(titulo,ps)=>{
+    if(!ps.length) return '';
+    return `<div class="rotulo-fio">${titulo} <span>${ps.length}</span></div>${ps.slice(0,UI.limPessoas||60).map(linha).join('')}`+
+      (ps.length>(UI.limPessoas||60)?'<button class="btn ghost" data-act="mais-pessoas">Mostrar mais</button>':'');
+  };
+  h+=grupo('Minha equipe',lista.filter(p=>p.membro))+grupo('Em aberto',lista.filter(p=>!p.membro&&p.n))+
+     grupo('Outros contatos',lista.filter(p=>!p.membro&&!p.n));
+  if(!lista.length) h+=`<p class="muted">${UI.buscaPessoas?'Ninguém com esse nome.':'Seus contatos aparecem quando o Slack estiver conectado.'}</p>`;
+  atualizarCentro(M,h+'</div>','busca-pessoas');
+}
+function painelPessoa(uid){
+  const p=pessoasDaFila(filaAgora()).get(uid);
+  const bloco=(titulo,itens)=>`<div class="rs"><h3>${titulo}</h3>${itens?.map(linkFila).join('')||'<p class="muted">Nada em aberto.</p>'}</div>`;
+  const rs=liderOn() && naEquipe(uid) && dadosDe(uid)?.resumo;
+  const feitas=tarefasCaderno().filter(({c,t})=>t.dono_id===uid && (t.feita_em||D.feitos?.[chaveTar(c.k,t)])>=agora()-7*86400);
+  return bloco('Com você',p?.minhas)+bloco('Você aguarda',p?.dela)+`<div class="rs"><h3>Últimos 7 dias</h3>
+    ${rs?.texto?resumoHTML(rs.texto):feitas.map(({c,t})=>`<button class="atalho-fila" ${attrAlvo(alvoOrigem(c,t.prova||t.origem))}><span class="ok">${ICON.check}</span><span>${esc(t.texto)}</span></button>`).join('')||'<p class="muted">Nenhuma entrega concluída registrada.</p>'}</div>`;
 }
 
-// ---------- início: "Sua equipe" ----------
-function blocoEquipeInicio(){
-  if(!liderOn() || !equipe().length) return '';
-  const linhas=equipe().map((p,ord)=>({p, ord, st:statusPessoa(p.id)})).sort((a,b)=>b.st.peso-a.st.peso || a.ord-b.ord);
-  return `<div class="sec-t">Sua equipe <span class="n">${linhas.length}</span></div>`+linhas.map(({p,st})=>{
-    const i=infoPessoa(p.id), ent=entregasDe(p.id), d=dadosDe(p.id)||{};
-    const partes=[];
-    if(ent.length) partes.push(ent.length>1?ent.length+' entregas abertas':'1 entrega aberta');
-    const prox=ent.find(t=>t.prazo && t.pi.cls!=='late'); if(prox) partes.push('próxima: '+prox.pi.txt);
-    const esp=varreduraDe(p.id).esperam.length; if(esp) partes.push(esp>1?esp+' pedidos sem resposta':'1 pedido sem resposta');
-    if(!partes.length) partes.push(d.ultima&&d.ultima.ts ? 'última mensagem '+haQuanto(d.ultima.ts) : dadosDe(p.id) ? 'nada aberto' : 'o Fio está lendo os canais');
-    return `<div class="lin" data-sel="p:${esc(p.id)}">${avatar(i.avatar,i.nome)}<div class="tx"><div class="a"><b>${esc(i.nome)}</b>${i.cargo?` <span class="muted">· ${esc(i.cargo)}</span>`:''}</div>
-      <div class="b">${esc(partes.join(' · '))}</div></div><div class="w">${estHTML(st)}</div></div>`;
-  }).join('');
-}
-
-// ======================================================================
-// página da pessoa
-// ======================================================================
 // ======================================================================
 // frentes: tudo o que a pessoa tem numa mesma conversa, junto e com a etapa.
 // A entrega que o Claude anotou, a promessa que ela escreveu ("We can deliver
@@ -184,12 +218,12 @@ function frentesDe(uid){
   // 1) as entregas que o Claude anotou (abertas, e as feitas nos últimos 7 dias)
   for(const {c,t} of tarefasCaderno()){
     if(t.dono_id!==uid) continue;
-    const marcada=f[chaveTar(c.k,t)], feita=t.status==='feita' || !!marcada;
+    const marcada=f[chaveTar(c.k,t)] || (t.tipo==='pedi'&&f[chaveAg(c.k,t)]), feita=t.status==='feita' || !!marcada;
     const quando=t.status==='feita' ? Number(t.feita_em||0) : Number(marcada||0);
     if(feita && quando<desde) continue;
     const {ch, th}=ondeTarefa(c,t), g=fr(chaveFrente(ch,th), {channel:ch, thread:th});
     g.entregas.push({texto:t.texto, prazo:t.prazo, origem:t.origem, feita, quando, prova:t.prova, porVoce:feita&&t.status!=='feita',
-      bloqueante:t.bloqueante, keys:[chaveTar(c.k,t)], alvo:alvoOrigem(c,t.origem), alvoProva:t.prova?alvoOrigem(c,t.prova):null});
+      bloqueante:t.bloqueante, keys:[t.tipo==='pedi'?chaveAg(c.k,t):chaveTar(c.k,t)], alvo:alvoOrigem(c,t.origem), alvoProva:t.prova?alvoOrigem(c,t.prova):null});
   }
   // 2) o que ela prometeu com prazo (sem Claude): é a mesma entrega quando é da mesma conversa
   const {proms, esperam, espera}=varreduraDe(uid);
@@ -350,16 +384,15 @@ function resumoHTML(t){
   return `<div class="rsm">${h}</div>`;
 }
 function renderPessoa(M, uid){
-  if(!liderOn()){ UI.sel=null; guardar(); return renderInicio(M); }
   manterRolagem(M, ()=>{
   for(const k in ITENS) delete ITENS[k];
-  const i=infoPessoa(uid), d=dadosDe(uid), pn=primeiroNome(i.nome)||i.nome, membro=naEquipe(uid);
+  const i=infoPessoa(uid), d=liderOn()?dadosDe(uid):null, pn=primeiroNome(i.nome)||i.nome, membro=liderOn()&&naEquipe(uid);
   const oc=(D.ocupado||{})['p:'+uid];
   const pres = i.presenca==='active' ? '<span class="ok">● online</span>' : i.presenca==='away' ? 'ausente' : '';
-  const sub=[i.cargo?esc(i.cargo):'', pres].filter(Boolean).join(' · ') || (membro?'na sua equipe':'fora da sua equipe');
+  const sub=[i.cargo?esc(i.cargo):'', pres].filter(Boolean).join(' · ') || (membro?'na sua equipe':'Contato do Slack');
   let x=`<div class="head">${avatar(i.avatar,i.nome,'lg')}<div class="tx"><h1>${esc(i.nome)}</h1><div class="sub">${sub}</div></div><div class="acts">
       <button class="btn sm" data-dm="${esc(uid)}" title="Abrir a conversa direta com ${esc(pn)}">${ICON.thread} Mensagem direta</button>
-      ${oc==='resumindo'?`<button class="btn sm" disabled><span class="spin"></span> Resumindo</button>`
+      ${!membro?'':oc==='resumindo'?`<button class="btn sm" disabled><span class="spin"></span> Resumindo</button>`
         :`<button class="btn sm" data-resumo-pessoa="${esc(uid)}" title="O Claude lê a semana ${esc(daNome(pn))} nos canais que você vê e resume (usa a sua assinatura do Claude)">${ICON.spark} Resumo da semana</button>`}
     </div></div><div class="home pessoa">${avisoConexao()}`;
   // status do Slack: emoji, texto e até quando
@@ -367,9 +400,10 @@ function renderPessoa(M, uid){
     const em=i.emoji ? (emojiHTML(i.emoji.replace(/:/g,''))||'') : '';
     x+=`<div class="pst">${em}<span>${esc(i.status||'')}</span>${i.ate>agora()?`<span class="muted">até ${hhmm(i.ate)}</span>`:''}</div>`;
   }
-  const ra=reuniaoAgora(uid);
+  const ra=membro && reuniaoAgora(uid);
   if(ra && !(i.status && emReuniao(i))) x+=`<div class="pst">${ICON.cal}<span>Em reunião: ${esc(ra.titulo||'')}</span><span class="muted">até ${hhmm(fimReuniao(ra))}</span></div>`;
-  if(!d) x+=`<div class="busy-line"><span class="spin"></span>O Fio está lendo os canais em que vocês dois estão. Leva alguns minutos.</div>`;
+  if(!painelVisivel()) x+=painelPessoa(uid);
+  if(membro && !d) x+=`<div class="busy-line"><span class="spin"></span>O Fio está lendo os canais em que vocês dois estão. Leva alguns minutos.</div>`;
   // frentes: cada conversa com as entregas dela e a etapa de cada uma
   const frs=frentesDe(uid), abertas=frs.filter(g=>!g.feita);
   const nAbertas=abertas.reduce((n,g)=>n+Math.max(1, g.entregas.filter(e=>!e.feita).length), 0);
@@ -380,24 +414,26 @@ function renderPessoa(M, uid){
   const feitas=frs.filter(g=>g.feita);
   if(feitas.length) x+=`<div class="sec-t">Entregues nos últimos 7 dias <span class="n">${feitas.reduce((n,g)=>n+g.entregas.length,0)}</span></div>`+feitas.map(g=>frenteHTML(g, pn, pess)).join('');
   // agenda
-  const reun=(D.reunioes||[]).filter(r=>r.pessoa===uid).map(r=>({...r,t:new Date(r.inicio_iso||0).getTime()/1000})).sort((a,b)=>a.t-b.t);
-  x+=`<div class="sec-t">Hoje na agenda <span class="n">${reun.length||''}</span></div>`;
-  x+= reun.length ? reun.map(r=>{ const now=agora(), fim=r.fim_iso?new Date(r.fim_iso).getTime()/1000:r.t+1800;
-      const ja=r.t && now>=r.t && now<fim, passou=now>=fim;
-      return `<div class="meet${ja?' now':''}${passou?' past':''}"><span class="h">${esc(r.inicio||hhmm(r.t))}</span><span class="tx">${esc(r.titulo)}</span>${ja?'<span class="tag">agora</span>':''}</div>`; }).join('')
-    : `<div class="vazio">Nada na agenda ${esc(daNome(pn))} hoje. Para ver a agenda ${esc(daNome(pn))} aqui, adicione o calendário ${ehA(pn)?'dela':esc(daNome(pn))} no Thunderbird.</div>`;
-  // resumo da semana (Claude por clique)
-  const rs=d&&d.resumo;
-  if(oc==='resumindo') x+=`<div class="sec-t">Resumo da semana</div><div class="busy-line"><span class="spin"></span>O Claude está lendo a semana ${esc(daNome(pn))}…</div>`;
-  else if(rs && (rs.texto||rs.erro)) x+=`<div class="sec-t">Resumo da semana <span class="n">${rs.t?haQuanto(rs.t):''}</span></div>`+
-    (rs.erro?`<div class="vazio err">${esc(rs.erro)}</div>`:resumoHTML(rs.texto));
+  if(membro){
+    const reun=reunioesLocais().filter(r=>r.pessoa===uid);
+    x+=`<div class="sec-t">Hoje na agenda <span class="n">${reun.length||''}</span></div>`;
+    x+= reun.length ? reun.map(r=>{ const now=agora(), fim=r.fim_iso?new Date(r.fim_iso).getTime()/1000:r.t+1800;
+        const ja=r.t && now>=r.t && now<fim, passou=r.t && now>=fim;
+        return `<div class="meet${ja?' now':''}${passou?' past':''}"><span class="h">${esc(r.inicio||hhmm(r.t))}</span><span class="tx">${esc(r.titulo)}</span>${ja?'<span class="tag">agora</span>':''}</div>`; }).join('')
+      : `<div class="vazio">Nada na agenda ${esc(daNome(pn))} hoje. Para ver a agenda ${esc(daNome(pn))} aqui, adicione o calendário ${ehA(pn)?'dela':esc(daNome(pn))} no Thunderbird.</div>`;
+    // resumo da semana (Claude por clique)
+    const rs=d&&d.resumo;
+    if(oc==='resumindo') x+=`<div class="sec-t">Resumo da semana</div><div class="busy-line"><span class="spin"></span>O Claude está lendo a semana ${esc(daNome(pn))}…</div>`;
+    else if(rs && rs.erro) x+=`<div class="sec-t">Resumo da semana <span class="n">${rs.t?haQuanto(rs.t):''}</span></div>`+
+      `<div class="vazio err">${esc(rs.erro)}</div>`;
+  }
   // rodapé
   const u=d&&d.ultima;
-  const linhaUlt=[u&&u.ts?`Última mensagem ${haQuanto(u.ts)}${u.label?' em '+esc(label(u.label)):''}`:'', d&&d.msgs_hoje!=null?d.msgs_hoje+(d.msgs_hoje===1?' mensagem hoje':' mensagens hoje'):'',
+  const linhaUlt=[u&&u.ts?`Última mensagem ${haQuanto(u.ts)}${u.label?' em '+esc(label(u.label)):''}`:'', d&&d.msgs_hoje!=null&&d.atualizado>=hoje0()?d.msgs_hoje+(d.msgs_hoje===1?' mensagem hoje':' mensagens hoje'):'',
     d&&d.atualizado?'atualizado '+haQuanto(d.atualizado):''].filter(Boolean).join(' · ');
   x+=`<div class="pfim">${linhaUlt?`<div>${linhaUlt}</div>`:''}
     <div>O Fio só vê os canais e grupos em que você está. Conversas ${esc(daNome(pn))} com outras pessoas fora deles não aparecem aqui.</div>
-    <div class="row">${membro?(armado('tirar:'+uid)?`<button class="btn sm ghost" data-tirar="${esc(uid)}" style="color:var(--warn)">${ICON.x} Clique de novo para tirar</button>`
+    <div class="row">${!liderOn()?'':membro?(armado('tirar:'+uid)?`<button class="btn sm ghost" data-tirar="${esc(uid)}" style="color:var(--warn)">${ICON.x} Clique de novo para tirar</button>`
       :`<button class="btn sm ghost" data-tirar="${esc(uid)}" title="${esc(pn)} sai da sua equipe no Fio. Ninguém é avisado.">${ICON.x} Tirar da equipe</button>`)
       :`<button class="btn sm" data-pequipe="${esc(uid)}">${ICON.plus} Pôr na equipe</button>`}</div></div>`;
   M.innerHTML=x+'</div>';
@@ -405,7 +441,7 @@ function renderPessoa(M, uid){
 }
 
 // ======================================================================
-// arrastar pessoas para "Minha equipe"
+// arrastar nomes para Pessoas
 // ======================================================================
 const ARR = {p:null, t:0, adiado:{}};
 function zonaDe(e){ return e.target && e.target.closest ? e.target.closest('[data-zona="equipe"]') : null; }

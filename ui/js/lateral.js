@@ -2,6 +2,15 @@
 // ======================================================================
 // barra de cima
 // ======================================================================
+// Em janelas estreitas a conversa e o painel se alternam no mesmo espaço.
+// A preferência para janelas grandes permanece independente.
+function compacta(){ return innerWidth < (cfg().texto==='grande'?1120:1000); }
+function painelVisivel(){ return compacta()?!!chatAberto() && UI.painelCompacto:UI.painel; }
+function mostrarPainel(aba){
+  UI.rtab=aba;
+  UI.painelCompacto=true;
+  if(!compacta() && !UI.painel){ UI.painel=true; localStorage.setItem('fio.painel','1'); }
+}
 function renderTop(){
   $('#team').innerHTML = `<span class="dot ${D.slack_ok?'ok':'err'}"></span><span>${esc(D.teamName||'Slack')}</span><span class="muted">${D.slack_ok?'conectado':'desconectado'}</span>`;
   $('#team').title = D.slack_ok ? 'Slack conectado ao Fio' : 'O Slack não está conectado: clique para ver como resolver';
@@ -9,13 +18,18 @@ function renderTop(){
   $('#btn-estilo').innerHTML = (apr?'<span class="spin"></span>':ICON.pen)+' Seu jeito'+(apr||(est&&est.guia)?'':' <span class="dot warn" title="ainda não aprendido"></span>');
   $('#btn-estilo').classList.toggle('on', UI.sel==='estilo');
   $('#btn-ajustes').classList.toggle('on', UI.sel==='ajustes');
-  $('#btn-painel').classList.toggle('on', UI.painel);
+  const painel=painelVisivel(), compacto=compacta();
+  $('#btn-painel').classList.toggle('on',painel);
+  $('#btn-painel').setAttribute('aria-expanded',String(painel));
+  $('#btn-painel').hidden=!chatAberto() && compacto;
+  $('#btn-painel').title=painel?(compacto?'Voltar à conversa':'Esconder painel'):'Mostrar painel';
   // Voltar e Avançar sempre no mesmo lugar; apagados quando não há para onde ir
   const bv=$('#btn-voltar'), ba=$('#btn-avancar'), ult=UI.hist[UI.hist.length-1], prox=UI.frente[UI.frente.length-1];
   if(!bv.innerHTML){ bv.innerHTML=ICON.voltar; ba.innerHTML=ICON.avancar; }
   bv.disabled=!ult; bv.title=ult?'Voltar para '+lugarNome(ult):'Voltar';
   ba.disabled=!prox; ba.title=prox?'Avançar para '+lugarNome(prox):'Avançar';
-  $('#app').classList.toggle('sem-painel', !UI.painel);
+  $('#app').classList.toggle('sem-painel',!painel);
+  $('#app').classList.toggle('so-painel',compacto && painel);
   // texto grande: zoom na página toda; a altura da janela é dividida pelo zoom para a barra de baixo não sair da tela
   const z = cfg().texto==='grande' ? 1.12 : 1;
   document.body.style.zoom = z===1 ? '' : String(z);
@@ -25,7 +39,54 @@ function renderTop(){
 // ======================================================================
 // lateral: atalhos do Fio + as seções do seu Slack
 // ======================================================================
-function casa(txt){ return !UI.q || String(txt||'').toLowerCase().includes(UI.q); }
+function casa(txt){ return !UI.q || combinarBusca(UI.q,txt); }
+// A consulta no Slack é uma ação separada. Digitar só filtra o que já está no Fio.
+function buscarNoFio(fila){
+  const q=UI.q, resultados=[];
+  function incluir(titulo,meta,atributos){
+    resultados.push({titulo,meta,atributos,direto:casa(titulo)});
+  }
+  if(q.length>=2){
+    for(const i of fila) if(correspondeItem(i,q)){
+      incluir(i.tituloFila||i.texto,[FILTROS[i.tipo],i.quem||i.onde,i.rotulo].filter(Boolean).join(' · '),`data-ir-item="${esc(i.key)}"`);
+    }
+    for(const i of adiadosTodos()) if(correspondeItem(i,q)){
+      incluir(i.tituloFila||i.texto,'Adiado · '+voltaQuando(i.retorno),`data-act="achar-adiado" data-key="${esc(i.key)}"`);
+    }
+    for(const i of listaRascunhos()) if(casa(i.nome+' '+i.texto)){
+      incluir(i.texto||'Anexo','Rascunho · '+(i.thread?'Thread em ':'')+i.nome,attrAlvo(i));
+    }
+    for(const x of listaAgendadas()){
+      const nome=nomeConversa(x.channel), texto=textoPlano(x.text);
+      if(casa(nome+' '+texto)) incluir(texto,'Agendada · '+nome+' · '+quandoFuturo(+x.post_at),attrAlvo({channel:x.channel,thread:x.thread_ts}));
+    }
+    for(const t of tarefasConcluidas(q)){
+      incluir(t.texto,'Concluída · '+quandoCurto(D.feitos[t.key]),`data-act="achar-concluida" data-key="${esc(t.key)}"`);
+    }
+  }
+  resultados.sort((a,b)=>Number(b.direto)-Number(a.direto));
+  const linhas=resultados.slice(0,UI.maisBusca?undefined:6).map(({titulo,meta,atributos})=>
+    `<button class="achado" ${atributos} title="${esc(titulo+' · '+meta)}"><span>${esc(titulo)}</span><small>${esc(meta)}</small></button>`).join('');
+  const local=linhas?`<div class="rotulo-fio">No Fio <span>${resultados.length}</span></div>${linhas}
+    ${resultados.length>6?`<button class="btn ghost sm" data-act="mais-busca" aria-expanded="${!!UI.maisBusca}">${UI.maisBusca?'Mostrar menos':'Ver todos os resultados'}</button>`:''}`:'';
+  const slack=D.slack_ok?`<button class="conv busca" data-x="buscar-q" title="Buscar nas mensagens do Slack"><span class="ci">${ICON.search}</span><span class="nm">Buscar no Slack · <b>${esc($('#q').value.trim())}</b></span></button>`:
+    '<div class="side-empty">Slack desconectado. A busca local continua disponível.</div>';
+  return {html:local+slack,quantidade:resultados.length};
+}
+function irAoResultado(tipo,key){
+  const q=UI.q;
+  limparFiltro();
+  const concluida=tipo==='achar-concluida';
+  if(concluida) selecionar('lista:tarefas',{buscaFila:q,verConcluidas:true});
+  else selecionar('lista:adiados');
+  const botao=$$(concluida?'.concluida-fila [data-desfazer]':'.linha-adiado [data-readiar]')
+    .find(el=>(el.dataset.desfazer||el.dataset.readiar)===key);
+  const linha=botao?.closest('.concluida-fila,.linha-adiado');
+  if(!linha){toast('O item mudou. Confira a lista atualizada.');return;}
+  linha.scrollIntoView({block:'nearest'});
+  linha.classList.add('achado-ativo');
+  setTimeout(()=>linha.classList.remove('achado-ativo'),2500);
+}
 function iconeConversa(r){
   if(r.tipo==='dm') return r.avatar ? `<span class="ci"><img src="${esc(r.avatar)}" alt="" draggable="false" onerror="this.parentNode.textContent='${esc(iniciais(r.label))}'"></span>` : `<span class="ci">${esc(iniciais(r.label))}</span>`;
   if(r.tipo==='grupo') return `<span class="ci">${ICON.users}</span>`;
@@ -39,96 +100,117 @@ function itemConversa(r, pend){
   const marcas = (seg?`<span class="marca" title="O Claude acompanha esta conversa">${ICON.spark}</span>`:'')+
     (pend?`<span class="tag" title="Alguém espera sua resposta aqui">●</span>`:'');
   const fim = r.mentions ? `<span class="badge">${r.mentions}</span>` : '';
-  // mensagem direta: dá para arrastar a pessoa para "Minha equipe" (modo líder)
+  // mensagem direta: dá para arrastar o nome para Pessoas (modo líder)
   const arr = r.tipo==='dm' && liderOn() ? attrPessoa(uidDaDM(r), nomeCurto(r), r.avatar) : '';
   return `<div class="conv${sel}${r.unread?' unread':''}" data-abrir="${esc(r.id)}" title="${esc(r.label)}" ${arr}>${iconeConversa(r)}<span class="nm">${esc(nomeCurto(r))}</span>${marcas}${fim}</div>`;
 }
-function itemSeguida(c){
-  const ch=c.channel||c.k.split(':')[0], th=c.thread_ts||null;
-  const sel = UI.sel==='c:'+ch && ((UI.thread&&UI.thread.ts)||null)===th && (th || !UI.thread) ? ' sel' : '';
-  const av=avatarConversa(c), a=c.analise, oc=(D.ocupado||{})[c.k];
-  let st;
-  if(oc) st=`<span class="state"><span class="spin"></span>${{lendo:'o Claude está lendo',escrevendo:'escrevendo',pensando:'pensando',enviando:'enviando'}[oc]||oc}</span>`;
-  else if(!a) st=c.ritmo&&c.ritmo.motivo==='parou'?'o Claude não conseguiu ler':c.analise_pendente?'novidades para o Claude ler':'aguardando o Claude';
-  else if(pendente(c)) st=`<span class="warn">● precisa de você</span> · ${esc(a.pergunta||a.resumo||'')}`;
-  else st=`<span class="ok">● em dia</span> · ${esc(a.resumo||'')}`;
-  const titulo=(a&&a.titulo)||c.titulo;
-  const ci = av.url ? `<span class="ci"><img src="${esc(av.url)}" alt=""></span>` : `<span class="ci">${av.tipo==='grupo'?ICON.users:av.tipo==='dm'?esc(iniciais(c.name)):ICON.hash}</span>`;
-  return `<div class="conv seg${sel}" data-abrir="${esc(ch)}" ${th?`data-thread="${esc(th)}"`:''}>${ci}
-    <div class="tx"><div class="t1">${esc(label(c.name).replace(/^#/,''))}${th||titulo?` <span class="muted" style="font-weight:500">› ${esc(titulo||'thread')}</span>`:''}</div><div class="t2">${st}</div></div></div>`;
+function itemSeguida(c, fila){
+  const {channel:ch,thread:th}=alvoSeg(c);
+  const sel=UI.sel==='c:'+ch && (UI.thread?.ts||null)===th;
+  const a=c.analise, oc=D.ocupado?.[c.k];
+  const itens=fila.filter(i=>i.c?.k===c.k);
+  const pedido=itens.find(i=>i.tipo==='precisa'), prazo=itens.find(i=>i.tipo!=='outros'&&i.pi.cls);
+  let cor='', estado;
+  if(oc) estado={lendo:'O Claude está lendo…',escrevendo:'Escrevendo…',pensando:'Pensando…',enviando:'Enviando…'}[oc]||oc;
+  else if(parou(c)){ estado='O Claude não conseguiu ler'; cor='err'; }
+  else if(prazo?.pi.cls==='late'){ estado='Atrasada · '+prazo.texto; cor='err'; }
+  else if(pedido){ estado='Precisa de você · '+pedido.texto; cor='warn'; }
+  else if(prazo){ estado=cap(prazo.rotulo)+' · '+prazo.texto; cor='warn'; }
+  else if(c.analise_pendente||c.ritmo?.n) estado='Novas mensagens para ler';
+  else if(!a) estado='Aguardando o Claude';
+  else { estado='Em dia'+(a.resumo?' · '+a.resumo:''); cor='ok'; }
+  const titulo=label(c.name)+(th?' › '+(a?.titulo||c.titulo||'thread'):'');
+  return `<div class="conv seg${sel?' sel':''}" data-seguida="${esc(c.k)}" ${attrAlvo({channel:ch,thread:th})} title="${esc(titulo+' · '+estado)}">
+    <span class="dot ${cor}"></span><div class="tx"><div class="t1">${esc(titulo)}</div><div class="t2">${esc(estado)}</div></div></div>`;
 }
-function navItem(sel, icone, txt, n, pill){
-  const on = (UI.sel||null)===sel ? ' sel' : '';
-  const fim = pill ? `<span class="pill${pill==='err'?' err':''}">${n}</span>` : (n?`<span class="n">${n}</span>`:'');
-  return `<div class="nav${on}" data-sel="${sel||''}">${icone}<span>${txt}</span>${fim}</div>`;
+function secao(id,titulo,conversas,corpo,padrao=true){
+  const fechada=!UI.q && (UI.fechadas[id]??padrao);
+  const novas=new Set(conversas.filter(r=>r.unread||r.mentions).map(r=>r.id)).size;
+  return `<button class="sec${fechada?' fechada':''}" data-sec="${esc(id)}" aria-expanded="${!fechada}">${ICON.chev}<span>${esc(titulo)}</span>
+    <span class="n${novas?' warn':''}">${novas?novas+(novas===1?' nova':' novas'):conversas.length}</span></button>
+    <div class="sec-corpo" ${fechada?'inert':''}><div>${corpo}</div></div>`;
 }
-function secao(id, titulo, n, corpo, extra='', emoji=''){
-  const fechada = !!UI.fechadas[id] && !UI.q;
-  return `<div class="sec${fechada?' fechada':''}" data-sec="${esc(id)}">${ICON.chev}${emoji?`<span class="emo">${emoji}</span>`:''}<span>${titulo}</span>${n!=null?`<span class="n">${n}</span>`:''}${extra}</div>`+(fechada?'':corpo);
+function alternarSecao(el){
+  const fechada=el.getAttribute('aria-expanded')==='true';
+  UI.fechadas[el.dataset.sec]=fechada;
+  localStorage.setItem('fio.fechadas',JSON.stringify(UI.fechadas));
+  el.classList.toggle('fechada',fechada);
+  el.setAttribute('aria-expanded',String(!fechada));
+  el.nextElementSibling.inert=fechada;
+  $('#list')._html=null;
 }
-function lista(id, itens, lim){
+function lista(id,itens,lim){
   if(UI.q || UI.todas[id] || itens.length<=lim) return itens.join('');
   return itens.slice(0,lim).join('')+`<div class="more" data-todas="${esc(id)}">Mostrar todas (${itens.length})</div>`;
 }
+function navegacao(fila){
+  const {minhas,atrasadas}=totaisFila(fila), adi=adiadosTodos();
+  const nav=(sel,icone,txt,ativa,fim='')=>`<button class="nav${ativa?' sel':''}" data-sel="${sel}" ${ativa?'aria-current="page"':''}>${icone}<span>${txt}</span>${fim}</button>`;
+  const ras=listaRascunhos().length, ags=listaAgendadas().length;
+  const pessoas=nav('pessoas',ICON.users,'Pessoas',UI.sel==='pessoas'||UI.sel?.startsWith('p:'));
+  return `<div class="rotulo-fio">Para você</div>${nav('',ICON.home,'Início',!UI.sel)}
+    ${nav('lista:agora',ICON.tasks,`Agora<small>${resumoFila(fila)}</small>`,naFila(UI.sel),
+      `<span class="n ${atrasadas?'err':''}" title="Pendências que dependem de você">${minhas.length}</span>`)}
+    ${liderOn()?`<div class="zona" data-zona="equipe">${pessoas}<div class="zona-dica">${ICON.plus} Solte para pôr na equipe</div></div>`:pessoas}
+    ${ras||ags||UI.sel==='lista:rascunhos'?nav('lista:rascunhos',ICON.pen,ras&&ags?'Rascunhos e agendadas':ags?'Agendadas':'Rascunhos',UI.sel==='lista:rascunhos',`<span class="n">${ras+ags}</span>`):''}
+    ${adi.length?nav('lista:adiados',ICON.clock,'Adiados',UI.sel==='lista:adiados',`<span class="n">${adi.length}</span>`):''}`;
+}
+function secoesSlack(fila){
+  const rec=D.recentes||[], porId=new Map(rec.map(r=>[r.id,r]));
+  const pend=new Set(fila.filter(i=>i.tipo==='precisa').map(i=>i.alvo.channel));
+  const linhas=(id,rs)=>lista(id,rs.map(r=>itemConversa(r,pend.has(r.id))),14);
+  const filtrar=rs=>rs.filter(r=>r && casa(r.label));
+  const novas=r=>!!(r.unread||r.mentions);
+  const ordenar=rs=>rs.sort((a,b)=>Number(novas(b))-Number(novas(a))||Number(b.latest||0)-Number(a.latest||0));
+  if(UI.q){
+    const todos=ordenar(filtrar(rec).filter(r=>!D.seguidas?.[r.id]));
+    return todos.length?'<div class="rotulo-fio">Conversas</div>'+linhas('busca',todos):'';
+  }
+  const fav=filtrar((D.favoritos||[]).map(id=>porId.get(id)));
+  const diretas=ordenar(rec.filter(r=>['dm','grupo'].includes(r.tipo)&&(r.latest||novas(r))));
+  const usadas=new Set(), projetos=[];
+  let grupos='';
+  for(const s of D.secoes||[]){
+    if(!['standard','stars'].includes(s.tipo)) continue;
+    const rs=filtrar((s.ids||[]).map(id=>porId.get(id)));
+    if(!rs.length) continue;
+    for(const r of rs) usadas.add(r.id);
+    projetos.push(...rs);
+    grupos+=secao(s.id,s.nome||'Com estrela',rs,linhas(s.id,rs),false);
+  }
+  const canais=ordenar(rec.filter(r=>['canal','privado'].includes(r.tipo)&&!usadas.has(r.id)));
+  projetos.push(...canais);
+  if(canais.length) grupos+=grupos?secao('canais','Outros canais',canais,linhas('canais',canais),false):linhas('canais',canais);
+  const vazio=t=>`<div class="side-empty">${esc(t)}</div>`;
+  return '<div class="rotulo-fio">Slack</div>'+
+    secao('favoritas','Favoritas',fav,linhas('favoritas',fav)||vazio('Clique na estrela de uma conversa para fixá-la aqui.'))+
+    secao('diretas','Diretas',diretas,linhas('diretas',diretas)||vazio('Nenhuma conversa direta recente.'))+
+    secao('projetos','Canais e projetos',projetos,grupos||vazio(D.slack_ok?'Nenhum canal disponível.':'Conecte o Slack para ver seus canais.'));
+}
+const ultimasSeguidas=new Map();
 function renderSide(){
   if(arrastando('side', [])) return;
-  const L=$('#list'); const st=L.scrollTop;
-  const prec=precisaItens(), proms=promessasItens(), outros=outrosItens(), tar=tarefasAbertas(), adi=adiadosTodos();
-  const quente=prec.some(i=>calor(i.desde,i.n)==='fervendo');
-  const pendCh=new Set(prec.map(i=>i.alvo.channel));
-  let h='';
-  if(!UI.q){
-    h+=navItem(null, ICON.home, 'Início');
-    h+=navItem('lista:precisa', ICON.flag, 'Precisa de você', prec.length, prec.length?(quente?'err':'warn'):'');
-    h+=navItem('lista:prometeu', ICON.diamond, 'Você prometeu', proms.length);
-    h+=navItem('lista:outros', ICON.hourglass, 'Esperando dos outros', outros.length);
-    h+=navItem('lista:tarefas', ICON.tasks, 'Tarefas', tar.length);
-    if(adi.length) h+=navItem('lista:adiados', ICON.clock, 'Adiados', adi.length);
-    h+='<div class="sep"></div>';
+  const L=$('#list'), st=L.scrollTop, fila=filaAgora();
+  const busca=UI.q?buscarNoFio(fila):null;
+  let h=busca?busca.html:navegacao(fila);
+  const segs=seguidas().sort((a,b)=>ultimaAtividade(b)-ultimaAtividade(a));
+  const visiveis=segs.filter(c=>casa([c.name,c.titulo,c.analise?.titulo].join(' ')));
+  if(visiveis.length||!UI.q) h+=`<div class="rotulo-fio seg-titulo">Conversas que o Claude lê<button class="tbtn icon" data-act="pal" title="Acompanhar conversa">${ICON.plus}</button></div>
+    ${visiveis.map(c=>itemSeguida(c,fila)).join('')||'<div class="side-empty">Escolha uma conversa no + para ver o resumo e as tarefas.</div>'}`;
+  const slack=secoesSlack(fila);
+  h+=slack;
+  if(busca && !slack && !visiveis.length && !busca.quantidade)
+    h+=`<div class="side-empty">${UI.q.length<2?'Digite mais uma letra para incluir as tarefas e os rascunhos.':'Nenhum resultado no Fio.'}</div>`;
+  if(L._html!==h){ L.innerHTML=h; L._html=h; L.scrollTop=L._busca===UI.q?st:0; L._busca=UI.q; }
+  // Compara o timestamp da mensagem, nunca a hora da sincronização.
+  for(const c of segs){
+    const m=c.mensagens?.at(-1), ts=Number(m?.ts||0), anterior=ultimasSeguidas.get(c.k);
+    if(anterior && ts>anterior && !m.eu){
+      const el=$$('[data-seguida]',L).find(n=>n.dataset.seguida===c.k);
+      if(el){ el.classList.remove('novidade'); void el.offsetWidth; el.classList.add('novidade'); }
+    }
+    if(ts) ultimasSeguidas.set(c.k,Math.max(ts,anterior||0));
   }
-  // buscando: primeiro, a busca em todas as mensagens
-  if(UI.q){ const qq=($('#q').value||'').trim();
-    h+=`<div class="conv busca${UI.sel==='busca'&&BUSCA.q===qq?' sel':''}" data-x="buscar-q" title="Procurar “${esc(qq)}” em todas as mensagens das suas conversas">${`<span class="ci">${ICON.search}</span>`}<span class="nm">Buscar nas mensagens: <b>“${esc(qq)}”</b></span></div><div class="sep"></div>`; }
-  const rec=D.recentes||[], porId={}; rec.forEach(r=>porId[r.id]=r);
-  // favoritos do Fio
-  const fav=(D.favoritos||[]).map(id=>porId[id]).filter(Boolean).filter(r=>casa(r.label));
-  if(fav.length) h+=secao('fav','Favoritos',null,fav.map(r=>itemConversa(r,pendCh.has(r.id))).join(''),'',`<span style="color:var(--warn)">★</span>`);
-  // modo líder: a sua equipe (e onde se soltam as pessoas arrastadas)
-  h+=secaoEquipe();
-  // acompanhando com o Claude
-  const segs=seguidas().sort((a,b)=>ultimaAtividade(b)-ultimaAtividade(a)).filter(c=>casa(c.name+' '+(c.titulo||'')+' '+((c.analise||{}).titulo||'')));
-  const addBtn=`<button class="add" data-act="pal" title="Escolher uma conversa para o Claude acompanhar">${ICON.plus}</button>`;
-  h+=secao('seg','Claude acompanha',segs.length||null,
-    segs.length ? segs.map(itemSeguida).join('') : (UI.q?'':`<div class="side-empty">O Claude resume, separa suas tarefas e avisa quando precisam de você. Clique no <b>+</b> ou em <b>✦ Acompanhar</b> numa conversa.</div>`),
-    addBtn, `<span style="color:var(--fg)">✦</span>`);
-  // as seções do seu Slack (na mesma ordem); sem elas, o padrão: canais e mensagens diretas
-  const usados=new Set();
-  const secs=(D.secoes||[]).filter(s=>['standard','stars','channels','direct_messages','slack_connect'].includes(s.tipo));
-  const blocos=[];
-  for(const s of secs){
-    if(s.tipo==='standard'||s.tipo==='stars'){
-      const it=s.ids.map(id=>porId[id]).filter(Boolean); it.forEach(r=>usados.add(r.id));
-      blocos.push({id:s.id, nome:s.nome||(s.tipo==='stars'?'Com estrela':'Seção'), emoji:s.emoji, itens:it, ordem:'fixa'});
-    } else blocos.push({id:s.id, tipo:s.tipo, nome:{channels:'Canais',direct_messages:'Mensagens diretas',slack_connect:'Conexões externas'}[s.tipo], emoji:null, itens:null});
-  }
-  if(!blocos.some(b=>b.tipo==='channels')) blocos.push({id:'canais', tipo:'channels', nome:'Canais', itens:null});
-  if(!blocos.some(b=>b.tipo==='direct_messages')) blocos.push({id:'dms', tipo:'direct_messages', nome:'Mensagens diretas', itens:null});
-  for(const b of blocos){
-    if(b.tipo==='channels') b.itens=rec.filter(r=>(r.tipo==='canal'||r.tipo==='privado') && !usados.has(r.id)).sort((x,y)=>String(x.label).localeCompare(String(y.label)));
-    if(b.tipo==='direct_messages') b.itens=rec.filter(r=>(r.tipo==='dm'||r.tipo==='grupo') && !usados.has(r.id) && r.latest).slice(0,60);
-    if(b.tipo==='slack_connect') b.itens=[];
-    const it=(b.itens||[]).filter(r=>casa(r.label));
-    if(!it.length && (UI.q || b.tipo==='slack_connect' || b.ordem==='fixa')) continue;
-    const emo = b.emoji ? (emojiHTML(b.emoji)||'') : '';
-    const naoLidas=it.filter(r=>r.unread).length;
-    // seções longas: não lidas primeiro (sem perder a ordem do Slack nas fixas)
-    const ord = b.tipo==='channels' ? [...it.filter(r=>r.unread||r.mentions), ...it.filter(r=>!(r.unread||r.mentions))] : it;
-    h+=secao(b.id, esc(b.nome), naoLidas?naoLidas+' novas':null,
-      ord.length ? lista(b.id, ord.map(r=>itemConversa(r,pendCh.has(r.id))), b.tipo==='direct_messages'?12:14)
-        : `<div class="side-empty">${D.slack_ok?'Carregando…':'Conecte o Slack para ver suas conversas.'}</div>`, '', emo);
-  }
-  if(UI.q && !/class="conv(?! busca)/.test(h)) h+=`<div class="side-empty">Nenhuma conversa com “${esc(UI.q)}” no nome. Clique acima para procurar nas mensagens.</div>`;
-  L.innerHTML=h; L.scrollTop=st;
 }
 
 // ======================================================================

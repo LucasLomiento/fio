@@ -3,6 +3,7 @@
 # (conversas de roteiro) e abre o Fio contra ele. Nada toca o Slack de verdade.
 #
 #   teste/rodar.sh            # abre a janela do Fio no seu monitor
+#   teste/rodar.sh --previa     # recarrega a janela ao mudar HTML/CSS/JS
 #   teste/rodar.sh --offscreen  # roda escondido num Xvfb e salva um print
 #
 # Ctrl+C encerra tudo.
@@ -18,7 +19,7 @@ trap limpar EXIT
 PIDS=""
 
 echo "== Slack de mentira em http://127.0.0.1:8781 =="
-python3 teste/fake-slack/server.py 8781 >"$SB/fake.log" 2>&1 & PIDS="$PIDS $!"
+python3 teste/fake-slack/server.py 8781 "${1:-}" >"$SB/fake.log" 2>&1 & PIDS="$PIDS $!"
 sleep 1
 echo "== Chromium (no lugar do Slack) na porta $PORT =="
 chromium --headless=new --no-sandbox --disable-gpu --remote-debugging-port=$PORT \
@@ -42,7 +43,11 @@ PY
 # Claude de mentira (respostas de roteiro, não gasta o limite do plano); CLAUDE_REAL=1 usa o de verdade
 [ "${CLAUDE_REAL:-0}" = 1 ] || export PATH="$AQUI/teste/claude-falso:$PATH"
 export FIO_SEM_AVISO=1 FIO_AGENDA_FALSA=1 FIO_SLACK_PORT=$PORT FIO_CADENCIA=6 XDG_DATA_HOME="$SB/data" FIO_APP_ID=io.writechoice.fio.teste
-if [ "$OFF" = 1 ]; then
+if [ "${1:-}" = "--previa" ]; then
+  export FIO_APP_ID=io.writechoice.fio.previa FIO_CLAUDE="$AQUI/teste/claude-falso/claude" FIO_DOWNLOADS="$SB/downloads"
+  export XDG_CACHE_HOME="$SB/cache" FIO_SIZE=1440x900
+  python3 -u teste/previa.py
+elif [ "$OFF" = 1 ]; then
   Xvfb :149 -screen 0 1280x820x24 -nolisten tcp >/dev/null 2>&1 & PIDS="$PIDS $!"
   sleep 1
   FIO_SIZE=1280x820 GDK_BACKEND=x11 DISPLAY=:149 env -u WAYLAND_DISPLAY python3 -m fio >"$SB/app.log" 2>&1 & PIDS="$PIDS $!"

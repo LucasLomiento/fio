@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Início como a linha do dia</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#050505}
+a{color:#d6d6d6}a:hover{color:#fff}
+button{font:inherit;color:inherit}
+@keyframes troca{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes troca2{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+</style>
+</helmet>
+<div style="width: 1280px; height: 900px; box-sizing: border-box; background: #0a0a0a; color: #f2f2f2; font-family: 'IBM Plex Sans', system-ui, sans-serif; font-size: 14px; padding: 36px 48px; display: flex; flex-direction: column; gap: 22px">
+  <div style="display: flex; align-items: baseline; gap: 16px">
+    <h1 style="margin: 0; font-size: 26px; font-weight: 600">Boa tarde, Lucas</h1>
+    <span style="color: #8a8a8a">sexta, 11 de dezembro</span>
+    <span style="margin-left: auto; font-family: 'IBM Plex Mono', monospace; font-size: 20px; color: #d6d6d6">{{ hora }}</span>
+  </div>
+  <p style="margin: -10px 0 0; color: #b5b5b5; font-size: 15px">{{ frase }}</p>
+
+  <div style="flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 440px; column-gap: 56px">
+    <section aria-label="O dia" style="position: relative; height: 680px">
+      <sc-for list="{{ horas }}" as="h" hint-placeholder-count="12">
+        <div style="{{ h.pos }}"><span style="width: 44px; font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: #8a8a8a">{{ h.t }}</span><span style="flex: 1; height: 1px; background: #1c1c1c"></span></div>
+      </sc-for>
+      <sc-for list="{{ blocos }}" as="b" hint-placeholder-count="4">
+        <div style="{{ b.pos }}">
+          <div style="font-size: 13px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis"><b style="font-weight: 500">{{ b.t }}</b> <span style="font-size: 12px; color: #8a8a8a">{{ b.h }}</span></div>
+        </div>
+      </sc-for>
+      <sc-for list="{{ livres }}" as="l" hint-placeholder-count="3">
+        <div style="{{ l.pos }}">{{ l.t }}</div>
+      </sc-for>
+      <sc-for list="{{ prazos }}" as="p" hint-placeholder-count="2">
+        <div style="{{ p.pos }}">
+          <span style="{{ p.losango }}"></span>
+          <span style="font-size: 13.5px; color: {{ p.cor }}">{{ p.t }}</span>
+          <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: {{ p.cor }}">{{ p.h }}</span>
+        </div>
+      </sc-for>
+      <div style="{{ agoraPos }}">
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: #0a0a0a; background: #f2f2f2; border-radius: 5px; padding: 1px 5px">{{ hora }}</span>
+        <span style="flex: 1; height: 2px; background: #f2f2f2"></span>
+      </div>
+    </section>
+
+    <aside aria-label="Agora" style="display: flex; flex-direction: column; gap: 30px">
+      <div style="{{ focoAnim }}">
+        <div style="font-size: 12px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .06em">{{ foco.rotulo }}</div>
+        <div style="margin-top: 10px; font-size: 22px; line-height: 1.35; font-weight: 600">{{ foco.titulo }}</div>
+        <div style="margin-top: 8px; color: #b5b5b5; line-height: 1.55">{{ foco.porque }}</div>
+        <sc-if value="{{ foco.temAcao }}" hint-placeholder-val="{{ true }}">
+          <a href="2-tarefa.dc.html" style="margin-top: 16px; height: 36px; padding: 0 14px; border-radius: 9px; background: #f2f2f2; color: #0a0a0a; font-weight: 600; font-size: 13.5px; display: inline-flex; align-items: center; text-decoration: none">{{ foco.acao }}</a>
+        </sc-if>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 4px">
+        <div style="font-size: 12px; color: #8a8a8a; text-transform: uppercase; letter-spacing: .06em; padding-bottom: 6px">Ainda hoje</div>
+        <sc-for list="{{ resto }}" as="r" hint-placeholder-count="4">
+          <div style="display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 10px; align-items: start; padding: 7px 0">
+            <span style="{{ r.glifo }}"></span>
+            <span style="line-height: 1.45; color: {{ r.txt }}; text-decoration: {{ r.risco }}">{{ r.t }}</span>
+            <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: {{ r.cor }}">{{ r.h }}</span>
+          </div>
+        </sc-for>
+      </div>
+      <p style="margin: auto 0 0; font-size: 13px; color: #8a8a8a; line-height: 1.55">O Início deixa de ser quatro cartões e listas repetidas: é o seu dia, com as reuniões, os prazos e os buracos livres, e uma sugestão do que dá para fazer agora. A linha branca anda com o relógio.</p>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":900}}'>
+const INI = 8 * 60, PX = 1;
+const REUNIOES = [[570, 585, 'Daily da equipe'], [660, 720, 'Planejamento da sprint'], [840, 900, 'Aurora · alinhamento do deploy'], [990, 1020, 'Revisão do PR #12 com o Caio']];
+const LIVRES = [[720, 840], [900, 990], [1020, 1080]];
+const PRAZOS = [[1020, 'Lista de páginas com erro para o Rui'], [1080, 'Rodar o db/23 (Bia)']];
+const FASES = [
+  [0, 840, 'Livre até 14:00', 'Revisar a seção de onboarding do Rui', 'Está atrasada desde ontem e trava o deploy de sexta. Leva uns 40 minutos.', 'Abrir a tarefa'],
+  [840, 900, 'Em reunião até 15:00', 'Aurora · alinhamento do deploy', 'O Claude anota o que for combinado na conversa do projeto.', ''],
+  [900, 990, 'Livre até 16:30', 'Rodar o db/23 para a Bia', 'O prazo é 18:00 e a Bia testa amanhã cedo. Dá tempo antes da revisão do PR.', 'Abrir a tarefa'],
+  [990, 1020, 'Em reunião até 17:00', 'Revisão do PR #12 com o Caio', 'Depois dela vence a lista para o Rui.', ''],
+  [1020, 1440, 'Livre até 18:00', 'Mandar a lista de páginas com erro ao Rui', 'O prazo era 17:00. Uma mensagem curta avisando resolve.', 'Responder ao Rui']
+];
+const hm = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { m: 13 * 60 + 20 }; }
+  componentDidMount() { this.i = setInterval(() => this.setState({ m: this.state.m >= 18 * 60 + 20 ? 13 * 60 + 20 : this.state.m + 1 }), 90); }
+  componentWillUnmount() { clearInterval(this.i); }
+  renderVals() {
+    const m = this.state.m, y = (min) => (min - INI) * PX;
+    const fase = FASES.find((f) => m >= f[0] && m < f[1]) || FASES[0];
+    const idx = FASES.indexOf(fase);
+    const atrasadoLista = m >= 1020;
+    const resto = [
+      { t: 'Revisar a seção de onboarding do Rui', h: 'atrasada', tipo: 'p', urg: 'err', feito: m >= 840 },
+      { t: 'Rodar o db/23 para a Bia', h: '18:00', tipo: 't', urg: m >= 960 ? 'warn' : '', feito: m >= 990 },
+      { t: 'Mandar a lista de páginas com erro ao Rui', h: atrasadoLista ? 'atrasada' : '17:00', tipo: 't', urg: atrasadoLista ? 'err' : 'warn', feito: false },
+      { t: 'Caio ficou de mandar o acesso ao repositório', h: 'esperando', tipo: 'e', urg: 'mute', feito: false }
+    ];
+    const COR = { err: '#e08a8a', warn: '#e2deba', '': '#d6d6d6', mute: '#8a8a8a' };
+    return {
+      hora: hm(m),
+      frase: 'Uma coisa atrasada, dois prazos ainda hoje e duas reuniões pela frente. O resto do dia tem ' + Math.max(0, LIVRES.reduce((s, l) => s + Math.max(0, l[1] - Math.max(l[0], m)), 0) / 60).toFixed(1).replace('.', ',') + ' h livres.',
+      horas: Array.from({ length: 12 }, (_, i) => ({ t: hm(INI + i * 60), pos: 'position: absolute; left: 0; right: 0; top: ' + (i * 60 - 7) + 'px; display: flex; align-items: center; gap: 10px' })),
+      blocos: REUNIOES.map(([a, b, t]) => ({ t, h: hm(a) + '–' + hm(b), pos: 'position: absolute; left: 64px; width: 46%; top: ' + (y(a) + 1) + 'px; height: ' + Math.max(26, b - a - 2) + 'px; box-sizing: border-box; padding: 4px 10px; border-radius: 8px; overflow: hidden; background: ' + (m >= b ? 'rgba(255,255,255,.04)' : 'rgba(255,255,255,.09)') + '; color: ' + (m >= b ? '#8a8a8a' : '#f2f2f2') + '; transition: background .4s ease' })),
+      livres: LIVRES.filter((l) => l[1] > m).map(([a, b]) => ({ t: 'livre ' + hm(Math.max(a, m)) + '–' + hm(b), pos: 'position: absolute; left: 64px; top: ' + (y(Math.max(a, m)) + 6) + 'px; font-size: 12px; color: #6f8f6f; font-family: IBM Plex Mono, monospace' })),
+      prazos: PRAZOS.map(([a, t]) => { const passou = m >= a; return { t, h: hm(a), cor: passou ? '#e08a8a' : '#e2deba',
+        pos: 'position: absolute; left: calc(46% + 84px); right: 0; top: ' + (y(a) - 10) + 'px; display: flex; align-items: center; gap: 9px',
+        losango: 'width: 9px; height: 9px; flex: none; transform: rotate(45deg); border-radius: 2px; background: ' + (passou ? '#e08a8a' : '#e2deba') }; }),
+      agoraPos: 'position: absolute; left: 0; right: 0; top: ' + (y(m) - 9) + 'px; display: flex; align-items: center; gap: 0',
+      foco: { rotulo: fase[2], titulo: fase[3], porque: fase[4], acao: fase[5], temAcao: !!fase[5] },
+      focoAnim: 'animation: ' + (idx % 2 ? 'troca' : 'troca2') + ' .45s ease both',
+      resto: resto.map((r) => ({ t: r.t, h: r.feito ? 'feita' : r.h, cor: r.feito ? '#8a8a8a' : COR[r.urg], txt: r.feito ? '#8a8a8a' : '#d6d6d6', risco: r.feito ? 'line-through' : 'none',
+        glifo: 'width: 9px; height: 9px; margin-top: 6px; box-sizing: border-box; ' + (r.tipo === 'e' ? 'border-radius: 50%; border: 1.5px dashed #8a8a8a' : r.tipo === 'p' ? 'border-radius: 50%; background: ' + (r.feito ? '#99d399' : '#e2deba') : 'border-radius: 3px; border: 1.5px solid ' + (r.feito ? '#99d399' : '#f2f2f2') + '; background: ' + (r.feito ? '#99d399' : 'transparent')) }))
+    };
+  }
+}
+</script>
+</body>
+</html>

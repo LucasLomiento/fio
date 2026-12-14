@@ -21,7 +21,7 @@
 
   <aside id="side">
     <label class="search"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-      <input id="q" placeholder="Buscar conversas e mensagens" autocomplete="off"><span class="x" title="Limpar">✕</span></label>
+      <input id="q" placeholder="Buscar no Fio e Slack" aria-label="Buscar no Fio e no Slack" autocomplete="off"><span class="x" title="Limpar">✕</span></label>
     <div id="list"></div>
   </aside>
 
@@ -48,10 +48,67 @@
 <div id="bv"></div>
 <div id="toast"></div>
 <div id="arrimg"></div>
+<dialog class="editor-fio" id="escolher-retorno" aria-labelledby="titulo-retorno">
+  <div class="cab-editor"><h2 id="titulo-retorno">Adiar até</h2>
+    <button class="tbtn icon" id="fechar-retorno" aria-label="Fechar"></button></div>
+  <p id="item-retorno"></p>
+  <div class="row datas-rapidas">
+    <button class="btn sm" data-dia="0">Hoje</button>
+    <button class="btn sm" data-dia="1">Amanhã</button>
+    <button class="btn sm" data-dia="segunda">Segunda</button>
+  </div>
+  <div class="row campos-prazo">
+    <input type="date" id="retorno-data" required aria-label="Dia de retorno">
+    <input type="time" id="retorno-hora" required aria-label="Hora de retorno">
+  </div>
+  <p id="info-retorno" class="muted" aria-live="polite"></p>
+  <p id="prazo-retorno"></p>
+  <div class="row rodape-editor">
+    <button id="cancelar-retorno" class="btn ghost">Cancelar</button>
+    <button id="confirmar-retorno" class="btn primary">Adiar</button>
+  </div>
+</dialog>
+
+<dialog class="editor-fio" id="editor-tarefa" aria-labelledby="titulo-editor">
+  <div class="cab-editor"><h2 id="titulo-editor">Nova tarefa</h2>
+    <button class="tbtn icon" id="fechar-editor" aria-label="Fechar"></button></div>
+  <div id="fonte-tarefa"></div>
+  <label for="tarefa-texto">O que você precisa fazer?</label>
+  <textarea id="tarefa-texto" rows="2" maxlength="300" placeholder="Ex. Revisar o contrato da Aurora"></textarea>
+  <label for="tarefa-passo">Próximo passo <span>opcional</span></label>
+  <textarea id="tarefa-passo" rows="2" maxlength="1000" placeholder="Por onde começar ou de onde retomar"></textarea>
+  <label for="tarefa-data">Prazo <span>opcional</span></label>
+  <div class="row datas-rapidas">
+    <button class="btn sm" data-dia="0">Hoje</button>
+    <button class="btn sm" data-dia="1">Amanhã</button>
+    <button class="btn sm" data-dia="segunda">Segunda</button>
+    <button class="btn ghost sm" data-dia="">Sem prazo</button>
+  </div>
+  <div class="row campos-prazo">
+    <input type="date" id="tarefa-data" aria-label="Data de entrega">
+    <input type="time" id="tarefa-hora" aria-label="Horário de entrega, opcional">
+  </div>
+  <div id="prazo-local" class="muted"></div>
+  <label class="opcao-foco"><input type="checkbox" id="tarefa-foco"> Incluir no Foco de hoje</label>
+  <p class="muted">Só no seu Fio. A tarefa fica neste computador.</p>
+  <p id="erro-tarefa" role="alert"></p>
+  <div class="row rodape-editor">
+    <button id="excluir-tarefa" class="btn ghost sm">Excluir</button>
+    <span class="spacer"></span>
+    <button id="cancelar-tarefa" class="btn ghost">Cancelar</button>
+    <button id="salvar-tarefa" class="btn primary">Criar tarefa</button>
+  </div>
+</dialog>
 
 <script src="js/base.js"></script>
 <script src="js/lateral.js"></script>
 <script src="js/chat.js"></script>
+<script src="js/rascunhos.js"></script>
+<script src="js/agora.js"></script>
+<script src="js/pessoais.js"></script>
+<script src="js/horarios.js"></script>
+<script src="js/adiados.js"></script>
+<script src="js/inicio.js"></script>
 <script src="js/telas.js"></script>
 <script src="js/painel.js"></script>
 <script src="js/equipe.js"></script>

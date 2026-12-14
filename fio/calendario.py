@@ -31,10 +31,15 @@ def _falsa() -> dict:
                                     "calendarName": "Trabalho"}]}
 
 
+def _leitor_interno() -> bool:
+    # No pacote do Windows o módulo fica dentro do executável, sem o .py ao lado.
+    return sys.platform == "win32" or (SCRIPT == PROPRIO and bool(getattr(sys, "frozen", False)))
+
+
 def _ler() -> dict:
     if os.environ.get("FIO_AGENDA_FALSA") == "1":
         return _falsa()
-    if sys.platform == "win32" or SCRIPT == PROPRIO and getattr(sys, "frozen", False):
+    if _leitor_interno():
         # no Windows não há outro Python para chamar: lê aqui mesmo
         from . import agenda_thunderbird
         return agenda_thunderbird.ler()
@@ -42,38 +47,48 @@ def _ler() -> dict:
     return json.loads(p.stdout or "{}")
 
 
-def reunioes_hoje() -> list[dict]:
+def consultar_hoje() -> tuple[str, list[dict]]:
+    """Uma leitura vazia é diferente de não conseguir consultar o calendário."""
     if not disponivel():
-        return []
+        return "ausente", []
     try:
         data = _ler()
     except Exception:
-        return []
-    if not data.get("ok"):
-        return []
+        return "erro", []
+    if not isinstance(data, dict) or not data.get("ok") or not isinstance(data.get("events"), list):
+        return "erro", []
+    if not data["events"] and "calendars" in data and not any(
+        c.get("offline") is not False for c in (data["calendars"] or []) if isinstance(c, dict)
+    ):
+        return "ausente", []
     hoje = dt.date.today()
+    meia_noite = dt.datetime.combine(hoje, dt.time()).timestamp()
+    amanha = dt.datetime.combine(hoje + dt.timedelta(days=1), dt.time()).timestamp()
     out = []
     for e in data.get("events", []):
         try:
             if e.get("allDay"):
                 d = dt.date.fromisoformat(e["startDate"])
-                if d != hoje:
+                fim = dt.date.fromisoformat(e["endDate"]) if e.get("endDate") else d + dt.timedelta(days=1)
+                if not d <= hoje < fim:
                     continue
                 inicio_label, ordem = "dia inteiro", 0
                 hora_iso = fim_iso = None
             else:
-                start = dt.datetime.fromtimestamp(e["start"] / 1000)
-                if start.date() != hoje:
+                ini = e["start"] / 1000
+                fim = e["end"] / 1000 if e.get("end") else ini + 1800
+                if ini >= amanha or fim <= meia_noite or fim <= ini:
                     continue
+                start = dt.datetime.fromtimestamp(ini).astimezone()
                 inicio_label = start.strftime("%H:%M")
                 ordem = e["start"]
-                hora_iso = start.isoformat(timespec="minutes")
-                fim_iso = (dt.datetime.fromtimestamp(e["end"] / 1000).isoformat(timespec="minutes")
-                           if e.get("end") else None)
+                hora_iso = start.isoformat(timespec="seconds")
+                fim_iso = dt.datetime.fromtimestamp(fim).astimezone().isoformat(timespec="seconds")
         except Exception:
             continue
         out.append({
             "titulo": e.get("title", "(sem título)"),
+            "dia": hoje.isoformat(),
             "inicio": inicio_label,
             "inicio_iso": hora_iso,
             "fim_iso": fim_iso,
@@ -83,16 +98,20 @@ def reunioes_hoje() -> list[dict]:
             "agenda": e.get("calendarName"),   # de qual calendário (modo líder: a agenda de alguém da equipe)
         })
     out.sort(key=lambda x: x["ordem"])
-    return out
+    return "ok", out
 
 
-if __name__ == "__main__":
-    for r in reunioes_hoje():
-        print(r["inicio"], "·", r["titulo"], ("· " + r["url"]) if r.get("url") else "")
+def reunioes_hoje() -> list[dict]:
+    return consultar_hoje()[1]
 
 
 def disponivel() -> bool:
     """Há de onde ler a agenda? (o Thunderbird com o calendário em modo offline)"""
     if os.environ.get("FIO_AGENDA_FALSA") == "1":
         return True
-    return os.path.exists(SCRIPT) and _tem_thunderbird()
+    return (_leitor_interno() or os.path.exists(SCRIPT)) and _tem_thunderbird()
+
+
+if __name__ == "__main__":
+    for r in reunioes_hoje():
+        print(r["inicio"], "·", r["titulo"], ("· " + r["url"]) if r.get("url") else "")
