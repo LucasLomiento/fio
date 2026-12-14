@@ -94,6 +94,37 @@ function carregarAntigas(ch){
   }
 }
 function chegouAoFim(P){ return P.scrollHeight-P.scrollTop-P.clientHeight<8; }
+// A quebra das linhas muda durante o arraste. Guarde o trecho que está no
+// topo da leitura, ou acompanhe o fim se a conversa já estava lá.
+function preservarLeitura(){
+  if(!chatAberto()) return;
+  const zoom=parseFloat(document.body.style.zoom)||1;
+  const paineis=$$('#msgs,#tmsgs').filter(p=>p.clientWidth && getComputedStyle(p).visibility==='visible').map(p=>{
+    const fim=chegouAoFim(p), r=p.getBoundingClientRect();
+    const linha=!fim && document.elementFromPoint(r.left+20,r.top+2)?.closest('#msgs > *, #tmsgs > *');
+    const recuo=linha && r.top-linha.getBoundingClientRect().top;
+    const onde=p.id==='msgs'?'main':'thread';
+    return {p,fim,linha,recuo,campo:$('#resp-'+onde),largura:p.clientWidth};
+  });
+  let quadro;
+  return ()=>{
+    if(quadro) return;
+    quadro=requestAnimationFrame(()=>{
+      quadro=null;
+      for(const item of paineis){
+        const {p,fim,linha,recuo,campo}=item;
+        if(!p.isConnected || !p.clientWidth || item.largura===p.clientWidth) continue;
+        item.largura=p.clientWidth;
+        if(campo?.value) autoAltura(campo);
+        if(fim) p.scrollTop=p.scrollHeight;
+        else if(linha?.parentNode===p){
+          const r=linha.getBoundingClientRect();
+          p.scrollTop+=(r.top-p.getBoundingClientRect().top+Math.min(recuo,r.height-12))/zoom;
+        }
+      }
+    });
+  };
+}
 function barraNovas(onde){
   return `<div class="barra-novas" aria-live="polite"><button id="novas-${onde}" class="btn sm primary" data-act="ver-novas" data-onde="${onde}" hidden></button></div>`;
 }

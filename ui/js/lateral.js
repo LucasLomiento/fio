@@ -39,6 +39,100 @@ function renderTop(){
   $('#app').style.height = z===1 ? '' : `calc(100vh / ${z})`;
 }
 
+// Os divisores ficam fora do conteúdo que a sincronização substitui.
+// Arrastar só altera a grade. A preferência é gravada uma vez, ao soltar.
+function instalarDivisores(){
+  const app=$('#app'), centro=$('#main');
+  let arrasto=null;
+  for(const nome of ['lado','detalhes']){
+    const barra=$('#divisor-'+nome), coluna=document.getElementById(barra.getAttribute('aria-controls'));
+    const sinal=nome==='lado'?1:-1, chave='fio.largura.'+nome, css='--'+nome+'-salvo';
+    const salva=Number(localStorage.getItem(chave));
+    if(Number.isFinite(salva) && salva>0) app.style.setProperty(css,salva+'px');
+    barra.title='Arraste para ajustar a largura. Clique duas vezes para restaurar.';
+
+    function medidas(){
+      const estilo=getComputedStyle(app), atual=coluna.offsetWidth;
+      const min=parseInt(estilo.getPropertyValue('--min-'+nome),10);
+      const livre=centro.offsetWidth-parseInt(estilo.getPropertyValue('--min-centro'),10);
+      return {atual,min,max:Math.max(min,atual+livre)};
+    }
+    const observar=new ResizeObserver(()=>{
+      if(!barra.offsetWidth) return terminar(false);
+      const {atual,min,max}=medidas();
+      barra.setAttribute('aria-valuemin',min);
+      barra.setAttribute('aria-valuemax',max);
+      barra.setAttribute('aria-valuenow',atual);
+      barra.setAttribute('aria-valuetext',atual+' pixels');
+    });
+    observar.observe(coluna);
+    observar.observe(centro);
+
+    function definir(valor,{min,max,leitura}){
+      const largura=Math.max(min,Math.min(max,valor));
+      app.style.setProperty(css,largura+'px');
+      leitura?.();
+      return largura;
+    }
+    function restaurar(){
+      const leitura=preservarLeitura();
+      app.style.removeProperty(css);
+      localStorage.removeItem(chave);
+      leitura?.();
+    }
+    barra.addEventListener('dblclick',restaurar);
+    barra.addEventListener('keydown',e=>{
+      if(arrasto || e.altKey || e.ctrlKey || e.metaKey) return;
+      const {atual,min,max}=medidas(), passo=sinal*(e.shiftKey?1:10);
+      const valor={ArrowLeft:atual-passo,ArrowRight:atual+passo,Home:min,End:max}[e.key];
+      if(e.key==='Enter') restaurar();
+      else if(valor!==undefined) localStorage.setItem(chave,definir(valor,{min,max,leitura:preservarLeitura()}));
+      else return;
+      e.preventDefault();
+    });
+    barra.addEventListener('pointerdown',e=>{
+      if(arrasto || e.button!==0 || !e.isPrimary) return;
+      e.preventDefault();
+      barra.setPointerCapture(e.pointerId);
+      arrasto={barra,id:e.pointerId,x:e.clientX,zoom:parseFloat(document.body.style.zoom)||1,
+        anterior:app.style.getPropertyValue(css),leitura:preservarLeitura(),...medidas()};
+      barra.classList.add('movendo');
+      app.classList.add('redimensionando');
+    });
+    function mover(e){
+      if(arrasto?.barra!==barra || arrasto.id!==e.pointerId) return;
+      const delta=Math.round((e.clientX-arrasto.x)*sinal/arrasto.zoom);
+      arrasto.largura=definir(arrasto.atual+delta,arrasto);
+    }
+    function terminar(confirmar){
+      if(arrasto?.barra!==barra) return;
+      const {id,anterior,atual,largura,leitura}=arrasto;
+      arrasto=null;
+      if(barra.hasPointerCapture(id)) barra.releasePointerCapture(id);
+      barra.classList.remove('movendo');
+      app.classList.remove('redimensionando');
+      if(confirmar && largura!==atual) localStorage.setItem(chave,largura);
+      else { app.style.setProperty(css,anterior); leitura?.(); }
+    }
+    barra.addEventListener('pointermove',mover);
+    barra.addEventListener('pointerup',e=>{
+      if(arrasto?.id!==e.pointerId) return;
+      mover(e);
+      terminar(true);
+    });
+    for(const tipo of ['pointercancel','lostpointercapture']){
+      barra.addEventListener(tipo,e=>{ if(arrasto?.id===e.pointerId) terminar(false); });
+    }
+    window.addEventListener('blur',()=>terminar(false));
+    window.addEventListener('keydown',e=>{
+      if(e.key!=='Escape' || arrasto?.barra!==barra) return;
+      e.preventDefault(); e.stopPropagation();
+      terminar(false);
+    },true);
+  }
+}
+instalarDivisores();
+
 // ======================================================================
 // lateral: atalhos do Fio + as seções do seu Slack
 // ======================================================================

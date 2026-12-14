@@ -49,12 +49,17 @@ input,textarea{caret-color:var(--action);accent-color:var(--action)}
 
 /* A janela compartilha uma régua de margens. Cada coluna rola por conta própria. */
 #app{
-  --lado:clamp(234px,19vw,292px);--detalhes:clamp(312px,28vw,446px);
+  --lado-padrao:clamp(234px,19vw,292px);--detalhes-padrao:clamp(312px,28vw,446px);
+  --min-lado:192px;--min-detalhes:280px;--min-centro:420px;
+  /* Ao estreitar a janela, limite só a largura exibida e preserve a escolha. */
+  --livre:calc(100% - var(--min-centro));
+  --lado:clamp(var(--min-lado),var(--lado-salvo,var(--lado-padrao)),calc(var(--livre) - var(--min-detalhes)));
+  --detalhes:clamp(var(--min-detalhes),var(--detalhes-salvo,var(--detalhes-padrao)),calc(var(--livre) - var(--lado)));
   --mx:clamp(22px,2.25vw,40px);--rx:clamp(19px,1.75vw,32px);
-  display:grid;overflow:hidden;height:100vh;grid-template-rows:minmax(0,1fr) 32px;
+  position:relative;display:grid;overflow:hidden;height:100vh;grid-template-rows:minmax(0,1fr) 32px;
   grid-template-columns:var(--lado) minmax(0,1fr) var(--detalhes)
 }
-#app.sem-painel,#app.so-painel{grid-template-columns:var(--lado) minmax(0,1fr) 0}
+#app.sem-painel,#app.so-painel{--min-detalhes:0px;grid-template-columns:var(--lado) minmax(0,1fr) 0}
 #app.sem-painel #right{display:none}
 #app.so-painel #main,#app.so-painel #right{grid-area:1 / 2}
 #app.so-painel #main{visibility:hidden}
@@ -63,10 +68,21 @@ input,textarea{caret-color:var(--action);accent-color:var(--action)}
 #main{position:relative;container:centro / inline-size}
 #right{background:var(--panel);border-left:1px solid var(--line);container:detalhes / inline-size}
 .rodape{grid-column:1/-1;display:flex;background:var(--bar);border-top:1px solid var(--line);align-items:stretch}
-#status{flex:1;display:flex;align-items:center;gap:10px;padding:0 17px;min-width:0;font-size:12px;white-space:nowrap;overflow:hidden}
-@media (max-width:1100px){#app{--lado:218px;--detalhes:300px;--mx:20px;--rx:17px}}
-@media (max-width:850px){#app{--lado:195px;--mx:16px;--rx:16px}}
+#status{flex:1;display:flex;align-items:center;gap:10px;padding:0 17px;min-width:0;font-size:12px;white-space:nowrap;overflow:hidden;container:estado / inline-size}
+@media (max-width:1100px){#app{--lado-padrao:218px;--detalhes-padrao:300px;--mx:20px;--rx:17px}}
+@media (max-width:850px){#app{--lado-padrao:195px;--mx:16px;--rx:16px}}
 @media (max-height:600px){#app{grid-template-rows:minmax(0,1fr) 28px}}
+
+/* A área de arraste fica mais à direita da linha para deixar a rolagem livre. */
+.divisor{position:absolute;grid-row:1 / 2;inset-block:0;width:10px;z-index:4;cursor:col-resize;touch-action:none;user-select:none}
+#divisor-lado{grid-column:1 / 2;right:-7px}
+#divisor-detalhes{grid-column:3 / 4;left:-2px}
+#app:is(.sem-painel,.so-painel) #divisor-detalhes{display:none}
+.divisor:focus-visible{outline:none}
+.divisor:is(:hover,:focus-visible,.movendo)::after{
+  content:"";position:absolute;inset-block:0;left:1px;width:3px;background:var(--action)
+}
+#app.redimensionando,#app.redimensionando *{cursor:col-resize!important;user-select:none;-webkit-user-select:none}
 
 /* Comandos. A seleção é persistente e o hover é neutro. */
 .btn,.tbtn{
@@ -554,10 +570,15 @@ body.arr-pessoa .zona-dica{display:flex}
 #status .atu .btn{padding-top:1px;padding-bottom:1px}
 #status .r .dot{margin-right:4px}
 #status a{color:var(--action);cursor:pointer}
-@media (max-width:1010px){
+@container estado (max-width:760px){
   #status b,#status .r>span:last-child:not(.warn){display:none}
   #status:has(.atu) .ev,#status:has(.atu) .r>span:not(.atu){display:none}
+  #status:has(.atu) .r>a{display:none}
   #status .r{margin-left:auto}
+}
+@container estado (max-width:530px){
+  #status .r{min-width:0;flex-shrink:1}
+  #status .r .warn{min-width:0;overflow:hidden;text-overflow:ellipsis}
 }
 
 /* ---------- aviso rápido ---------- */

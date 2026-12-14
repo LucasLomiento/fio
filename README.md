@@ -118,6 +118,11 @@ a mensagens continuam acessíveis no painel da conversa.
   as pendências e o resumo do dia. Na conversa, veja tarefas, resumo, detalhes
   e respostas na thread. Em janelas estreitas, a thread ocupa o lugar da conversa.
   Use o botão no topo da lateral para mostrar ou esconder o painel.
+- **Para ajustar as larguras**, arraste a divisória da navegação à esquerda ou
+  a dos detalhes à direita. O Fio lembra cada largura separadamente. Um clique
+  duplo na divisória restaura o tamanho automático daquele lado. Durante o
+  arraste, pressione **Esc** para cancelar. Com o teclado, use **Tab** para
+  chegar à divisória, as setas para movê-la e **Enter** para restaurar.
 
 ### Configurar o Fio
 
@@ -175,20 +180,22 @@ respostas, reescritas e resumos de pessoa usam o Sonnet, e só quando você clic
 
 Ative o modo líder em *Ajustes → Geral*. Arraste um nome de uma mensagem ou da
 lista de conversas diretas até **Pessoas** na lateral ou clique em **Adicionar
-à equipe** na página Pessoas. O Fio mostra as seguintes informações de cada integrante.
+à equipe** na página Pessoas.
 
-- o status do Slack agora (em reunião, almoço) e se está online;
-- as **entregas** dela: tarefas que o Claude registrou nas conversas
-  acompanhadas, por prazo (atrasadas, hoje, amanhã, semana);
-- o que ela **prometeu** com prazo, o que **pedem a ela** sem resposta e o que
-  **ela espera** de alguém (onde está travada);
-- a agenda de hoje, se estiver no seu Thunderbird. O Fio associa o calendário
-  à pessoa pelo e-mail ou pelo nome. Em *Meu dia → Resumo do dia* você pode
-  filtrar por *Eu*, *Equipe* ou uma pessoa.
-- **Resumo da semana** (Claude, só por clique).
+Em **Pessoas → Todas**, clique no nome de alguém em **Minha equipe**. Na ficha,
+**Entregas e pedidos nos canais** reúne os compromissos em aberto e as respostas
+que a pessoa deve ou aguarda. Essa seção aparece quando há itens em aberto.
+As pendências entre vocês ficam em **Com você** e **Você aguarda**, no painel
+direito ou na própria ficha quando o painel está fechado.
 
-O Fio só vê o que você vê no Slack: os canais em que você está, nunca as
-mensagens diretas dela com outras pessoas.
+A ficha mostra também o status no Slack, prazos, bloqueios, entregas dos
+últimos sete dias e a agenda de hoje, se ela estiver no seu Thunderbird.
+O Fio associa o calendário à pessoa pelo e-mail ou pelo nome. Em
+*Meu dia → Resumo do dia* você pode filtrar por *Eu*, *Equipe* ou uma pessoa.
+Para pedir ao Claude uma síntese dos últimos dias, clique em **Resumo da semana**.
+
+O Fio usa apenas conversas do Slack que você pode acessar. Mensagens diretas
+entre outras pessoas e as tarefas pessoais que elas criaram no Fio ficam de fora.
 
 ## Extras
 

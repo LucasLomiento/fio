@@ -8,6 +8,7 @@
   const ok=(teste,descricao)=>{ if(!teste) throw Error(descricao); total++; };
   const esperar=ms=>new Promise(r=>setTimeout(r,ms));
   const clicar=s=>{ const el=$(s); if(!el) throw Error('Faltou '+s); el.click(); };
+  const tecla=(alvo,key,shiftKey=false)=>alvo.dispatchEvent(new KeyboardEvent('keydown',{key,shiftKey,bubbles:true,cancelable:true}));
   const paineisParados=()=>!$('#main').getAnimations().length && !$('#rbody').getAnimations().length;
   const filtrar=(s,q)=>{ const el=$(s); el.focus(); el.value=q; el.dispatchEvent(new Event('input',{bubbles:true})); };
   const data=new Date(2026,6,8,11,30);
@@ -35,11 +36,64 @@
   ok($('#rbody .passos') && !$('#main .passos') && $('#main .nova-tarefa') &&
     $('.proximo-passo').textContent.includes('Nenhuma pendência salva'),'primeiro uso desconectado oferece tarefa local e guia');
   const telaDia=$('#meu-dia');
+  const lado=$('#divisor-lado'), detalhes=$('#divisor-detalhes');
+  const esq=$('#side').offsetWidth, dir=$('#right').offsetWidth;
+  const centro=$('#main').getBoundingClientRect();
+  ok(document.elementFromPoint(centro.left,100)===lado && document.elementFromPoint(centro.right,100)===detalhes,
+    'as divisórias ficam nas bordas do centro');
+  ok(lado.getBoundingClientRect().bottom===centro.bottom && detalhes.getBoundingClientRect().bottom===centro.bottom,
+    'as áreas de arraste não cobrem o rodapé');
+  // O navegador só permite capturar ponteiros físicos. Para os eventos
+  // sintéticos, entregue o gesto ao mesmo elemento até soltar ou cancelar.
+  function arrastar(barra,delta,fim){
+    const evento=(tipo,x)=>barra.dispatchEvent(new PointerEvent(tipo,{
+      pointerId:77,isPrimary:true,button:0,clientX:x,bubbles:true,cancelable:true
+    }));
+    barra.setPointerCapture=()=>{};
+    try {
+      evento('pointerdown',400);
+      evento('pointermove',400+delta);
+      const largura=document.getElementById(barra.getAttribute('aria-controls')).offsetWidth;
+      if(fim==='Escape') tecla(barra,fim);
+      else evento(fim,400+delta);
+      return largura;
+    } finally { delete barra.setPointerCapture; }
+  }
+  ok(arrastar(lado,48,'Escape')===esq+48 && $('#side').offsetWidth===esq && !localStorage.getItem('fio.largura.lado'),
+    'Esc desfaz o arraste antes de salvar');
+  ok(arrastar(detalhes,-35,'pointercancel')===dir+35 && $('#right').offsetWidth===dir && !$('.movendo'),
+    'cancelar o ponteiro devolve a largura anterior');
+  arrastar(lado,40,'pointerup');
+  arrastar(detalhes,-45,'pointerup');
+  ok($('#side').offsetWidth===esq+40 && $('#right').offsetWidth===dir+45 && !$('#app').classList.contains('redimensionando'),
+    'soltar as duas divisórias mantém os tamanhos e libera o cursor');
+  tecla(lado,'Enter');
+  tecla(detalhes,'Enter');
+  tecla(lado,'ArrowRight');
+  tecla(detalhes,'ArrowLeft',true);
+  ok($('#side').offsetWidth===esq+10 && $('#right').offsetWidth===dir+1 && $('#team').offsetWidth===esq+10,
+    'setas movem as bordas, Shift ajusta um pixel e o rodapé acompanha');
+  ok(+localStorage.getItem('fio.largura.lado')===esq+10 && +localStorage.getItem('fio.largura.detalhes')===dir+1,
+    'as larguras ficam salvas separadamente');
   render(inicioLocal);
-  ok(telaDia.isConnected && paineisParados(),'a mesma agenda se mantém no lugar ao sincronizar');
+  ok(telaDia.isConnected && paineisParados() && $('#side').offsetWidth===esq+10 && $('#right').offsetWidth===dir+1,
+    'a mesma agenda e larguras se mantêm ao sincronizar');
+  tecla(lado,'End');
+  ok($('#main').offsetWidth>=420 && $('#right').offsetWidth===dir+1,'a navegação deixa espaço para a lista e os detalhes');
+  lado.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));
+  ok($('#side').offsetWidth===esq && $('#right').offsetWidth===dir+1 && !localStorage.getItem('fio.largura.lado'),
+    'duplo clique restaura só a navegação');
+  tecla(detalhes,'Home');
+  ok($('#right').offsetWidth===280,'os detalhes têm largura mínima');
+  tecla(detalhes,'End');
+  ok($('#main').offsetWidth>=420 && $('#side').offsetWidth===esq,'detalhes não escondem a lista ou a navegação');
   clicar('#btn-painel');
+  ok(!detalhes.offsetWidth && lado.offsetWidth,'só a divisória da navegação permanece ao recolher os detalhes');
   ok($('#main .passos') && !$('#rbody .passos') && !$('.plano-dia'),'janela sem painel mantém só um guia');
   clicar('#btn-painel');
+  ok($('#right').offsetWidth>dir && detalhes.offsetWidth,'reabrir o painel preserva a largura escolhida');
+  tecla(detalhes,'Enter');
+  ok($('#right').offsetWidth===dir && !localStorage.getItem('fio.largura.detalhes'),'Enter recupera a largura automática dos detalhes');
   inicioLocal.rascunhos={'c:D1':{texto:'Falta conferir',t:agora()}};
   atualizarRascunhos();
   ok($('#rbody [data-sel="lista:rascunhos"]') && $('#main .passos'),'a introdução não esconde um rascunho');
@@ -269,6 +323,7 @@
   compacta=()=>true;
   ajustarPainel();
   ok(getComputedStyle($('#main')).visibility==='hidden' && $('#tmsgs').offsetWidth>0,'thread na janela estreita');
+  ok(!detalhes.offsetWidth && lado.offsetWidth,'na janela estreita a thread compartilha espaço com a conversa');
   clicar('#btn-painel');
   ok(!painelVisivel() && UI.painel && getComputedStyle($('#main')).visibility==='visible','volta ao chat sem alterar a preferência');
   clicar('#btn-painel');
