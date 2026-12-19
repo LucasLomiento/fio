@@ -14,7 +14,9 @@ Por isso:
 
 Desde as REGRAS 2 o caderno anota as tarefas de TODO mundo na conversa (não só as
 suas e as da equipe do momento): quem é da equipe se vê na hora de mostrar, pelo
-dono. Um caderno feito com regras antigas é relido uma vez (ver bridge._ler_).
+dono. Desde as REGRAS 3 cada leitura confere, uma por uma, as tarefas abertas (o "all
+done" do trabalho inteiro fecha as partes dele). Um caderno feito com regras antigas é
+relido uma vez (ver bridge._ler_).
 """
 from __future__ import annotations
 
@@ -34,7 +36,7 @@ FEITAS_NO_CADERNO = 10
 ABERTAS_NO_CADERNO = 40   # o Claude vê no máximo tantas abertas (as mais recentes)
 PARADA = 30 * 86400       # tarefa aberta sem nenhum sinal há tanto tempo sai do caderno
 
-REGRAS = 2                # versão das regras de leitura (sobe quando o que se anota muda)
+REGRAS = 3                # versão das regras de leitura (sobe quando o que se anota muda)
 
 TIPOS_MEUS = ("pediram", "prometi", "minha")
 # de outra pessoa: "pedi" = você pediu; "outros" = entre outras pessoas ("equipe" = o nome antigo)
@@ -169,6 +171,8 @@ def texto(cad: dict, k: str, feitos: dict, me_nome: str, zero: bool = False, sem
             if t.get("bloqueante"):
                 extra.append("bloqueante")
             extra.append("desde " + _data(t.get("criada")))
+            if t.get("nao_por"):   # o Desfazer: o Claude sabe que aquela prova não valeu
+                extra.append("reaberta por ele: só conta mensagem depois de " + _data(max(float(x) for x in t["nao_por"])))
             linhas.append(f"T{t['id']} · {dono} · {t['texto']} ({', '.join(x for x in extra if x)})")
     if feitas:
         linhas.append("Tarefas já feitas (não recrie):")
@@ -272,14 +276,22 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
         cad.setdefault("decisoes", []).append({"texto": d["texto"].strip()[:240], "data": _data(ts), "ts": ts})
     cad["decisoes"] = sorted(cad.get("decisoes", []), key=lambda x: x.get("ts", 0))[-MAX_DECISOES:]
 
-    # concluídas: só com a mensagem que mostra (e não uma que você já disse que não conta)
-    for x in itens("tarefas_concluidas"):
+    # concluídas: só com a mensagem que mostra (e não uma que você já disse que não conta). A lista de conferência
+    # (uma linha por tarefa aberta) e, das respostas de antes dela, a das concluídas
+    concluidas = [x for x in itens("tarefas_conferidas") if x.get("situacao") == "feita"] + itens("tarefas_concluidas")
+    for x in concluidas:
         t = por_id.get(x.get("id"))
         m = msg(x.get("msg"))
-        if not t or t.get("status") != "aberta" or not m or m.get("ts") in (t.get("nao_por") or []):
+        if not t or t.get("status") != "aberta" or not m:
             continue
-        if (t.get("origem") or {}).get("ts") and float(m["ts"]) < float(t["origem"]["ts"]):
-            continue   # uma mensagem de antes do pedido não prova que foi feito
+        # reaberta por você: só conta mensagem depois da que você recusou (outra mais antiga do mesmo assunto,
+        # como um "QA pronto" antes do "all done", fecharia de novo na leitura seguinte)
+        if t.get("nao_por") and float(m["ts"]) <= max(float(x) for x in t["nao_por"]):
+            continue
+        if (t.get("origem") or {}).get("ts") and float(m["ts"]) <= float(t["origem"]["ts"]):
+            continue   # a mensagem do pedido, ou uma de antes, não prova que foi feito
+        # feita_em: quando o Fio fechou (a ordem das feitas, o Desfazer e o "não recrie" contam por ele); a hora em
+        # que a entrega foi dita está em prova.ts ("entregue 16/12" na página da pessoa)
         t["status"], t["feita_em"], t["prova"] = "feita", agora, _origem(m)
         res["concluidas"].append(t)
 

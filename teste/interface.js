@@ -1192,6 +1192,23 @@
     ok(ajustesJanela({}).includes('A bandeja do sistema está indisponível'),'no Linux sem bandeja, a nota da bandeja');
     Object.assign(D,antes);
   }
+  // página da pessoa: a espera dela é da conversa; com duas entregas abertas, nenhuma diz "Esperando a Lara"
+  {
+    const g={espera:[{quem:'Lara Souza'}], esperam:[]}, ent=(p)=>({feita:false, prazo:p});
+    ok(etapaEntrega(ent(null), g, true).txt.startsWith('Esperando'),'uma entrega aberta: a espera é a etapa dela');
+    ok(etapaEntrega(ent(null), g, false).txt==='Em andamento' && etapaEntrega(ent('2020-01-01'), g, false).txt==='Atrasada',
+      'duas entregas abertas: cada uma com a etapa própria');
+    // e a conversa com duas entregas e uma espera continua no alto da página (o peso da espera fica)
+    const antesS=D.seguidas, uid='U0PESSOA';
+    const tf=(id,texto,dono_id,extra)=>({id,texto,dono:dono_id===uid?uid:'Lara Souza',dono_id,tipo:'outros',status:'aberta',prazo:null,origem:null,...extra});
+    D.seguidas={'C0TESTE:1.000001':{channel:'C0TESTE',thread_ts:'1.000001',name:'#teste',mensagens:[],caderno:{tarefas:[
+      tf(1,'Entregar a migração',uid,{para:'Lara Souza'}), tf(2,'Investigar a página diferente',uid,{para:'Lara Souza'}),
+      tf(3,'Configurar o QA','U0LARA',{para:uid})]}}};
+    const fg=frentesDe(uid)[0];
+    ok(fg && fg.entregas.length===2 && fg.espera.length===1 && fg.entregas.every(e=>e.etapa.txt==='Em andamento') && fg.peso===3,
+      'duas entregas e uma espera: etapas próprias, a espera em "Também nesta conversa" e o peso de travada');
+    D.seguidas=antesS;
+  }
   ok(!erros.length,erros.join(', '));
   window.Date=Real;
   return 'OK · '+total+' verificações de interface · '+fusoLocal();

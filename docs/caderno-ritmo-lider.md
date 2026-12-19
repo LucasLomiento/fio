@@ -43,9 +43,9 @@ a ponte (Python) e a janela (ui/js).
  tarefas:[{id, texto, dono:'eu'|'Nome', dono_id:'U…'|null,
            tipo:'pediram'|'prometi'|'minha'|'pedi'|'outros',     # 'equipe' = nome antigo de 'outros'
            prazo:'YYYY-MM-DD'|'YYYY-MM-DDTHH:MM'|null, bloqueante, para,
-           status:'aberta'|'feita', criada, visto, feita_em,
+           status:'aberta'|'feita', criada, visto, feita_em,           # feita_em: quando o Fio fechou
            origem:{ts,de,texto,permalink,thread_ts}|null,
-           prova:{ts,de,texto,permalink,thread_ts}|null,   # a mensagem que mostrou que foi feita
+           prova:{ts,de,texto,permalink,thread_ts}|null,   # a mensagem que mostrou que foi feita (prova.ts = quando foi entregue)
            nao_por:[ts]}]}                                    # "desfazer": essa mensagem não conta
 ```
 
@@ -63,6 +63,20 @@ assim que uma entrega combinada numa thread (de alguém da equipe, para 15/12) f
 número, as que faltam entram). Vem na fila do ritmo depois das conversas com novidade,
 respeita a leitura automática desligada, o limite do plano e as falhas; "Ler agora" e
 "Reler do zero" também anotam o que faltou.
+
+Regras 3 (19/12/2026): cada leitura confere, uma por uma, as tarefas abertas. O Claude
+devolve `tarefas_conferidas` (uma linha por tarefa aberta: `aberta`, ou `feita` com a
+mensagem que mostra) no lugar de `tarefas_concluidas`, que só listava o que lhe ocorria.
+Antes, um "all done! … all 602 pages pass" do próprio dono ficou no resumo e nas decisões,
+mas a entrega combinada ("até terça") e a investigação que ele tinha assumido continuaram
+abertas, e a página dele mostrava "atrasada". Conta como feita: quem devia fazer (ou quem
+esperava) diz que fez ou que não precisa mais; quem escreveu diz que o trabalho inteiro
+terminou (fecha as tarefas DELE desse trabalho; de outra pessoa, só se a mensagem falar
+dela); ou o passo seguinte, que dependia dela, já aconteceu. Andamento não é feito, e a
+mensagem de onde a tarefa saiu não prova. Depois de um Desfazer só conta mensagem
+posterior à recusada (o caderno avisa o Claude: "reaberta por ele"). A releitura única
+das regras 3 e o "Reler do zero" também avisam na Atividade o que foi concluído.
+`aplicar()` ainda aceita `tarefas_concluidas` (respostas de antes).
 
 `D.seguidas[k].analise` continua existindo, agora derivado do caderno:
 
