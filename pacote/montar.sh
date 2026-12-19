@@ -4,13 +4,19 @@
 set -euo pipefail
 RAIZ="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 cd "$RAIZ"
-VER="$(python3 -c 'import fio; print(fio.__version__)')"
+# O pacote sai do último commit: com mudanças não salvas, a versão e o código podem não bater, e o atualizador
+# de todo mundo recusaria o pacote.
+if [ -n "$(git status --porcelain -- bin fio ui instalar.sh)" ]; then
+  echo "há mudanças não salvas no git em bin, fio, ui ou instalar.sh: faça o commit antes de montar o pacote" >&2
+  exit 1
+fi
+VER="$(git show HEAD:fio/__init__.py | sed -n 's/^__version__ = "\(.*\)"$/\1/p')"
+[ -n "$VER" ] || { echo "não achei o __version__ no fio/__init__.py do último commit" >&2; exit 1; }
 NOME="fio-$VER-linux"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/$NOME" dist
 # só o que está no git (nada de rascunho local), sem os testes e as notas de desenvolvimento
 git archive --format=tar HEAD bin fio ui instalar.sh README.md | tar -x -C "$TMP/$NOME"
-[ -z "$(git status --porcelain -- bin fio ui instalar.sh)" ] || echo "aviso: há mudanças não salvas no git que NÃO entram no pacote" >&2
 echo "$VER" > "$TMP/$NOME/VERSAO"
 chmod +x "$TMP/$NOME/instalar.sh" "$TMP/$NOME/bin/fio" "$TMP/$NOME/bin/fio-slack"
 tar -C "$TMP" --owner=0 --group=0 --sort=name -czf "dist/$NOME.tar.gz" "$NOME"

@@ -66,9 +66,11 @@ def profile_dir():
     if sys.platform == "win32":
         base = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~\\AppData\\Roaming"), "Thunderbird")
     else:
-        base = os.path.expanduser("~/.config/thunderbird")
-        if not os.path.isdir(base):
-            base = os.path.expanduser("~/.thunderbird")
+        # o comum, o antigo, o do Snap (Ubuntu) e o do Flatpak: o primeiro que tiver perfis
+        bases = [os.path.expanduser(p) for p in ("~/.config/thunderbird", "~/.thunderbird",
+                                                 "~/snap/thunderbird/common/.thunderbird",
+                                                 "~/.var/app/org.mozilla.Thunderbird/.thunderbird")]
+        base = next((b for b in bases if os.path.exists(os.path.join(b, "profiles.ini"))), bases[0])
     ini = configparser.ConfigParser()
     ini.read(os.path.join(base, "profiles.ini"))
     # The [Install…] section names the profile Thunderbird actually opens.
@@ -263,6 +265,13 @@ def reminder_minutes(ical_string):
     return total if sign else -total
 
 
+def attendee_emails(ical_string):
+    # Os endereços inteiros do convidado ("ana@" não é um pedaço de "mariana@"). A linha pode vir
+    # dobrada em várias (RFC 5545): junta antes de procurar.
+    unfolded = re.sub(r"\r?\n[ \t]", "", ical_string or "")
+    return {m.lower() for m in re.findall(r'(?:mailto:|EMAIL=)"?([^;:,\s"]+)', unfolded, re.IGNORECASE)}
+
+
 def meeting_url(props):
     conference = (props.get("X-GOOGLE-CONFERENCE") or "").strip()
     if conference.startswith("http"):
@@ -321,6 +330,9 @@ def ler():
     if not profile:
         return {"ok": False, "error": "no Thunderbird profile"}
     calendars = read_calendars(profile)
+    if not os.path.exists(os.path.join(profile, "calendar-data", "cache.sqlite")):
+        # Thunderbird só de e-mail, ou nenhum calendário com a cópia offline: agenda vazia, não erro
+        return {"ok": True, "calendars": list(calendars.values()), "events": []}
     runtime = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
     with tempfile.TemporaryDirectory(prefix="omarchy-calendar-", dir=runtime) as workdir:
         db = copy_db(profile, workdir)
@@ -366,7 +378,7 @@ def collect(db, calendars):
     for row in db.execute("SELECT cal_id, item_id, recurrence_id, icalString FROM cal_attendees WHERE icalString LIKE '%PARTSTAT=DECLINED%'"):
         cal = calendars.get(row["cal_id"])
         account = (cal or {}).get("account", "").lower()
-        if account and account in row["icalString"].lower():
+        if account and account in attendee_emails(row["icalString"]):
             declined.add((row["cal_id"], row["item_id"], row["recurrence_id"]))
 
     rows = [dict(r) for r in db.execute(

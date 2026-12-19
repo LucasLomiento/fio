@@ -36,13 +36,30 @@ _FECHA = re.compile(r"^(?:(?:muito |mt |mto |super |tamo |ta |tá )?(?:obrigad[o
 
 
 def _fechamento(texto: str | None) -> bool:
-    """'valeu!', 'ok 👍', 'perfeito, obrigada!' ou só emoji: encerra a conversa, não pede resposta."""
+    """'valeu!', 'ok 👍', 'perfeito, obrigada!' ou só emoji: encerra a conversa, não pede resposta.
+    Link, código e citação ficam de fora ('valeu! <link do doc>' encerra); só um link ou só um log não encerra."""
     texto = texto or ""
-    if "?" in texto:
+    falado = texto_falado(texto)
+    if "?" in falado or (texto.strip() and not falado):
         return False
-    t = re.sub(r"@\S+(?:\s[A-ZÀ-Ý][\wÀ-ÿ]+)?", " ", texto)
+    t = re.sub(r"@\S+(?:\s[A-ZÀ-Ý][\wÀ-ÿ]+)?", " ", falado)
     t = re.sub(r"\s+", " ", _EMOJI.sub(" ", t.lower())).strip(" !.,~")
     return not t or (len(t) <= 40 and bool(_FECHA.match(t)))
+
+
+def _depois_pendente(c: dict, minhas_thread: Optional[dict] = None, ch: str = "") -> list[dict]:
+    """O que ainda pede resposta numa DM ou grupo já lido (o "depois" guardado no cache).
+    minhas_thread: (canal, raiz) -> a sua última resposta naquela thread."""
+    depois = c.get("depois") or []
+    mt = minhas_thread or {}
+    # reagir ou responder na thread de uma mensagem conta como resposta a ela (e ao que veio antes); também a sua
+    # resposta na thread de onde veio uma resposta "também enviada para a conversa"
+    depois = depois[1 + max((i for i, d in enumerate(depois) if d.get("reagi") or d.get("respondi") or
+                             (d.get("thread_ts") and mt.get((ch, d["thread_ts"]), 0) > _f(d.get("ts")))),
+                            default=-1):]
+    if depois and all(_fechamento(d.get("text")) for d in depois):
+        return []   # "valeu!", "ok 👍": não pede resposta
+    return depois
 
 
 def _leve(m: dict) -> dict:
@@ -85,6 +102,23 @@ _VERBO = re.compile(
 _PEDIDO = re.compile(r"\b(?:consegue|conseguem|pode|podem|poderia|poderiam|voc[êe]|vc|can you|could you|would you)\b", re.I)
 _MINHA = re.compile(r"\b(?:eu|te|vou|j[áa]|consigo|vamos|a gente|n[óo]s|conseguimos|"
                     r"i'?ll|i will|i can|we|we'?ll|we will|we can)\b", re.I)
+# pergunta não é promessa ("Quem vai rodar o deploy amanhã?"), a não ser que só confirme ("te mando amanhã, pode ser?")
+# ou que você diga o que vai fazer ("vou mandar amanhã?")
+_FIM_CONFIRMA = re.compile(r"[,\s]+(?:ok|okay|pode ser|pode|serve|beleza|blz|certo|certinho|t[áa](?: bom| ok| certo)?|"
+                           r"tudo (?:bem|certo)|fechado|fechou|combinado|ok pra (?:voc[êe]|vc)|right|alright|sounds good|"
+                           r"is that (?:ok(?:ay)?|fine|alright)|(?:does|would) that work(?: for you)?|works for you)\s*\?+$", re.I)
+_FUTURO_MEU = re.compile(r"\b(?:vou|te mando|te envio|te passo|i'?ll|i will)\b", re.I)
+# o que já passou ("Ontem eu fiz o deploy às 15h") não é promessa; "ontem não deu, te mando hoje" é
+_ONTEM = re.compile(r"\b(?:ontem|yesterday)\b", re.I)
+_AGORA_EU = re.compile(r"\b(?:vou|vamos|i'?ll|i will|we'?ll|mando|envio|passo|subo|rodo|fa[çc]o|fecho|termino|"
+                       r"entrego|reviso|olho|confiro|ajusto|corrijo|publico|testo|preparo|resolvo|aviso|retorno|"
+                       r"respondo)\b", re.I)
+
+
+def _pergunta(frase: str) -> bool:
+    f = (frase or "").strip()
+    return f.endswith("?") and not _FIM_CONFIRMA.search(f) and not _FUTURO_MEU.search(f)
+
 
 _DIAS = {"segunda": 0, "terça": 1, "terca": 1, "quarta": 2, "quinta": 3, "sexta": 4, "sábado": 5, "sabado": 5,
          "domingo": 6, "monday": 0, "tuesday": 1, "wednesday": 2, "thursday": 3, "friday": 4, "saturday": 5,
@@ -102,8 +136,20 @@ _RE_DATA_NUM = re.compile(r"(?<![\d/.:#])(\d{1,2})/(\d{1,2})(?:/(\d{4}|\d{2}))?(
 _RE_DIA_N = re.compile(r"\b(?:at[ée] o |no |at[ée] )?dia (\d{1,2})\b", re.I)
 _RE_DIA = re.compile(r"\b(" + "|".join(sorted(_DIAS, key=len, reverse=True)) + r")(?:-feira)?\b", re.I)
 _RE_REL = re.compile(r"\b(?:daqui|em|in)\s+(?:a\s+|uns\s+|umas\s+|about\s+)?(\d{1,3})\s*(min|minutos|minutes|h|horas?|hours?)\b", re.I)
-_RE_HORA = re.compile(r"(?<![\d/.,])(\d{1,2})\s*(?:h|:)\s*(\d{2})?(?![\d%])", re.I)
+# "17h", "17h30", "17hs", "17:30", "às 17 horas", "pelas 15 horas"; "10 horas" solto é duração, não hora
+_RE_HORA = re.compile(r"(?<![\d/.,])(\d{1,2})\s*(?:h(?:rs?|s)?(?![a-zà-ÿ])|:)\s*(\d{2})?(?![\d%])"
+                      r"|\b(?:[àa]s|pelas)\s+(\d{1,2})\s*horas?\b", re.I)
 _RE_AMPM = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b", re.I)
+# "segunda" a "sexta" também são ordinais ("a segunda parte", "a quinta versão"): valem como dia com "-feira",
+# depois de "na", "até", "pra"... ou soltos antes de hora, pontuação ou fim ("mando sexta", "sexta 17h")
+_ORDINAIS = {"segunda", "terça", "terca", "quarta", "quinta", "sexta"}
+_ANTES_DO_DIA = re.compile(r"\b(?:na|nesta|nessa|esta|essa|at[ée]|de|da|pra|para|pr[óo]xima|toda|todas|"
+                           r"on|by|next|this|until|till)\s+$", re.I)
+_DEPOIS_DO_DIA = re.compile(r"\s*(?:$|[.,;:!?)\-]|\d|(?:de|à|às|as|a|o|os|e|ou|que|cedo|logo|pela|pelo|no|na|"
+                            r"at[ée]|eu|te|vou|manh[ãa]|tarde|noite|agora|mesmo|sem|com)\b)", re.I)
+# "3/4 dos testes" é fração, não 3 de abril (com "até", "dia"… antes, é data)
+_FRACAO = re.compile(r"\s+(?:d[oa]s?|of)\b", re.I)
+_CONTEXTO_DATA = re.compile(r"\b(?:at[ée]|dia|em|no|na|pra|para|prazo|by|on|until|till|due|before)\s+$", re.I)
 _PERIODOS = [
     (re.compile(r"\b(?:fim|final) do dia\b|\beod\b|\bend of (?:the )?day\b|\bfim da tarde\b", re.I), (18, 0)),
     (re.compile(r"\bdepois do almo[çc]o\b|\bafter lunch\b", re.I), (14, 0)),
@@ -125,6 +171,23 @@ def sem_citacao(texto: str) -> str:
     if m:
         t = t[:m.start()]
     return "\n".join(x for x in t.splitlines() if not x.lstrip().startswith((">", "&gt;"))).strip()
+
+
+_CODIGO = re.compile(r"```.*?```|`[^`\n]+`", re.S)
+# o link não leva a pontuação colada no fim ('revisa <PR>?' continua pergunta), o mesmo critério do linkify da tela
+_URL = re.compile(r"https?://\S*[^\s?!.,;:)\]]")
+
+
+def texto_falado(texto: str | None) -> str:
+    """O que a pessoa disse com as próprias palavras: sem código colado (um log com '14:02 … deploy' não é
+    promessa), sem o que veio de outro lugar (sem_citacao) e sem links (o '?' de '…/edit?usp=sharing' não é
+    pergunta)."""
+    t = sem_citacao(_CODIGO.sub(" ", texto or ""))
+    return "\n".join(re.sub(r"[ \t]+", " ", x).strip() for x in _URL.sub(" ", t).splitlines()).strip()
+
+
+def _tem_pergunta(texto: str | None) -> bool:
+    return "?" in texto_falado(texto)
 
 
 def _data_plausivel(base: dt.datetime, dia: int, mes: int, ano: Optional[int]) -> Optional[dt.date]:
@@ -153,6 +216,8 @@ def _data_explicita(t: str, base: dt.datetime) -> tuple[Optional[dt.date], Optio
             return d, m.group(0)
     for m in _RE_DATA_NUM.finditer(t):
         a, b = int(m.group(1)), int(m.group(2))
+        if not m.group(3) and not _CONTEXTO_DATA.search(t[:m.start()]) and _FRACAO.match(t, m.end()):
+            continue   # "3/4 dos testes": fração ("entrego 2/3" é 2 de março)
         ano = int(m.group(3)) if m.group(3) else None
         if ano and ano < 100:
             ano += 2000
@@ -173,6 +238,13 @@ def _data_explicita(t: str, base: dt.datetime) -> tuple[Optional[dt.date], Optio
             if d >= base.date():
                 return d, m.group(0)
     return None, None
+
+
+def _dia_da_semana(low: str, md) -> bool:
+    """'sexta', 'até sexta', 'sexta-feira' são dia; 'a quinta versão' é ordinal."""
+    if md.group(1) not in _ORDINAIS or md.group(0).endswith("-feira"):
+        return True
+    return bool(_ANTES_DO_DIA.search(low[:md.start()]) or _DEPOIS_DO_DIA.match(low, md.end()))
 
 
 def prazo_de(texto: str, quando: float) -> tuple[Optional[str], Optional[str]]:
@@ -199,20 +271,21 @@ def prazo_de(texto: str, quando: float) -> tuple[Optional[str], Optional[str]]:
     elif re.search(r"\b(?:semana que vem|pr[óo]xima semana|next week)\b", low):
         dia, trecho = base.date() + dt.timedelta(days=7 - base.weekday()), "semana que vem"
     else:
-        md = _RE_DIA.search(low)
+        md = next((x for x in _RE_DIA.finditer(low) if _dia_da_semana(low, x)), None)
         if md:
             alvo = _DIAS[md.group(1)]
             adiante = (alvo - base.weekday()) % 7 or 7
             dia, trecho = base.date() + dt.timedelta(days=adiante), md.group(0)
 
     hora = None
-    ma = _RE_AMPM.search(t)
-    if ma:
-        h = int(ma.group(1)) % 12 + (12 if ma.group(3).lower() == "pm" else 0)
-        hora, trecho = (h, int(ma.group(2) or 0)), ma.group(0)
-    else:
+    for ma in _RE_AMPM.finditer(t):
+        h, mi = int(ma.group(1)), int(ma.group(2) or 0)
+        if h <= 12 and mi <= 59:   # "5:60pm" (erro de digitação) não é hora
+            hora, trecho = (h % 12 + (12 if ma.group(3).lower() == "pm" else 0), mi), ma.group(0)
+            break
+    if hora is None:
         for mh in _RE_HORA.finditer(t):
-            h, mi = int(mh.group(1)), int(mh.group(2) or 0)
+            h, mi = int(mh.group(1) or mh.group(3)), int(mh.group(2) or 0)
             if 0 <= h <= 23 and 0 <= mi <= 59 and (h >= 6 or mh.group(2)):
                 hora, trecho = (h, mi), mh.group(0).strip()
                 break
@@ -257,15 +330,23 @@ def promessas(minhas: list[dict], agora: Optional[float] = None) -> list[dict]:
         if agora - ts > JANELA_PROMESSAS:
             continue
         txt = sem_citacao(m.get("text") or "")
-        if not _VERBO.search(txt):
+        falado = texto_falado(m.get("text"))   # sem log ou código colado e sem links: o prazo sai do que você disse
+        if not _VERBO.search(falado):
             continue
         # frase a frase (e duas seguidas, para "Vou mandar o relatório. Até sexta."): a mesma mensagem pode
         # trazer uma promessa e um pedido ("We can deliver by Tuesday. Could you add me to the repo?")
-        frases = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n+", txt) if p.strip()]
-        cands = frases + [frases[i] + " " + frases[i + 1] for i in range(len(frases) - 1)]
+        frases = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n+", falado) if p.strip()]
+        cands = [(f, None) for f in frases] + [(frases[i] + " " + frases[i + 1], frases[i])
+                                               for i in range(len(frases) - 1)]
         prazo = trecho = frase = None
-        for f in cands:
-            if not _VERBO.search(f) or (_PEDIDO.search(f) and not _MINHA.search(f)):
+        for f, antes in cands:
+            # o "pode?" / "ok pra você?" do fim só confirma: não faz da frase um pedido
+            if not _VERBO.search(f) or (_PEDIDO.search(_FIM_CONFIRMA.sub("", f)) and not _MINHA.search(f)):
+                continue
+            # pergunta ("Quem vai rodar o deploy? Amanhã.") e o que já passou ("Ontem fiz o deploy às 15h")
+            if _pergunta(f) or (antes and _pergunta(antes) and not _VERBO.search(f[len(antes):])):
+                continue
+            if _ONTEM.search(f) and not _AGORA_EU.search(f):
                 continue
             prazo, trecho = prazo_de(f, ts)
             if prazo:
@@ -279,7 +360,7 @@ def promessas(minhas: list[dict], agora: Optional[float] = None) -> list[dict]:
             continue
         out.append({
             "key": f"pr:{m.get('channel')}:{m.get('ts')}",
-            "texto": frase[:160] if len(frase) >= 40 else _frase(txt, trecho), "mensagem": txt[:400],
+            "texto": frase[:160] if len(frase) >= 40 else _frase(falado, trecho), "mensagem": txt[:400],
             "prazo": prazo, "label": m.get("label"), "channel": m.get("channel"), "thread_ts": m.get("thread_ts"),
             "ts": m.get("ts"), "permalink": m.get("permalink"), "origem": "mensagem",
         })
@@ -360,7 +441,8 @@ class Varredura:
         grupos: dict[tuple, list[dict]] = {}
         for m in mencoes:
             ch = m.get("channel") or ""
-            if m.get("dm") or ch.startswith("D") or agora - _f(m["ts"]) > SETE_DIAS:
+            # de app (webhook, alerta de plantão): não há pessoa esperando resposta, nem leitura a gastar
+            if m.get("dm") or m.get("bot") or ch.startswith("D") or agora - _f(m["ts"]) > SETE_DIAS:
                 continue
             root = m.get("thread_ts") or m["ts"]
             if ch in canais_seguidos or f"{ch}:{root}" in seguidas:
@@ -377,13 +459,13 @@ class Varredura:
                 self.cache[ck] = {"L": L, "respondida": True, "checked": agora}
                 continue
             c = self.cache.get(ck)
-            if c and c.get("L") == L and c.get("respondida"):
+            if c and c.get("L") == L and (c.get("respondida") or c.get("sem_pedido")):
                 continue
             if (not c or c.get("L") != L or agora - c.get("checked", 0) > 900) and self._pode():
                 msgs = self.ler(ch, root, None, 80)
                 if msgs is not None:
                     self.cache[ck] = c = self._resumo_thread(msgs, L, root)
-                    if c.get("respondida"):
+                    if c.get("respondida") or c.get("sem_pedido"):
                         continue
             c = self.cache.get(ck) if (self.cache.get(ck) or {}).get("L") == L else None
             if c and c.get("pedidos") and all(_fechamento(p.get("text")) for p in c["pedidos"]):
@@ -423,23 +505,32 @@ class Varredura:
                                   "minha": _leve(mt), "contexto": (self.cache.get(ck) or {}).get("contexto") or [_leve(mt)]}
             else:
                 c = self.cache.get(ck)
-                if (not c or c.get("latest") != r["latest"]) and self._pode():
+                # quem ainda espera resposta é relido a cada 15 min: reagir ou responder na thread não muda o
+                # "latest". O que já não pede resposta ("valeu!", só conversa no grupo) não gasta leitura.
+                espera = _depois_pendente(c, minhas_thread, ch) if c else []
+                if r.get("tipo") == "grupo":
+                    espera = [d for d in espera if d.get("mencionaMe") or _tem_pergunta(d.get("text"))]
+                if ((not c or c.get("latest") != r["latest"] or (espera and agora - c.get("checked", 0) > 900))
+                        and self._pode()):
                     msgs = self.ler(ch, None, f"{agora - SETE_DIAS:.6f}", 20)   # o Slack ignora tudo com mais de 6 casas
                     if msgs is not None:
                         self.cache[ck] = self._resumo_dm(msgs, r["latest"])
             c = self.cache.get(ck)
             if not c:
                 continue
-            depois = c.get("depois") or []
-            if depois and all(_fechamento(d.get("text")) for d in depois):
-                depois = []   # "valeu!", "ok 👍": não pede resposta
+            # a sua resposta na thread de uma mensagem "também enviada para a conversa" (o Slack só marca o
+            # respondi na raiz): fica marcada no cache, e a ponte conta como respondida em "Fechar o dia"
+            for d in c.get("depois") or []:
+                if d.get("thread_ts") and minhas_thread.get((ch, d["thread_ts"]), 0) > _f(d.get("ts")):
+                    d["respondi"] = True
+            depois = _depois_pendente(c, minhas_thread, ch)
             if depois and not c.get("reagi"):
                 if r.get("tipo") == "grupo":
                     # As falas entre pedidos não são cobranças. Uma resposta na thread
                     # pode já ter resolvido uma menção que ainda aparece no grupo.
                     separadas = []
                     for d in depois:
-                        if not d.get("mencionaMe") and "?" not in (d.get("text") or ""):
+                        if not d.get("mencionaMe") and not _tem_pergunta(d.get("text")):
                             continue
                         raiz = d.get("thread_ts") or d["ts"]
                         if (ch, raiz) in marcadas or (ch, d["ts"]) in marcadas or f"{ch}:{raiz}" in seguidas:
@@ -460,19 +551,19 @@ class Varredura:
             elif c.get("eu_ultimo") and c.get("minha"):
                 mi = c["minha"]
                 idade = agora - _f(mi["ts"])
-                if "?" in (mi.get("text") or "") and 3600 < idade < SETE_DIAS:
+                if _tem_pergunta(mi.get("text")) and 3600 < idade < SETE_DIAS:
                     outros.append({"key": f"ao:{ch}", "tipo": r["tipo"], "channel": ch, "thread_ts": None,
                                    "ts": mi["ts"], "texto": mi.get("text"), "quem": (r.get("label") or "").lstrip("@"),
                                    "label": r.get("label"), "avatar": r.get("avatar")})
 
         # 3) as suas perguntas em canais e threads: alguém respondeu?
-        vistas = set()
+        vistas, apuradas = set(), set()
         for m in sorted(minhas, key=lambda x: -_f(x["ts"])):
             if m.get("tipo") == "dm":
                 continue
             ts = _f(m["ts"])
             txt, raw = sem_citacao(m.get("text") or ""), m.get("raw") or ""
-            if "?" not in txt or not (3600 < agora - ts < 3 * 86400):
+            if not _tem_pergunta(txt) or not (3600 < agora - ts < 3 * 86400):
                 continue
             if not (m.get("thread_ts") or "<@" in raw):
                 continue
@@ -495,15 +586,19 @@ class Varredura:
                         marcados = set(re.findall(r"<@([A-Z0-9]+)>", raw)) - {self.me}
                         sol = self.ler(ch, None, m["ts"], 15) or []
                         c["respondida"] = any(x.get("user") in marcados and x.get("mencionaMe")
-                                              and "?" not in (x.get("text") or "") for x in sol)
+                                              and not _tem_pergunta(x.get("text")) for x in sol)
                     self.cache[ck] = c
             c = self.cache.get(ck)
+            if c and c.get("ts") == m["ts"]:
+                apuradas.add((ch, m["ts"]))
             if not c or c.get("ts") != m["ts"] or c.get("respondida"):
                 continue
             quem = ", ".join(sorted(set(re.findall(r"@([A-ZÀ-Ý][\wÀ-ÿ]+(?: [A-ZÀ-Ý][\wÀ-ÿ]+)?)", txt)))) or None
             outros.append({"key": f"ao:{ch}:{root}", "tipo": m.get("tipo"), "channel": ch,
                            "thread_ts": m.get("thread_ts") or None, "ts": m["ts"], "texto": txt, "quem": quem,
                            "label": m.get("label"), "permalink": m.get("permalink")})
+        # a mesma pergunta pelo grupo (seção 2) e pela thread dela (aqui): vale o que esta seção apurou
+        outros = [x for x in outros if x["key"] != f"ao:{x['channel']}" or (x["channel"], x["ts"]) not in apuradas]
 
         # cache: esquece o que tem mais de 8 dias
         for k in [k for k, v in self.cache.items() if agora - v.get("checked", agora) > 8 * 86400]:
@@ -522,10 +617,20 @@ class Varredura:
         ult_eu = max((_f(m["ts"]) for m in pessoas if m.get("eu")), default=0)
         depois = [m for m in pessoas if not m.get("eu") and _f(m["ts"]) > ult_eu]
         pedidos = [m for m in depois if m.get("mencionaMe")]
+        # leitura que parou antes do fim (falha numa página, thread enorme) sem chegar à marcação: o que veio é
+        # mais antigo que ela, então vale a busca (nem pedidos daqui, nem esconder)
+        incompleta = any(m.get("incompleta") for m in msgs)
+        chegou = any(_f(m["ts"]) == L for m in msgs)
+        if incompleta and not chegou:
+            pedidos = []
         respondida = ult_eu >= L or bool(pedidos and pedidos[-1].get("reagi"))
         pai = next((m for m in pessoas if m["ts"] == root), None)
         titulo = (pai.get("text") or "").replace("\n", " ").strip()[:90] if pai and len(pessoas) > 1 else None
+        # a leitura chega até a mensagem que marcou você e nela não há pedido de pessoa: foi um app, ou a
+        # menção foi apagada ou tirada. Thread longa lida só no fim (a marcação ficou antes): vale a busca.
+        coberta = chegou or (not incompleta and any(m["ts"] != root and _f(m["ts"]) <= L for m in msgs))
         return {"L": L, "checked": self.agora, "respondida": respondida, "titulo": titulo,
+                "sem_pedido": not respondida and not pedidos and coberta,
                 "tem_thread": len(msgs) > 1, "pedidos": [_leve(m) for m in pedidos][-10:],
                 "contexto": [_leve(m) for m in pessoas[-8:]]}
 
@@ -536,6 +641,7 @@ class Varredura:
         eu_ultimo = bool(pessoas) and bool(pessoas[-1].get("eu"))
         return {"latest": latest, "checked": self.agora, "eu_ultimo": eu_ultimo,
                 "minha": _leve(pessoas[-1]) if eu_ultimo else None,
-                "depois": [{**_leve(m), "mencionaMe": m.get("mencionaMe")} for m in depois][-10:],
+                "depois": [{**_leve(m), "mencionaMe": m.get("mencionaMe"), "respondi": m.get("respondi")}
+                           for m in depois][-10:],
                 "reagi": bool(depois) and bool(depois[-1].get("reagi")),
                 "contexto": [_leve(m) for m in pessoas[-8:]]}

@@ -16,9 +16,22 @@ a ponte (Python) e a janela (ui/js).
     e já passaram 10 min desde a última leitura dela; ou
   - **urgente** (DM ou te marcaram): 1 min de calma, sem esperar os 10 min; ou
   - **teto**: a primeira pendente tem 20 min (conversa que não acalma lê assim mesmo).
-- Suas próprias mensagens não disparam leitura (vão junto na próxima).
+- Suas próprias mensagens não disparam leitura (vão junto na próxima). As de app (GitHub, CI,
+  alerta: `bot` no `history()`) também não, a não ser que te marquem. Numa leitura vão só as 20
+  mais novas delas (`APP_POR_LEITURA`; as que te marcam vão todas); as mais antigas saem de
+  `pendentes` como lidas, e no corte de 150 mensagens elas não ficam guardadas por estarem pendentes.
+- Mensagem já lida pelo Claude e editada depois no Slack (só as do canal, não as respostas em
+  thread): o texto guardado muda, ela ganha `editada` (a hora da edição, que conta como
+  mensagem nova para a calma e o teto) e volta para `pendentes`; o Claude a vê marcada "(editada)".
 - No máximo 2 leituras por ciclo, menções/DM primeiro.
 - Leitura automática desligada (Ajustes): só marca `analise_pendente` e espera o clique.
+- Falhou: espera 5, 10, 20 min… (até 2 h). Depois de 3 falhas seguidas (`c.falhas`) para de
+  tentar sozinho (`ritmo.motivo:'parou'`, só pelo clique), menos quando a última foi passageira
+  (`c.erro_passageiro`: `"rede"` para rede, Claude sobrecarregado/529 e erro 5xx; `"tempo"` para o
+  tempo esgotado do próprio Fio): aí espera mais, até 8 falhas seguidas (`FALHAS_MAX_QUEDA`). Uma
+  leitura que dá certo zera as conversas que esperavam por uma queda de rede; o tempo esgotado
+  fica (pode ser só daquela conversa). A Atividade avisa na primeira falha da série e quando para.
+  Sem login no Claude (ou sem ele instalado) não conta como falha: ver a seção 5.
 - Tempos multiplicados por `FIO_RITMO_ESCALA` (testes usam 0.05 ou menos).
 
 ## 2. Caderno da conversa
@@ -64,7 +77,7 @@ respeita a leitura automática desligada, o limite do plano e as falhas; "Ler ag
 
 Outros campos da conversa: `pendentes:[ts]`, `lido_claude_em`, `analise_pendente`,
 `ritmo: null | {n, motivo:'agitada'|'espaco'|'falhou', ate}` (n = mensagens de outros
-esperando o Claude; `ate` = quando ele lê no máximo).
+esperando o Claude, sem as de app que não te marcam; `ate` = quando ele lê no máximo).
 
 Chaves de "feito" (D.feitos): tarefa `tar:<k>:t<id>`, espera `ag:<k>:t<id>`
 (sem id, o antigo `hash(texto)`).
@@ -113,15 +126,15 @@ não acompanhada oferece "Acompanhar com o Claude".
 
 ## 4. Extras (sem Claude)
 
-- **Buscar em todas as mensagens**: `{action:'buscar', q, pagina}` → `window.__busca({q, pagina, ok,
+- **Buscar no Slack**: `{action:'buscar', q, pagina}` → `window.__busca({q, pagina, ok,
   itens:[{ts,user,userName,avatar,text,channel,label,tipo,thread_ts,permalink}], total, paginas, error})`.
-- **Agendar envio** (o "Agendar mensagem" do Slack; só texto, sem anexos):
+- **Enviar mais tarde** (o "Agendar mensagem" do Slack; só texto, sem anexos):
   `{action:'agendar', channel, thread_ts, texto, quando (epoch), pedido}` → `__resultado({acao:'agendar', pedido, ok, id, post_at, error})`.
   `{action:'agendadas'}` atualiza `D.agendadas = {itens:[{id, channel, post_at, text, thread_ts}], t}`;
   `{action:'desagendar', channel, id}` → `__resultado({acao:'desagendar', id, channel, ok, error})`.
 - **Respostas prontas**: `D.prontas = [{id, titulo, texto}]`; `{action:'pronta_salvar', titulo, texto, id?}`,
   `{action:'pronta_apagar', id}`.
-- **Me lembre se ninguém responder**: `{action:'cobrar', channel, ts, thread_ts, ate (epoch), texto, onde}`;
+- **Lembrar se ninguém responder**: `{action:'cobrar', channel, ts, thread_ts, ate (epoch), texto, onde}`;
   `D.cobrar = {"<canal>:<ts>": {channel, ts, thread_ts, ate, texto, onde, criado, avisado?}}`;
   `{action:'descobrar', key}`. Na hora, se ninguém (além de você) respondeu na thread da mensagem
   (ou na DM/grupo), o Fio avisa (tipo `cobrar`, desligável em Ajustes: `avisar_cobrar`); se responderam, some.
@@ -130,6 +143,13 @@ não acompanhada oferece "Acompanhar com o Claude".
 
 Se o Claude recusar por limite do plano, `D.claude_pausa = {ate, t}`: a leitura automática para
 até `ate` (o ritmo das conversas fica `{motivo:'limite', ate}`); "Ler agora" ainda tenta. Volta sozinho.
+
+Sem login no Claude (`/login`, chave inválida, token vencido) ou sem o Claude Code instalado:
+`D.claude_pausa = {ate, t, conta:true, instalar}`, com `ate` 10 min à frente. A barra mostra "Entre na
+sua conta do Claude" com "Entrar no Claude"; sem o Claude Code (`instalar:true`), "Instale o Claude Code"
+com o link para Ajustes. O painel diz o mesmo. Nenhuma conversa soma falha nem marca `falhou_em`. Passados os
+10 min, uma leitura tenta de novo; Conexões vendo o login (`claude auth status`) ou um "Ler agora"
+que dá certo tira a pausa na hora.
 
 ## 6. Abrir a DM com alguém
 

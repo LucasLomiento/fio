@@ -73,7 +73,7 @@ separado, sem enviar mensagens nem chamar o Claude.
 - **Adiar** tira a pendência da fila até a hora escolhida. O Fio avisa se o
   retorno passar do vencimento. Em *Adiados*, você pode mudar o horário ou
   trazer o item de volta. Uma nova cobrança pode antecipar o retorno do pedido.
-- **Lembrar** aparece nas tarefas com prazo quando o sino da barra está disponível.
+- **Lembrar** aparece nas tarefas com prazo quando o comando `lembrete` existe neste computador.
   Escolha uma hora futura e confirme a criação do lembrete.
 - **Fechar o dia** mostra o que você resolveu, o que ficou pendente e os
   retornos que aguarda. Clique em *Escolher itens* para adiar só uma parte ou
@@ -199,13 +199,13 @@ entre outras pessoas e as tarefas pessoais que elas criaram no Fio ficam de fora
 
 ## Extras
 
-- **Buscar no Fio e Slack** filtra as conversas e, a partir de duas letras,
+- **Buscar no Fio e no Slack** filtra as conversas e, a partir de duas letras,
   mostra também pendências, tarefas concluídas, adiados, rascunhos e envios
   agendados. A busca local funciona sem conexão e aceita palavras sem acento.
   Só o clique em *Buscar no Slack* consulta o histórico de mensagens.
-- **Agendar envio** (o mesmo "agendar mensagem" do Slack; só texto).
+- **Enviar mais tarde** (o mesmo "agendar mensagem" do Slack; só texto).
 - **Respostas prontas**: guarde um texto e use com um clique.
-- **Me lembre se ninguém responder**: numa mensagem sua, escolha quando; se
+- **Lembrar se ninguém responder**: numa mensagem sua, escolha quando; se
   ninguém tiver respondido até lá, o Fio avisa.
 
 ## Como funciona
@@ -222,6 +222,15 @@ Slack aberto pelo atalho usa um perfil próprio, `~/.config/Slack-fio`, copiado
 uma vez do seu (sem caches, ~20 MB) para você continuar logado. O perfil
 original `~/.config/Slack` fica intacto. Se o Slack recusar a porta por qualquer
 outro motivo, o lançador abre o Slack normal — você nunca fica sem Slack.
+No flatpak e no snap o perfil fica dentro da pasta do app
+(`~/.var/app/com.slack.Slack/config/Slack-fio` e `~/snap/slack/common/Slack-fio`).
+O Slack do snap ainda não foi conferido com o Fio.
+
+**Cuidado com a porta.** Ela escuta só em `127.0.0.1`: nenhum outro computador
+chega nela. Mas, enquanto o Slack aberto pelo Fio estiver aberto, qualquer
+programa deste computador consegue usá-la, sem senha, para ler as conversas e
+mandar mensagens como você. Não use o Fio num computador que outras pessoas
+também usam.
 
 Por essa porta o Fio:
 
@@ -236,10 +245,10 @@ Por essa porta o Fio:
    sessão autenticada** e, no ritmo descrito acima, manda o texto para o Claude.
 
 O **token do Slack nunca sai da página** — o Fio recebe só o texto das
-mensagens, que é o que o Claude precisa ler. As reuniões vêm do mesmo lugar que
-a barra do Omarchy já usa (cache do Thunderbird, com o Google Calendar do
-trabalho). Tudo roda na sua máquina; o único serviço externo é o Claude da sua
-conta Empresa, como quando você cola uma conversa no chat.
+mensagens, que é o que o Claude precisa ler. As reuniões vêm da cópia local da
+agenda do Thunderbird (por exemplo, um Google Calendar sincronizado). Tudo roda
+na sua máquina; o único serviço externo é o Claude da conta em que você entrou
+no Claude Code, como quando você cola uma conversa no chat.
 
 ## Instalar
 
@@ -247,6 +256,17 @@ conta Empresa, como quando você cola uma conversa no chat.
 para o seu usuário, sem pedir administrador, e põe o Fio no menu Iniciar. Serve o Slack do site e o da
 Microsoft Store (o da Store 4.53 aceita a porta e o perfil próprio, conferido num Windows 11). Os dados ficam
 em `%LOCALAPPDATA%\Fio`; o Slack aberto pelo Fio usa o perfil `%APPDATA%\Slack-fio`.
+
+No Windows, o Fio não fica na bandeja: fechar a janela encerra o Fio e os avisos de tarefas.
+
+O Slack aberto pelo menu Iniciar, pela barra de tarefas ou sozinho ao entrar no Windows (uma opção do próprio
+Slack) vem sem a porta, e o Fio mostra o Slack desconectado. Clique em *Fechar e reabrir o Slack* no Fio. Para não
+repetir isso todo dia, desligue nas preferências do Slack a opção de abrir ao entrar no Windows e abra o Slack
+pelo Fio (*Abrir o Slack pelo Fio*). Um link `slack://` aberto no navegador abre outro Slack, com o perfil
+normal, ao lado do Slack do Fio.
+
+Para desinstalar, use **Configurações → Aplicativos** do Windows. Ficam `%LOCALAPPDATA%\Fio` (os seus dados) e
+`%APPDATA%\Slack-fio` (uma cópia do Slack com o seu login): apague as duas pastas se não for mais usar o Fio.
 
 **Linux**: do pacote (`fio-<versão>-linux.tar.gz`, na página de versões do GitHub):
 
@@ -262,10 +282,16 @@ e cria os comandos `fio` e `fio-slack`. Se você executar `./instalar.sh` em um
 clone do Git, o Fio usa a própria pasta do projeto. Para carregar mudanças no
 código, use **Sair do Fio** na bandeja e abra o aplicativo de novo.
 
-Na primeira utilização, siga estes dois passos.
+Se o Slack estiver configurado para abrir ao entrar no computador, ele também
+passa a abrir pelo Fio (o `--remover` devolve o atalho original). Se você ligar
+essa opção do Slack depois, rode `./instalar.sh` de novo. O Fio usa o
+Python que tem o GTK 4 e o WebKit 6, mesmo com o conda, o pyenv ou um venv na
+frente do PATH. Sem o Slack instalado, o atalho dele não é criado: instale o
+Slack e rode `./instalar.sh` de novo.
 
-1. feche o Slack **por completo** (bandeja → Sair; fechar a janela não basta);
-2. abra o **Fio**: ele confere o Slack e o Claude e tem o botão *Abrir o Slack pelo Fio*.
+Na primeira utilização, abra o **Fio**: ele confere o Slack e o Claude. Se o
+Slack já estiver aberto, clique em *Fechar e reabrir o Slack* (ou feche o Slack
+com Ctrl+Q e clique em *Abrir o Slack pelo Fio*).
 
 Em monitores acima de 60 Hz, o Fio tenta usar o Electron do sistema se ele estiver
 instalado em `/usr/bin`. Nos demais casos ou se a janela falhar, usa o WebKit.
@@ -273,15 +299,33 @@ Para escolher o motor ao abrir, encerre o Fio e use `FIO_JANELA=webkit fio` ou
 `FIO_JANELA=electron fio`. Os dois usam os mesmos dados do Fio. Cada motor lembra
 separadamente a tela inicial, a visibilidade do painel e as seções recolhidas.
 
+A janela fica sem moldura nos compositores que arrumam as janelas sozinhos
+(Hyprland, sway, niri, i3 e parecidos). Nos outros, como GNOME e KDE, ela tem a
+moldura do sistema, para mover, mudar o tamanho e fechar com o mouse. Para
+escolher, use `FIO_MOLDURA=0 fio` (sem) ou `FIO_MOLDURA=1 fio` (com). O botão
+direito só tem copiar, recortar, colar e selecionar; com `FIO_DEBUG=1`, o WebKit
+mostra o menu inteiro, com *Inspecionar elemento*.
+
 Para desfazer: `~/.local/lib/fio/instalar.sh --remover` (os dados em `~/.local/share/fio` ficam).
 
-Para montar o pacote: `pacote/montar.sh` (sai em `dist/`, só com o que está salvo no git). O instalador do
-Windows se monta no Windows, com o Python 3.12 (o `py` do python.org, o do `uv`, ou outro em
-`$env:FIO_PYTHON`) e o Inno Setup 6:
+Os dados ficam em `~/.local/share/fio` (no Windows, `%LOCALAPPDATA%\Fio`):
+
+- `state.json`: tarefas, conversas acompanhadas, cadernos e ajustes;
+- `state.json.bak`: cópia de segurança, refeita a cada início e uma vez por dia. Se o `state.json`
+  estiver danificado, bloqueado por outro programa ou sumir, o Fio volta essa cópia e avisa na barra de baixo;
+- `state.json.corrompido-<data>`: o arquivo danificado, guardado para conferir depois;
+- `fio.log`: os erros que o Fio contornou sozinho, no Linux e no Windows. Passou de 1 MB, o antigo vira
+  `fio.log.1`. No Windows, o `slack.log` conta como o Fio abriu o Slack.
+
+Para montar o pacote: `pacote/montar.sh` (sai em `dist/`, só com o que está salvo no git; com mudanças não
+salvas em `bin`, `fio`, `ui` ou `instalar.sh`, ele para e pede o commit). O instalador do
+Windows se monta no Windows, com o git, o Python 3.12 (o `py` do python.org, o do `uv`, ou outro em
+`$env:FIO_PYTHON`) e o Inno Setup 6. Ele também para com mudanças não salvas em `fio`, `ui` ou
+`pacote\windows`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File pacote\windows\montar.ps1                     # sai em dist\
-powershell -ExecutionPolicy Bypass -File pacote\windows\montar.ps1 -SubirVersao patch  # sobe a versão antes (ou minor, major)
+powershell -ExecutionPolicy Bypass -File pacote\windows\montar.ps1 -SubirVersao patch  # só sobe a versão (ou minor, major); depois, commit e montar
 ```
 
 Fica só o instalador mais novo em `dist\` (com o `.sha256`).
@@ -321,7 +365,8 @@ atualizador precisam de uma primeira instalação manual para receber esse recur
 ```bash
 teste/rodar.sh              # abre o Fio contra um "Slack de mentira"
 teste/rodar.sh --previa     # janela Linux com recarga automática do HTML, CSS e JavaScript
-teste/rodar.sh --offscreen  # roda escondido e salva teste/ultimo-print.png
+teste/rodar.sh --offscreen  # roda escondido e salva um print em /tmp/fio-ultimo-print.png
+PRINT=teste/ultimo-print.png teste/rodar.sh --offscreen  # troca a imagem do início deste README
 FOTOS=/tmp/f teste/fotos.sh preparar                  # para tirar prints de telas específicas
 FOTOS=/tmp/f teste/fotos.sh foto chat "abrirChat('C0AURO1')"
 FOTOS=/tmp/f teste/fotos.sh parar
@@ -343,6 +388,9 @@ build\windows\venv\Scripts\python.exe teste\rodar_windows.py --print    # confer
 build\windows\venv\Scripts\python.exe teste\rodar_windows.py --print --exe build\windows\dist\Fio\Fio.exe  # o Fio.exe montado
 ```
 
+Lá, o Slack que o Fio abriria é um `.cmd` de mentira (`FIO_SLACK_BIN`), e *Fechar e reabrir o Slack* só fecha o
+que ele abriu: o seu Slack de verdade continua aberto.
+
 Testes automáticos (sem a conta real, sem gastar o Claude):
 
 ```bash
@@ -354,7 +402,7 @@ python3 teste/interface.py --fluidez  # rolagem simulada no monitor com 50 e 200
 python3 teste/atualizacao.py  # GitHub simulado, aceite, integridade dos pacotes e recuperação da instalação
 python3 teste/bandeja.py   # fechar, reabrir e sair nos dois motores com Xvfb, python-xlib e dbus-run-session
 python3 teste/unidade.py   # o caderno: numerar, aplicar o que o Claude devolve, migrar o estado antigo
-python3 teste/ponta.py     # ponta a ponta (~4 min): ritmo, caderno, limite do plano, modo líder, busca, agendar, lembrete
+python3 teste/ponta.py     # ponta a ponta (~4 min): ritmo, caderno, limite do plano, modo líder, busca, agendar, lembrete, chat
 ```
 
 O `ponta.py` roda a ponte de verdade com os tempos do ritmo encurtados
@@ -366,7 +414,11 @@ O Slack de mentira tem seções, arquivos (imagem, PDF, planilha), reações, ap
 mensagem editada e aceita enviar arquivos, reagir, editar, apagar e marcar como
 lida (`/_enviadas` mostra o que o Fio mandou). Os testes usam um **Claude de
 mentira** (`teste/claude-falso/claude`, respostas de roteiro) para não gastar o
-limite do plano; `CLAUDE_REAL=1 teste/rodar.sh` usa o de verdade.
+limite do plano; `CLAUDE_REAL=1 teste/rodar.sh` usa o de verdade. O `lembrete` e o
+app do Slack também são de mentira (`teste/bin-falso`): *Lembrar* e *Abrir no Slack*
+não saem do teste. O `pgrep` de lá nunca acha o Slack, para *Fechar e reabrir o Slack*
+não fechar o Slack de verdade. Os prints e o `teste/interface.py` abrem a janela sem
+moldura (`FIO_MOLDURA=0`), igual em qualquer desktop.
 
 ## Precisa de
 
@@ -377,8 +429,9 @@ limite do plano; `CLAUDE_REAL=1 teste/rodar.sh` usa o de verdade.
 - **O Claude Code** (`claude`), com a sua conta.
 - Opcional: `notify-send` (avisos de tarefas); para as reuniões, o Thunderbird
   com a agenda em modo offline e `python-dateutil` (o Fio lê o cache do
-  Thunderbird com a cópia que vem nele, `fio/agenda_thunderbird.py`, ou com o
-  plugin do relógio do Omarchy, se existir).
+  Thunderbird sempre com a cópia que vem nele, `fio/agenda_thunderbird.py`; o
+  plugin do relógio do Omarchy só entra se essa cópia faltar). Serve também o
+  Thunderbird do Snap e do Flatpak.
 
 No **Windows** a janela é o WebView2 (o motor do Edge, que já vem no Windows 10 e 11) e o resto do Fio é o
 mesmo; o `claude` vem do instalador oficial (`irm https://claude.ai/install.ps1 | iex` no PowerShell) ou do
@@ -400,6 +453,8 @@ Ainda não roda no **macOS**.
 O teste de ponta a ponta (`teste/rodar.sh`) usa um Slack de mentira que imita
 essa estrutura. Se o Slack mudar o DOM, `fio/pagejs/agent.js` é onde ficam os
 seletores (`window.__FIO._alvo(el)` mostra o que ele entende de um elemento).
+A versão do agente é o hash do próprio `agent.js`: não há número para subir à mão.
+Mudou o arquivo, reabra o Fio e o Slack aberto recebe o agente novo.
 
 ## Mapa
 
@@ -411,7 +466,7 @@ seletores (`window.__FIO._alvo(el)` mostra o que ele entende de um elemento).
 | `fio/pendencias.py` | quem espera você, promessas e prazos no texto, esperando dos outros (sem Claude) |
 | `fio/claude.py` | `claude -p` com JSON Schema (caderno, resposta, resumos) |
 | `fio/caderno.py` | o caderno de cada conversa: aplica o que o Claude devolve, tarefas com número |
-| `fio/extras.py` | busca, agendar envio, respostas prontas, "me lembre se ninguém responder" |
+| `fio/extras.py` | busca, enviar mais tarde, respostas prontas, "lembrar se ninguém responder" |
 | `docs/caderno-ritmo-lider.md` | o contrato entre a ponte e a janela (ritmo, caderno, modo líder, extras) |
 | `fio/calendario.py` | reuniões de hoje (cache do Thunderbird; marca as da equipe no modo líder) |
 | `fio/agenda_thunderbird.py` | leitor do cache de agenda do Thunderbird (cópia do plugin do relógio) |
@@ -436,6 +491,6 @@ seletores (`window.__FIO._alvo(el)` mostra o que ele entende de um elemento).
 | `ui/js/telas.js` | navegação, fechar o dia, seu jeito, ajustes, boas-vindas |
 | `ui/js/painel.js` | painel da direita (thread, Claude, detalhes, hoje) e a paleta |
 | `ui/js/equipe.js` | Pessoas, pendências por contato e modo líder |
-| `ui/js/extras.js` | busca nas mensagens, enviar mais tarde, respostas prontas, "me lembre se ninguém responder" |
+| `ui/js/extras.js` | busca nas mensagens, enviar mais tarde, respostas prontas, "lembrar se ninguém responder" |
 | `ui/js/eventos.js` | cliques, digitação, arrastar e soltar, respostas do app |
 | `slack/manifest.json.ref` | o caminho "app no workspace" — **não usado** (pedia aprovação do admin) |

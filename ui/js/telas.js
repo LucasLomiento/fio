@@ -18,7 +18,7 @@ function selecionar(sel,fila){
   if(naFila(sel) && fila) Object.assign(UI,fila);
   if(UI.rtab==='thread') UI.rtab='claude';
   avisarVivos();
-  if(sel==='ajustes') send({action:'checar'});
+  if(sel==='ajustes'){ chkPedido=true; send({action:'checar'}); }
   if(D){
     renderTop(); renderSide(); renderMain(true); renderRight();
     if(trocarFiltro && UI.itemAgora && (painelVisivel() || UI.expandido)) revelarItem(UI.itemAgora);
@@ -46,11 +46,19 @@ function manterRolagem(M, fn){
   fn();
   const n=M.querySelector('.home'); if(n) n.scrollTop=st;
 }
+// Slack aberto do jeito normal, sem a porta do Fio: "Abrir pelo Fio" só traria esse Slack para a frente.
+// O núcleo decide (o Slack do Fio ainda subindo, com a porta fechada, não conta)
+function slackSemPorta(){ return !D.slack_ok && !!(CHK && CHK.slack && CHK.slack_sem_porta); }
+function botaoSlack(cls, texto){
+  return slackSemPorta() ? `<button class="btn ${cls}" data-act="reabrir-slack">Fechar e reabrir o Slack</button>`
+    : `<button class="btn ${cls}" data-act="slack">${texto}</button>`;
+}
 function avisoConexao(){
   if(D.slack_ok) return '';
-  return `<div class="aviso" style="margin:0 0 6px"><span class="dot err"></span><div class="tx"><div class="a">O Slack não está conectado ao Fio</div>
-    <div class="b">O Fio usa o Slack aberto no seu computador. Abra o Slack pelo Fio para ver e responder as conversas.</div></div>
-    <div class="acts"><button class="btn sm primary" data-act="slack">Abrir o Slack pelo Fio</button><button class="btn sm ghost" data-sel="ajustes">Ajuda</button></div></div>`;
+  const sem=slackSemPorta();
+  return `<div class="aviso" style="margin:0 0 6px"><span class="dot err"></span><div class="tx"><div class="a">${sem?'O Slack está aberto sem a conexão do Fio':'O Slack não está conectado ao Fio'}</div>
+    <div class="b">${sem?'Para conectar sua conta, o Fio precisa fechar o Slack e abrir de novo.':'O Fio usa o Slack aberto no seu computador. Abra o Slack pelo Fio para ver as conversas e responder a elas.'}</div></div>
+    <div class="acts">${botaoSlack('sm primary','Abrir o Slack pelo Fio')}<button class="btn sm ghost" data-sel="ajustes">Ajuda</button></div></div>`;
 }
 
 // Ações compartilhadas pela fila, pelo fechamento do dia e pela página de uma pessoa.
@@ -63,7 +71,7 @@ function tituloItem(it){
   if(it.tipo==='cobrar') return 'Lembrete: '+i.texto;
   if(it.tipo==='entrega') return (i.dono&&i.dono!=='eu'?primeiroNome(i.dono)+': ':'')+i.texto;
   if(it.tipo==='frente') return i.texto;
-  return 'Esperando '+(i.quem||i.onde);
+  return 'Esperando '+(i.quem||'resposta em '+i.onde);
 }
 function acaoItem(key, acao, el){
   const it=ITENS[key]; if(!it) return;
@@ -84,8 +92,8 @@ function acaoItem(key, acao, el){
   if(acao==='adiar') menuAdiar(el,{...i,tituloAdiar:tituloItem(it)});
 }
 function resolver(key, titulo, msg, lembrete){
-  send({action:'dispensar',key,titulo}); D.feitos=D.feitos||{}; D.feitos[key]=agora();
-  const d=D.dia||(D.dia={}); (d.resolvidas||(d.resolvidas=[])).push({key,titulo,t:agora()});
+  send({action:'dispensar',key,titulo,lembrete}); D.feitos=D.feitos||{}; D.feitos[key]=agora();
+  const d=D.dia||(D.dia={}); (d.resolvidas||(d.resolvidas=[])).push({key,titulo,t:agora(),lembrete});
   toast(msg||'Marcado como resolvido', [{t:'Desfazer', fn:()=>{desfazer(key); if(lembrete) restaurarCobranca(lembrete);}}]); render(D);
 }
 // a mesma entrega pode ter mais de uma chave (a tarefa do caderno e a promessa que a pessoa escreveu)
@@ -96,7 +104,11 @@ function resolverVarios(keys, titulo, msg){
 }
 function desfazer(key){
   send({action:'dispensar',key,desfazer:true}); if(D.feitos) delete D.feitos[key];
-  if(D.dia&&D.dia.resolvidas) D.dia.resolvidas=D.dia.resolvidas.filter(r=>r.key!==key); render(D);
+  // O item volta com o lembrete que tinha ao ser resolvido.
+  const lembrete=D.dia?.resolvidas?.find(r=>r.key===key)?.lembrete;
+  if(D.dia&&D.dia.resolvidas) D.dia.resolvidas=D.dia.resolvidas.filter(r=>r.key!==key);
+  if(lembrete) restaurarCobranca(lembrete);
+  render(D);
 }
 // ======================================================================
 // início
@@ -104,7 +116,7 @@ function desfazer(key){
 function passosIniciais(){
   const e=D.estilo;
   return [
-    {feito:!!D.slack_ok, t:'Conectar o Slack', d:'Use a conta aberta neste computador.', bt:D.slack_ok?'':'<button class="btn sm" data-act="slack">Abrir pelo Fio</button>'},
+    {feito:!!D.slack_ok, t:'Conectar o Slack', d:'Use a conta aberta neste computador.', bt:D.slack_ok?'':botaoSlack('sm','Abrir pelo Fio')},
     {feito:!!(e&&(e.guia||e.desligado)), t:'Personalizar as respostas', d:'Se quiser, ensine o Claude a escrever no seu tom.', bt:`<button class="btn sm" data-sel="estilo">${ICON.pen} Seu jeito</button>`},
     {feito:seguidas().length>0, t:'Acompanhar uma conversa', d:'O Claude reúne pedidos, decisões e prazos das conversas que você escolher.', bt:`<button class="btn sm" data-act="pal">${ICON.plus} Escolher</button>`},
     {feito:localStorage.getItem('fio.enviou')==='1', t:'Responder pelo Fio', d:'Abra uma conversa na lateral e escreva sua resposta.', bt:''},
@@ -130,7 +142,7 @@ function escolherAdiamentos(acao){
   foco?.focus({preventScroll:true});
 }
 function loteDoDia(fila,selecao){
-  const abertas=paraFechar(fila), ate=retornoEm();
+  const abertas=paraFechar(fila), ate=proximoRetorno();
   const itens=selecao?abertas.filter(i=>selecao.has(versaoDoDia(i))):abertas;
   const vencidas=itens.filter(i=>i.pi.cls==='late').length;
   const aVencer=itens.filter(i=>riscoAdiamento(i,ate)).length;
@@ -185,12 +197,12 @@ function renderDia(M,selecao=selecaoDoDia()){
   const avisos=[];
   if(vencidas) avisos.push(quantidade(vencidas,'prazo já venceu','prazos já venceram'));
   if(aVencer) avisos.push(quantidade(aVencer,'prazo vence até o retorno','prazos vencem até o retorno'));
-  const qtd=quantidade(itens.length,'item','itens');
-  const acao=!itens.length?'Adiar para amanhã':confirmar?`Adiar ${qtd} mesmo assim`:`Adiar ${qtd} para amanhã`;
+  const qtd=quantidade(itens.length,'item','itens'), depois=diaDoRetorno(ate), volta=quandoFuturo(ate);
+  const acao=!itens.length?'Adiar para '+depois:confirmar?`Adiar ${qtd} mesmo assim`:`Adiar ${qtd} para ${depois}`;
   const opcao=(modo,t)=>`<button class="btn sm ghost" data-act="escolher-lote" data-lote="${modo}">${t}</button>`;
   const comandos=selecao && n?(itens.length===n?opcao('limpar','Desmarcar todas'):opcao('todas','Marcar todas'))+
     opcao('sair','Sair da seleção'):n>1?opcao('escolher','Escolher itens'):'';
-  const titulo=selecao && n?`Adiar para amanhã <span>${itens.length} de ${n}</span>`:`Pendências de hoje <span>${n}</span>`;
+  const titulo=selecao && n?`Adiar para ${depois} <span>${itens.length} de ${n}</span>`:`Pendências de hoje <span>${n}</span>`;
   const html=`<div class="head cab-preferencias"><div class="tx"><h1>Fechar o dia</h1><div class="sub">${dataLonga()}</div></div>
       <button class="btn ghost sm" data-sel="">${ICON.home} Meu dia</button></div>
       <div class="home"><div class="fechamento" id="fechamento">
@@ -199,7 +211,7 @@ function renderDia(M,selecao=selecaoDoDia()){
             <div class="revisar-lote">
               <div id="resumo-lote" aria-live="polite">
                 ${avisos.length?`<strong class="warn">${avisos.join(' · ')}.</strong>`:''}
-                ${!itens.length?`Escolha o que volta amanhã às ${hhmm(ate)}.`:confirmar?`Adiar ${qtd} até amanhã às ${hhmm(ate)}?`:`Retorno amanhã às ${hhmm(ate)}.`} Os prazos continuam os mesmos.
+                ${!itens.length?`Escolha o que volta ${volta}.`:confirmar?`Adiar ${qtd} até ${volta}?`:`Retorno ${volta}.`} Os prazos continuam os mesmos.
               </div>
               <div class="row">
                 <button class="btn primary adiar-lote" aria-describedby="resumo-lote" data-act="adiar-tudo" ${itens.length?'':'disabled'} ${confirmar?'data-confirmar':''}>${ICON.clock} ${acao}</button>
@@ -225,24 +237,31 @@ function renderDia(M,selecao=selecaoDoDia()){
 
 // Seu jeito de escrever
 let ultimoEstilo='';
+function metaGuia(e){
+  const desde=e.desde?' desde '+new Date(e.desde*1000).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'}):'';
+  return [e.n_mensagens?`${e.n_mensagens} mensagens${desde}`:'',e.atualizado?'Atualizado '+haQuanto(e.atualizado):'',e.editado?'Editado por você':''].filter(Boolean).join(' · ');
+}
 function renderEstilo(M, forcar){
   const e=D.estilo, apr=D.ocupado?.__estilo;
-  const ass=[e?.atualizado,e?.desligado,e?.n_mensagens,apr,D.slack_ok].join('|');
-  if(!forcar && ass===ultimoEstilo && $('#estilo-view')) return;
+  const ass=[e?.atualizado,e?.desligado,e?.n_mensagens,apr,D.slack_ok,slackSemPorta()].join('|');
+  if(!forcar && ass===ultimoEstilo && $('#estilo-view')){
+    // Editar o guia muda só esta linha. Refazer a tela apagaria o desfazer do campo.
+    const linha=$('#meta-guia'), meta=e?.guia?metaGuia(e):'';
+    if(Boolean(linha)===Boolean(meta)){ if(linha) linha.textContent=meta; return; }
+  }
   ultimoEstilo=ass;
   const antigo=$('#guia'), restaurar=guardarSelecao(antigo);
   const acaoAtiva=document.activeElement?.closest('#estilo-view [data-estilo]')?.dataset.estilo;
   const exemplosAbertos=$('#exemplos-guia')?.open;
   const privado=`<p class="nota-escrita">Para criar o guia, o Fio lê até 600 mensagens recentes suas no Slack e, em alguns casos, a mensagem anterior. O Claude recebe trechos dessas conversas. O guia e os exemplos ficam neste computador e acompanham os pedidos de escrita ao Claude.</p>`;
   const conectar=D.slack_ok?'':`<p class="muted">Conecte o Slack para ${e?.guia?'atualizar':'criar'} o guia.</p>
-    <button class="btn ${e?.guia?'sm':'primary'}" data-act="slack">Abrir o Slack pelo Fio</button>`;
+    ${botaoSlack(e?.guia?'sm':'primary','Abrir o Slack pelo Fio')}`;
   let corpo;
   if(apr){
     corpo=`<section><h2>Preparando seu guia</h2><p role="status">${cap(esc(apr))}…</p>
       <p class="muted">Leva cerca de um minuto. Você pode continuar trabalhando no Fio.</p></section>`;
   }else if(e?.guia){
-    const desde=e.desde?' desde '+new Date(e.desde*1000).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'}):'';
-    const meta=[e.n_mensagens?`${e.n_mensagens} mensagens${desde}`:'',e.atualizado?'Atualizado '+haQuanto(e.atualizado):'',e.editado?'Editado por você':''].filter(Boolean);
+    const meta=metaGuia(e);
     const apagar=armado('esquecer'), substituir=e.editado&&armado('reaprender');
     const mesmoGuia=antigo && antigo.dataset.versao===String(e.atualizado||'');
     const texto=mesmoGuia?antigo.value:e.guia;
@@ -251,7 +270,7 @@ function renderEstilo(M, forcar){
         <p id="uso-guia" class="muted">Edite as orientações que o Claude usa para escrever seus rascunhos. O Fio salva as mudanças automaticamente.</p>
         <textarea id="guia" aria-describedby="uso-guia" aria-invalid="${!texto.trim()}" aria-errormessage="erro-guia" data-versao="${esc(e.atualizado||'')}" spellcheck="false">${esc(texto)}</textarea>
         <p id="erro-guia" class="err" role="alert">O guia em branco não será salvo. Escreva uma orientação ou use “Apagar guia” abaixo.</p>
-        ${meta.length?`<small>${esc(meta.join(' · '))}</small>`:''}
+        ${meta?`<small id="meta-guia">${esc(meta)}</small>`:''}
       </section>
       ${e.idiomas?`<section><h2>Idiomas</h2><p>${esc(e.idiomas)}</p></section>`:''}
       ${e.frases?.length?`<section><h2>Expressões frequentes</h2><div class="frases">${e.frases.map(f=>`<span>${esc(f)}</span>`).join('')}</div></section>`:''}
@@ -290,13 +309,14 @@ function renderEstilo(M, forcar){
 }
 
 // Ajustes
-let CHK=null;
+let CHK=null, chkPedido=false;
 function linhaChk(estado, titulo, texto, botoes=''){
   const ic=estado==='ok'?ICON.check:estado==='warn'?'!':estado==='err'?ICON.x:'<span class="spin"></span>';
   return `<div class="chk"><div class="ico ${estado}" aria-hidden="true">${ic}</div>
     <div class="tx"><div class="a">${titulo}</div><div class="b">${texto}</div></div>${botoes}</div>`;
 }
 function assinaturaClaude(negrito){
+  if(CHK && !CHK.claude_logado) return 'Entre no Claude para o Fio ler as conversas';
   const pl=CHK?.claude_plano?esc(cap(String(CHK.claude_plano))):'';
   return 'O Fio usa a sua assinatura do Claude'+(pl?' (plano '+(negrito?'<b>'+pl+'</b>':pl)+')':'');
 }
@@ -306,9 +326,11 @@ function conexoesHTML(){
   let h='';
   if(D.slack_ok) h+=linhaChk('ok','Slack',`Conectado${c.nome?' como <b>'+esc(c.nome)+'</b>':''}${c.time?' em <b>'+esc(c.time)+'</b>':''}.`);
   else if(!c.slack) h+=linhaChk('err','Slack','Instale o aplicativo do Slack neste computador para conectar sua conta.');
-  else if(c.slack_aberto && !c.slack_porta) h+=linhaChk('warn','Slack','Para conectar sua conta, o Fio precisa fechar e abrir o Slack.',
-    '<button class="btn sm primary" data-act="reabrir-slack">Fechar e reabrir Slack</button>');
-  else if(c.slack_porta) h+=linhaChk('warn','Slack','Entre na sua conta na janela do Slack.');
+  else if(c.slack_sem_porta) h+=linhaChk('warn','Slack','Para conectar sua conta, o Fio precisa fechar e abrir o Slack.',
+    '<button class="btn sm primary" data-act="reabrir-slack">Fechar e reabrir o Slack</button>');
+  else if(c.slack_porta && c.slack_sem_login) h+=linhaChk('warn','Slack','Entre na sua conta na janela do Slack.');
+  // porta aberta e a ponte ainda sem ler a página, ou o Slack do Fio ainda subindo
+  else if(c.slack_porta || c.slack_aberto) h+=linhaChk('','Slack','Conectando ao Slack…');
   else h+=linhaChk('err','Slack','O aplicativo está fechado.','<button class="btn sm primary" data-act="slack">Abrir pelo Fio</button>');
   if(!c.claude) h+=linhaChk('warn','Claude','Instale o Claude Code para usar resumos e sugestões de escrita. O chat funciona sem ele.');
   else if(!c.claude_logado) h+=linhaChk('warn','Claude','Entre na sua conta para usar o Claude Code.','<button class="btn sm primary" data-act="entrar-claude">Entrar no Claude</button>');
@@ -334,7 +356,8 @@ function ajustesJanela(c){
     'Fechar a janela também encerra o acompanhamento das tarefas.';
   return `<section class="grupo" id="aj-janela"><h2>Janela</h2>
     ${D.bandeja?opt('segundo_plano','Continuar em segundo plano ao fechar',texto,manter):
-      '<p class="nota-ajustes">A bandeja do sistema está indisponível. Fechar a janela encerra o Fio.</p>'}
+      `<p class="nota-ajustes">${D.sistema==='windows'?'No Windows, fechar a janela encerra o Fio e os avisos de tarefas.':
+        'A bandeja do sistema está indisponível. Fechar a janela encerra o Fio.'}</p>`}
     </section>`;
 }
 function ajustesGerais(c){
@@ -400,6 +423,8 @@ function renderAjustes(M, forcar){
   else if(destino==='conexoes') UI.ajSecao='conexoes';
   else if(!$('.aj',M)) UI.ajSecao=$('#estilo-view')?'escrita':'geral';
   const secao=UI.ajSecao;
+  // O Fio pode abrir direto em Ajustes, sem passar por selecionar().
+  if(!CHK && !chkPedido){ chkPedido=true; send({action:'checar'}); }
   const abas=Object.entries(SECOES_AJUSTES).map(([k,nome])=>
     `<button id="aj-sec-${k}" data-act="aj-secao" data-secao="${k}" aria-pressed="${secao===k}">${nome}</button>`).join('');
   const conteudo=({geral:ajustesGerais,avisos:ajustesAvisos,escrita:ajustesEscrita,conexoes:ajustesConexoes})[secao](c);
@@ -448,14 +473,21 @@ function pintarBV(checar=true){
     corpo=`<p class="lead">Organize suas tarefas e acompanhe o que ainda precisa de uma resposta no Slack.</p>
       ${linha(ICON.listaAberta,'Nova tarefa','Anote o próximo passo e o prazo, mesmo sem conexão.')}
       ${linha(ICON.thread,'Conversas','Transforme uma mensagem em tarefa e volte ao pedido original com um clique.')}
-      ${linha(ICON.flag,'Acompanhadas','Escolha as conversas em que o Claude pode identificar tarefas, decisões e prazos.')}`;
+      ${linha(ICON.spark,'Acompanhadas','Escolha as conversas em que o Claude pode identificar tarefas, decisões e prazos.')}`;
     acao='Começar';
   }else if(passo===1){
     titulo='Conexões';
     corpo=`<p class="lead">O Fio usa a conta aberta no aplicativo do Slack deste computador.</p>
       ${conexoesHTML()}${D.slack_ok?'':'<p class="muted">O Fio verifica a conexão a cada 3 segundos.</p>'}`;
     if(!D.slack_ok) acao='Continuar sem o Slack';
-    if(checar){ send({action:'checar'}); BV.timer=setInterval(()=>send({action:'checar'}),3000); }
+    BV.slackPintado=!!D.slack_ok;
+    // Cada conferência roda o Claude Code (auth status): nada com a janela escondida nem com tudo conectado
+    // (e já na tela); com o Slack já conectado, só a cada 15 s.
+    if(checar){ send({action:'checar'}); BV.ticks=0; BV.timer=setInterval(()=>{
+      BV.ticks++;
+      if(document.hidden || D.slack_ok && BV.slackPintado && (CHK?.claude_logado || BV.ticks%5)) return;
+      send({action:'checar'});
+    },3000); }
   }else if(passo===2){
     const e=D.estilo, apr=D.ocupado?.__estilo;
     titulo='Seu jeito de escrever';
@@ -463,8 +495,9 @@ function pintarBV(checar=true){
       ${apr?`<p role="status">${cap(esc(apr))}… Você pode continuar enquanto o guia fica pronto.</p>`
         :e?.guia?`<p class="ok">${ICON.check} Seu guia de escrita está pronto.</p>`
         :`<p>O Fio lê até 600 mensagens suas e, em alguns casos, a mensagem anterior. O Claude recebe esses trechos para preparar o guia. Nenhuma mensagem é enviada no Slack.</p>
-          <button class="btn" data-estilo="aprender" ${D.slack_ok?'':'disabled'}>${ICON.pen} Criar guia de escrita</button>
-          ${D.slack_ok?'':'<p class="muted">Conecte o Slack para criar o guia.</p>'}`}`;
+          <button class="btn" data-estilo="aprender" ${D.slack_ok&&!(CHK&&!CHK.claude_logado)?'':'disabled'}>${ICON.pen} Criar guia de escrita</button>
+          ${!D.slack_ok?'<p class="muted">Conecte o Slack para criar o guia.</p>'
+            :CHK&&!CHK.claude_logado?'<p class="muted">Entre no Claude em Conexões para criar o guia.</p>':''}`}`;
     if(!e?.guia&&!apr) acao='Fazer depois';
   }else if(passo===3){
     const ja=new Set(seguidas().map(c=>c.channel||c.k));

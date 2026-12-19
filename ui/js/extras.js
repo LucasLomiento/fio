@@ -1,7 +1,7 @@
 "use strict";
 // ======================================================================
 // extras sem Claude: buscar nas mensagens, enviar mais tarde, respostas prontas,
-// "me lembre se ninguém responder" e o aviso de limite do plano
+// "lembrar se ninguém responder" e o aviso de limite do plano
 // (contrato em docs/caderno-ritmo-lider.md, partes 4 e 5)
 // ======================================================================
 
@@ -21,7 +21,9 @@ function opcoesMaisTarde(){
   const h1=Math.round(agora()/60)*60+3600;
   const ops=[{t:'Daqui a 1 hora', d:'às '+hhmm(h1), quando:h1}];
   for(const {t,quando} of retornosRapidos()) ops.push({t,d:diaCurto(quando),quando});
-  return ops;
+  // o agendamento pede pelo menos 1 minuto (o seletor, 2): nada colado em agora nem repetido
+  const vale=ops.filter(o=>o.quando-agora()>=120);
+  return vale.filter((o,j)=>vale.findIndex(x=>Math.abs(x.quando-o.quando)<60)===j);
 }
 // o menu reaberto no mesmo lugar (para os passos de um mesmo menu)
 function abrirMenuAqui(itens, titulo){
@@ -128,7 +130,7 @@ function pintarBusca(){
   let h='';
   if(!q) h=`<div class="vazio">Escreva uma palavra e clique em Buscar.</div>`;
   else if(BUSCA.erro && !BUSCA.itens.length) h=`<div class="center-msg" style="padding:50px 0"><div class="big">Não consegui buscar</div>
-      <div>${BUSCA.erro==='o Slack não está conectado'?'O Slack não está conectado ao Fio.':'O Slack respondeu: '+esc(BUSCA.erro)}</div>
+      <div>${BUSCA.erro==='o Slack não está conectado'?'O Slack não está conectado ao Fio.':esc(erroSlack(BUSCA.erro))}</div>
       <div style="margin-top:12px"><button class="btn" data-x="buscar-ir">${ICON.refresh} Tentar de novo</button></div></div>`;
   else if(BUSCA.carregando && !BUSCA.itens.length) h=`<div class="busy-line"><span class="spin"></span>Procurando “${esc(q)}” no Slack…</div>`;
   else if(!BUSCA.itens.length) h=`<div class="center-msg" style="padding:50px 0"><div class="big">Nada encontrado para “${esc(q)}”</div>
@@ -203,10 +205,13 @@ function pintarEscolha(reposicionar){
   const aviso=invalida?'Esse horário não existe neste dia no seu fuso. Escolha outro.':
     q<agora()+120?'Escolha um horário daqui a alguns minutos, pelo menos.':'';
   const onde=c ? (c.th?'na thread de '+nomeConversa(c.ch):'em '+nomeConversa(c.ch)) : '';
+  // o foco continua no mesmo controle depois de redesenhar; vindo do teclado, entra no dia escolhido
+  const a=document.activeElement, teclado=focoTeclado(M);
+  const foco=M.contains(a) && a.matches('[data-x],select') ? (a.id?'#'+a.id:a.dataset.dia?`[data-dia="${a.dataset.dia}"]`:`[data-x="${a.dataset.x}"]`) : null;
   M._itens=[];
   M.innerHTML=`<div class="t">Escolher dia e hora</div><div class="agp">
     <div class="dias">${dias.join('')}</div>
-    <div class="hora"><span class="muted">Às</span><span class="sel"><select id="agp-h">${horas.join('')}</select>${ICON.chev}</span></div>
+    <div class="hora"><label class="muted" for="agp-h">Às</label><span class="sel"><select id="agp-h" aria-label="Hora do envio">${horas.join('')}</select>${ICON.chev}</span></div>
     <div class="muted">${esc(cidadeFuso(fusoLocal()))} · ${esc(p.hora)}${!invalida&&segundoFuso()?`<br>${esc(compararHora(q))}`:''}</div>
     <div class="res">${aviso?`<span class="warn">${aviso}</span>`:`Vai ${esc(quandoFuturo(q))}${q-agora()>6*86400?'':' ('+esc(diaCurto(new Date(q*1000)))+')'} ${esc(onde)}.`}</div>
     <div class="row"><button class="btn sm primary" data-x="agp-ok"${aviso?' disabled':''}>${ICON.clock} ${c?.doClaude?'Revisei, agendar':'Agendar'}</button><button class="btn sm ghost" data-x="agp-voltar">Voltar</button></div></div>`;
@@ -215,6 +220,7 @@ function pintarEscolha(reposicionar){
     const r=M.getBoundingClientRect();
     posicionarPop(M,p.direita?p.direita-r.width:r.left,r.top);
   }
+  ((foco&&M.querySelector(foco))||(teclado?M.querySelector('.dchip.on'):null))?.focus();
 }
 function agendarEnvio(onde, quando, origem){
   const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta) return;
@@ -228,7 +234,7 @@ function agendarEnvio(onde, quando, origem){
   salvarRascunho(c);
   const pedido='ag'+Date.now()+'-'+(++seqRascunho),revisao=rascunhoDe(c)?.revisao||'';
   c.agendando={pedido,quando,texto:txt,revisao};
-  send({action:'agendar',revisao,exibicao:txt,channel:c.ch, thread_ts:c.th, texto:converterMencoes(txt, c.mencoes), quando, pedido});
+  send({action:'agendar',revisao,exibicao:txt,channel:c.ch, thread_ts:c.th, texto:paraSlack(txt, c.mencoes), quando, pedido});
   pintarComposer(onde);
 }
 function agendou(r){
@@ -243,7 +249,8 @@ function agendou(r){
         .concat([{id:r.id,channel:c.ch,post_at:post,text:ag.texto,thread_ts:c.th||null}]);
     }
     toast(r.aviso_local||'Agendada para '+quandoFuturo(post)+(c.th?' na thread':' em '+nomeConversa(c.ch)), r.id?[{t:'Cancelar', fn:()=>desagendar(c.ch, r.id)}]:[]);
-  } else toast('Não foi agendada: '+(r.error||'erro')+'. O texto continua na caixa.');
+  } else if(r.incerto) toast(erroSlack(r.error)+' O texto continua na caixa.');   // pode ter agendado
+  else toast('Não foi agendada. '+erroSlack(r.error)+' O texto continua na caixa.');
   if(onde) pintarComposer(onde);
   atualizarRascunhos();
 }
@@ -268,7 +275,7 @@ function desagendou(r){
       ta.setSelectionRange(ta.value.length,ta.value.length);
       inserir(onde,(ta.value?'\n':'')+a.texto);
     }}]:[]);
-  }else toast('Não consegui cancelar. '+(r.error||'Confira a conexão.'));
+  }else toast('Não consegui cancelar. '+erroSlack(r.error));
   ['main','thread'].forEach(pintarAgendadas);
   atualizarRascunhos();
 }
@@ -324,15 +331,19 @@ function prontasAjustesHTML(){
 }
 
 // ======================================================================
-// d) "me lembre se ninguém responder" (nas suas mensagens)
+// d) "lembrar se ninguém responder" (nas suas mensagens)
 // ======================================================================
 function cobrancas(){ return (D && D.cobrar) || {}; }
 function repintarChats(){ render(D); if(chatAberto()) pintarMensagens('main'); if(UI.thread) pintarMensagens('thread'); }
 function cobrancaDe(ch, ts){ return cobrancas()[ch+':'+ts] || null; }
 function opcoesCobrar(){
-  const am=retornoEm();
+  const am=retornoEm(), hoje=proximoRetorno();
   const h1=Math.round(agora()/60)*60+3600, h3=h1+7200;
-  return [{t:'Daqui a 1 hora', d:'às '+hhmm(h1), ate:h1}, {t:'Daqui a 3 horas', d:'às '+hhmm(h3), ate:h3}, {t:'Amanhã às '+hhmm(am), d:diaCurto(am), ate:am}];
+  const ops=[{t:'Daqui a 1 hora', d:'às '+hhmm(h1), ate:h1}, {t:'Daqui a 3 horas', d:'às '+hhmm(h3), ate:h3}];
+  // de madrugada ou antes do turno da noite, o próximo começo do dia ainda é hoje
+  if(hoje<am && hoje>agora()) ops.push({t:'Hoje às '+hhmm(hoje), d:diaCurto(hoje), ate:hoje});
+  ops.push({t:'Amanhã às '+hhmm(am), d:diaCurto(am), ate:am});
+  return ops.filter((o,j)=>ops.findIndex(x=>Math.abs(x.ate-o.ate)<60)===j);
 }
 function menuCobrar({m,ch,th},el){
   const itens=opcoesCobrar().map(o=>({t:o.t,d:o.d,ic:ICON.clock,fn:()=>cobrar(ch,m,th,o.ate)}));
@@ -340,7 +351,7 @@ function menuCobrar({m,ch,th},el){
     texto:textoPlano(m.text),retorno:cobrancaDe(ch,m.ts)?.ate
   },ate=>cobrar(ch,m,th,ate))});
   itens.push('-',{nota:'O Fio confere se alguém respondeu e avisa só você. Não envia uma cobrança.'});
-  const titulo='Me lembre se ninguém responder';
+  const titulo='Lembrar se ninguém responder';
   if(el) abrirMenu(el,itens,titulo);
   else abrirMenuAqui(itens,titulo);
 }
@@ -392,7 +403,9 @@ function estadoCobranca(x){
 // e) limite do plano do Claude
 // ======================================================================
 function pausaClaude(){ const p=D && D.claude_pausa; return p && Number(p.ate)>agora() ? p : null; }
-function frasePausa(ate){ return `O Claude chegou no limite do plano; volta a ler sozinho às ${hhmm(ate)}.`; }
+// "às 09:00" hoje; em outro dia, "amanhã às 09:00", "sábado às 09:00"
+function frasePausa(ate){ const hoje=new Date(ate*1000).toDateString()===new Date().toDateString();
+  return `O Claude chegou no limite do plano; volta a ler sozinho ${hoje?'às '+hhmm(ate):quandoFuturo(ate)}.`; }
 
 // ======================================================================
 // cliques (data-x) e o que chega da ponte
@@ -412,7 +425,7 @@ function acaoExtra(a, t){
     const q=quandoEscolha();
     // Se a janela passou a meia-noite aberta, o usuário precisa ver a nova data.
     if(q!==p.instante || hhmm(q)!==p.hora || q<agora()+120){ pintarEscolha(); return; }
-    AGD.picker=null; fecharPop('#menu'); $('#menu').classList.remove('largo');
+    AGD.picker=null; fecharMenu(); $('#menu').classList.remove('largo');
     agendarEnvio(p.onde,q,p.origem); return;
   }
   if(a==='desagendar'){ const id=ds.id; if(armado('desag:'+id)){ UI.armado=null; desagendar(ds.ch, id); } else armar('desag:'+id, ()=>{['main','thread'].forEach(pintarAgendadas); if(UI.sel==='lista:rascunhos') renderMain();}); return; }

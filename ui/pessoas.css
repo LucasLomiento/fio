@@ -102,6 +102,7 @@
 .evento-pessoa time{grid-column:3;grid-row:1;font:12px/1.65 var(--mono)}
 .evento-pessoa .av{margin-top:1px}
 .evento-pessoa .cita{color:var(--fg)}
+.evento-pessoa .sem-quebra{white-space:nowrap}
 .ent .acts{flex-wrap:wrap;gap:6px;margin:10px 0 0}
 .rsm{font-size:14px;line-height:1.55;overflow-wrap:anywhere}
 .rsm-t{font-weight:600;margin:14px 0 5px}

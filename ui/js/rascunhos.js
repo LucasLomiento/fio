@@ -42,7 +42,7 @@ function resultadoRascunho(r){
   if(!r.ok){
     if(c.edicao.descartar) {
       c.edicao=null;
-      toast('Não foi possível descartar o rascunho.');
+      toast('Não consegui descartar o rascunho.');
     } else {
       c.erroSalvar=true;
       toast('O rascunho está só nesta janela. Não consegui gravar no computador.',[

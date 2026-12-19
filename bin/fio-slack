@@ -2,7 +2,10 @@
 # Abre o Slack com a porta de depuração local que o Fio usa para acompanhar as
 # conversas. NÃO altera nenhum arquivo do Slack — é só uma opção de linha de
 # comando do próprio Slack, como o --remote-debugging-port de qualquer app
-# Electron. A porta escuta só em 127.0.0.1 (a sua máquina).
+# Electron. A porta escuta só em 127.0.0.1: nenhum outro computador chega
+# nela, mas, enquanto esse Slack estiver aberto, qualquer programa deste
+# computador consegue usá-la, sem senha (ler as conversas e mandar mensagens
+# como você). Não use o Fio num computador que outras pessoas também usam.
 #
 # Desde o Slack 4.53 (Chromium novo), a porta só é aceita com um perfil FORA do
 # padrão (~/.config/Slack): "Refusing to launch: --remote-debugging-port
@@ -28,6 +31,9 @@ elif [ -x /usr/bin/slack ]; then
 elif [ -x /snap/bin/slack ]; then
   SLACK=(/snap/bin/slack)
   [ -d "$HOME/snap/slack/current/.config/Slack" ] && ORIGINAL="$HOME/snap/slack/current/.config/Slack"
+  # o snap só deixa o Slack gravar na pasta dele (as pastas ocultas do HOME ficam de fora): o perfil do Fio
+  # fica na common, que sobrevive às atualizações do snap (o Slack do snap ainda não foi conferido com o Fio)
+  PERFIL_PADRAO="$HOME/snap/slack/common/Slack-fio"
 elif command -v flatpak >/dev/null 2>&1 && flatpak info com.slack.Slack >/dev/null 2>&1; then
   # o flatpak só escreve na pasta dele: o perfil do Fio fica lá dentro
   SLACK=(flatpak run com.slack.Slack)
@@ -52,7 +58,8 @@ if pgrep -f -- "--user-data-dir=${PERFIL}" >/dev/null 2>&1 ||
 fi
 
 # Se há um Slack rodando sem a porta, avisa (não derruba o Slack dele sozinho).
-if pgrep -x slack >/dev/null 2>&1; then
+# Só o desta conta: o Slack de outra pessoa logada no mesmo computador não conta.
+if pgrep -u "$(id -u)" -x slack >/dev/null 2>&1; then
   # sem aviso na área de trabalho: a janela do Fio mostra "Slack desconectado" com o botão para resolver
   echo "$(date '+%F %T') Slack já aberto sem a porta do Fio; abrindo o normal" >>"$LOG"
   slack_normal "$@"

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import http.client
 import json
 import os
 import shutil
@@ -15,9 +16,10 @@ import tempfile
 import threading
 import time
 
-from . import atualizacao, calendario, releases, sistema
+from . import atualizacao, calendario, claude, releases, sistema
 from . import tema as tema_mod
 from .bridge import Bridge
+from .cdp import CDP
 from .chat import MAX_ARQUIVO, pasta_downloads
 from .store import Store
 
@@ -35,6 +37,11 @@ def _slack_flatpak() -> bool:
                ("/var/lib/flatpak/app/com.slack.Slack", "~/.local/share/flatpak/app/com.slack.Slack"))
 
 
+def _slack_snap() -> bool:
+    """O Slack desta máquina é o do snap (sem o do sistema)? Igual ao bin/fio-slack."""
+    return not sistema.WINDOWS and not os.path.exists("/usr/bin/slack") and os.path.exists("/snap/bin/slack")
+
+
 def _tem_slack() -> bool:
     if sistema.WINDOWS:
         return bool(sistema.slack_exe())
@@ -42,12 +49,14 @@ def _tem_slack() -> bool:
                 or _slack_flatpak())
 
 
-# o perfil do Slack aberto pelo Fio (o mesmo que o bin/fio-slack escolhe; no Windows, %APPDATA%\Slack-fio)
+# o perfil do Slack aberto pelo Fio (o mesmo que o bin/fio-slack escolhe; no Windows, %APPDATA%\Slack-fio).
+# O flatpak e o snap só deixam o Slack gravar na pasta deles: o perfil do Fio fica lá dentro.
 if sistema.WINDOWS:
     PERFIL_SLACK = sistema.perfil_slack_windows()[1]
 else:
     PERFIL_SLACK = os.environ.get("FIO_SLACK_PERFIL") or os.path.expanduser(
-        "~/.var/app/com.slack.Slack/config/Slack-fio" if _slack_flatpak() else "~/.config/Slack-fio")
+        "~/.var/app/com.slack.Slack/config/Slack-fio" if _slack_flatpak()
+        else "~/snap/slack/common/Slack-fio" if _slack_snap() else "~/.config/Slack-fio")
 PASTA_ENVIO = os.path.join(sistema.pasta_temporaria(), "fio-envio")
 
 
@@ -74,6 +83,7 @@ class Nucleo:
         self.bridge = Bridge(self.store, on_change=self._agendar_push)
         self.bridge.emit = lambda nome, dados: self._na_ui(self._js, nome, dados)
         self.bridge.apresentar = lambda: self._na_ui(self._apresentar)
+        self.bridge.chat_visivel(not getattr(self, "_oculta", False))   # abriu já na bandeja: o chat espera
         if os.environ.get("FIO_SEM_PONTE") != "1":
             threading.Thread(target=self.bridge.rodar, daemon=True).start()
         if atualizacao.disponivel():
@@ -123,7 +133,11 @@ class Nucleo:
                     self.store.set_config({"atualizacoes_pasta": fonte})
                 resultado = atualizacao.procurar(fonte) if fonte else releases.procurar()
                 if resultado["estado"] == "nova":
-                    resultado["oferta"] = numero
+                    # a mesma versão e o mesmo pacote (a busca de 30 em 30 min): o diálogo aberto continua valendo
+                    mesma = (anterior.get("estado") == "nova" and anterior.get("pasta") == fonte
+                             and all(anterior.get(k) == resultado.get(k)
+                                     for k in ("versao", "_pacote", "_setup", "_hash")))
+                    resultado["oferta"] = anterior["oferta"] if mesma else numero
                     if not sistema.WINDOWS:
                         from .atualizacao_linux import destino
                         resultado["mudar_pasta"] = os.path.realpath(AQUI) != os.path.realpath(destino())
@@ -156,7 +170,7 @@ class Nucleo:
             except (releases.Erro, ValueError) as e:
                 motivo = str(e)
             except OSError:
-                motivo = "Não foi possível instalar. Verifique o espaço livre e a permissão para gravar arquivos."
+                motivo = "Não consegui instalar. Confira o espaço livre e a permissão para gravar arquivos."
             except Exception:
                 motivo = "Não consegui instalar esta versão. Tente de novo mais tarde."
             else:
@@ -231,28 +245,10 @@ class Nucleo:
         elif a == "recentes":
             if self.bridge:
                 self.bridge.pedir_recentes()
-        elif a == "lido":
-            self.store.marcar_lido(msg.get("chave", ""))
-        elif a == "rascunho":
-            self.store.set_rascunho(msg.get("chave", ""), msg.get("texto"))
         elif a == "perguntar":
             if self.bridge:
                 threading.Thread(target=self.bridge.perguntar,
                                  args=(msg.get("chave", ""), msg.get("texto", "")), daemon=True).start()
-        elif a == "rascunhar":
-            if self.bridge:
-                threading.Thread(target=self.bridge.rascunhar, args=(msg.get("chave", ""),), daemon=True).start()
-        elif a == "reescrever":
-            if self.bridge:
-                threading.Thread(target=self.bridge.reescrever,
-                                 args=(msg.get("chave", ""), msg.get("instrucao", ""), msg.get("texto", "")),
-                                 daemon=True).start()
-        elif a == "enviar":
-            if self.bridge:
-                def _env(m=msg):
-                    r = self.bridge.enviar(m.get("chave", ""), m.get("texto", ""), m.get("thread_ts"))
-                    self._na_ui(self._resultado, {"acao": "enviar", "chave": m.get("chave"), **(r or {})})
-                threading.Thread(target=_env, daemon=True).start()
         elif a == "seguir":
             ch = msg.get("channel")
             if ch:
@@ -264,7 +260,7 @@ class Nucleo:
             try:
                 chave = self.store.planejar(msg)
             except (ValueError, OSError) as e:
-                erro = str(e) if isinstance(e, ValueError) else "Não foi possível salvar no computador. Tente novamente."
+                erro = str(e) if isinstance(e, ValueError) else "Não consegui salvar no computador. Tente de novo."
                 self._resultado({"acao": a, "ok": False, "error": erro})
             else:
                 self._push()
@@ -272,29 +268,14 @@ class Nucleo:
         elif a in ("dispensar", "adiar"):
             try:
                 if a == "dispensar":
-                    self.store.dispensar(msg.get("key", ""), desfazer=bool(msg.get("desfazer")), titulo=msg.get("titulo"))
+                    self.store.dispensar(msg.get("key", ""), desfazer=bool(msg.get("desfazer")), titulo=msg.get("titulo"),
+                                         lembrete=msg.get("lembrete"))
                 else:
                     self.store.adiar_varios(msg.get("itens", [msg]))
             except (OSError, ValueError) as e:
-                erro = str(e) if isinstance(e, ValueError) else "Não foi possível salvar a alteração no computador."
+                erro = str(e) if isinstance(e, ValueError) else "Não consegui salvar a alteração no computador."
                 self._resultado({"acao": a, "ok": False, "error": erro})
             self._push()
-        elif a == "visto":
-            self.store.marcar_visto(msg.get("ts", ""))
-            self._push()
-        elif a == "rascunho_item":
-            self.store.set_rascunho_item(msg.get("key", ""), msg.get("texto"))
-        elif a == "rascunhar_item":
-            if self.bridge:
-                threading.Thread(target=self.bridge.rascunhar_item,
-                                 args=(msg.get("key", ""), msg.get("instrucao"), msg.get("texto", "")),
-                                 daemon=True).start()
-        elif a == "enviar_item":
-            if self.bridge:
-                def _env_item(m=msg):
-                    r = self.bridge.enviar_item(m.get("key", ""), m.get("texto", ""))
-                    self._na_ui(self._resultado, {"acao": "enviar_item", "key": m.get("key"), **(r or {})})
-                threading.Thread(target=_env_item, daemon=True).start()
         # ---- chat (qualquer conversa, ao vivo, sem Claude) ----
         elif a == "abrir_chat":
             if self.bridge and msg.get("channel"):
@@ -446,7 +427,11 @@ class Nucleo:
         elif a == "checar":
             _bg(lambda: self._na_ui(self._resultado, {"acao": "checar", **self._checar()}))
         elif a == "reabrir_slack":
-            _bg(self._reabrir_slack)
+            def reabrir():
+                self._reabrir_slack()
+                time.sleep(4)   # o Slack do Fio subindo: a tela troca o "aberto sem a conexão" pelo "Conectando"
+                self._na_ui(self._resultado, {"acao": "checar", **self._checar()})
+            _bg(reabrir)
         elif a == "entrar_claude":
             self._entrar_claude()
         elif a == "lembrar":
@@ -469,26 +454,27 @@ class Nucleo:
             self._na_ui(self._resultado, {"acao": "enviar_chat", "pedido": pedido, "ok": False, "error": erro})
         if not self.bridge:
             return falha("o Fio está sem a ponte com o Slack")
-        arquivos = []
-        try:
-            os.makedirs(PASTA_ENVIO, mode=0o700, exist_ok=True)
-            for a in m.get("arquivos") or []:
-                dados = base64.b64decode(a.get("b64") or "")
-                if len(dados) > MAX_ARQUIVO:
-                    return falha(f"{a.get('nome')} passa de 50 MB: mande pelo Slack")
-                fd, caminho = tempfile.mkstemp(dir=PASTA_ENVIO)
-                with os.fdopen(fd, "wb") as f:
-                    f.write(dados)
-                arquivos.append({"caminho": caminho, "nome": os.path.basename(a.get("nome") or "arquivo"),
-                                 "mime": a.get("mime") or "application/octet-stream", "tamanho": len(dados)})
-        except Exception as e:
-            for a in arquivos:
-                try:
-                    os.remove(a["caminho"])
-                except Exception:
-                    pass
-            return falha(f"não consegui preparar os arquivos ({e})")
         def _ir():
+            # Decodificar e gravar os anexos (até 10 de 50 MB) aqui fora: na thread da janela, travava tudo.
+            arquivos = []
+            try:
+                os.makedirs(PASTA_ENVIO, mode=0o700, exist_ok=True)
+                for a in m.get("arquivos") or []:
+                    dados = base64.b64decode(a.get("b64") or "")
+                    if len(dados) > MAX_ARQUIVO:
+                        return falha(f"{a.get('nome')} passa de 50 MB: mande pelo Slack")
+                    fd, caminho = tempfile.mkstemp(dir=PASTA_ENVIO)
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(dados)
+                    arquivos.append({"caminho": caminho, "nome": os.path.basename(a.get("nome") or "arquivo"),
+                                     "mime": a.get("mime") or "application/octet-stream", "tamanho": len(dados)})
+            except Exception as e:
+                for a in arquivos:
+                    try:
+                        os.remove(a["caminho"])
+                    except Exception:
+                        pass
+                return falha(f"não consegui preparar os arquivos ({e})")
             r = self.bridge.enviar_chat(m.get("channel"), m.get("thread_ts"), m.get("texto", ""), arquivos,
                                         revisao=m.get("revisao"))
             self._na_ui(self._resultado, {"acao": "enviar_chat", "pedido": pedido, **(r or {})})
@@ -503,7 +489,7 @@ class Nucleo:
         if pasta:
             sistema.mostrar_na_pasta(alvo)
         else:
-            self._abrir(alvo)
+            sistema.abrir_baixado(alvo)   # programa ou script só aparece na pasta
 
     def _js(self, nome, dados):
         if self._pronto:
@@ -527,25 +513,33 @@ class Nucleo:
                "slack": _tem_slack(),
                "slack_aberto": False, "slack_porta": False, "slack_logado": False,
                "nome": None, "time": None, "calendario": calendario.disponivel()}
+        ponte = getattr(self, "bridge", None)
         if sistema.tem_claude():
             out["claude"] = True
             try:
-                env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_CODE") and k != "CLAUDECODE"}
-                env.pop("CLAUDE_CONFIG_DIR", None)
-                p = subprocess.run(sistema.claude_cmd() + ["auth", "status"], capture_output=True, encoding="utf-8",
-                                   errors="replace", timeout=20, env=env, **sistema.SEM_JANELA)
-                st = json.loads(p.stdout or "{}")
+                st = claude.auth_status()   # o mesmo ambiente do claude -p
                 out["claude_logado"] = bool(st.get("loggedIn"))
                 out["claude_plano"] = st.get("subscriptionType")
             except Exception:
                 pass
+        if out["claude_logado"] and (self.store.data.get("claude_pausa") or {}).get("conta"):
+            # entrou no Claude: a leitura automática, parada por falta de login, volta já
+            self.store.data["claude_pausa"] = None
+            if ponte:
+                ponte.acordar()
         out["slack_aberto"] = sistema.slack_aberto()
         try:
             out["slack_porta"] = bool(CDP.targets(PORTA_SLACK))
-        except Exception:
+        except (OSError, ValueError, http.client.HTTPException):   # porta fechada, resposta cortada ou que não é HTTP
             pass
+        # aberto sem a porta do Fio: o mesmo teste do abrir_slack (o Slack do Fio ainda subindo não conta)
+        out["slack_sem_porta"] = self._slack_sem_porta(out["slack_porta"], out["slack_aberto"])
         me = self.store.data.get("me") or {}
         out["slack_logado"] = bool(self.store.data.get("slack_ok"))
+        # a ponte leu a página e não achou a sessão: só então a tela pede para entrar na conta
+        out["slack_sem_login"] = bool(ponte and getattr(ponte, "sem_login", False))
+        if out["slack_porta"] and not out["slack_logado"] and ponte:
+            ponte.acordar()   # a porta abriu: conecta já, sem esperar o próximo ciclo
         out["nome"], out["time"] = me.get("nomeCompleto"), me.get("teamName")
         return out
 
@@ -556,7 +550,8 @@ class Nucleo:
             self._abrir_slack()
             return
         try:
-            p = subprocess.run(["pgrep", "-x", "slack"], capture_output=True, text=True)
+            # só o Slack desta conta (o de outra pessoa logada no mesmo computador fica)
+            p = subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "slack"], capture_output=True, text=True)
             pids = [int(x) for x in p.stdout.split() if x.strip().isdigit()]
             for pid in pids:
                 try:
@@ -566,7 +561,10 @@ class Nucleo:
                     continue
                 if "--type=" in cmd or f"--user-data-dir={PERFIL_SLACK}" in cmd:
                     continue   # processos filhos e o Slack do Fio ficam
-                os.kill(pid, 15)
+                try:
+                    os.kill(pid, 15)
+                except OSError:
+                    pass   # já tinha fechado: segue para os outros
             for _ in range(40):
                 if not sistema.slack_aberto():
                     break
@@ -581,7 +579,26 @@ class Nucleo:
 
     # ---- ações --------------------------------------------------------------
     def _abrir(self, url):
+        # da página só saem links: um caminho ou outro esquema (no link de um anexo de app, por exemplo) não abre
+        if not (url or "").lower().startswith(("http://", "https://", "mailto:", "slack://")):
+            return
+        if url.lower().startswith("slack://"):
+            _bg(self._abrir_link_slack, url)
+            return
         sistema.abrir(url)
+
+    def _abrir_link_slack(self, link):
+        """Um link slack:// vai para o Slack do Fio: o do sistema abriria outro Slack, com o perfil normal."""
+        try:
+            if sistema.WINDOWS:
+                if sistema.abrir_slack_windows(PORTA_SLACK, link):
+                    return
+            elif os.path.exists(LANCADOR_SLACK):
+                subprocess.Popen([LANCADOR_SLACK, link], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
+        except Exception:
+            pass
+        sistema.abrir(link)
 
     def _abrir_conversa(self, channel, ts=None, thread_ts=None, url=None):
         """Abre a conversa no app do Slack (link slack://), não no navegador."""
@@ -592,13 +609,20 @@ class Nucleo:
                 link += f"&message={ts}"
             if thread_ts and thread_ts != ts:
                 link += f"&thread_ts={thread_ts}"
+            if sistema.WINDOWS:
+                # abrir o Slack espera a porta (até uns 3 s): fora da thread da janela, como o _abrir_link_slack
+                def _ir():
+                    try:
+                        if sistema.abrir_slack_windows(PORTA_SLACK, link):
+                            return
+                    except Exception:
+                        pass
+                    self._abrir(url or "")
+                _bg(_ir)
+                return
             try:
-                if sistema.WINDOWS:
-                    if sistema.abrir_slack_windows(PORTA_SLACK, link):
-                        return
-                else:
-                    subprocess.Popen([LANCADOR_SLACK, link], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    return
+                subprocess.Popen([LANCADOR_SLACK, link], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return
             except Exception:
                 pass
         self._abrir(url or "")
@@ -609,14 +633,42 @@ class Nucleo:
         return False
 
     def _abrir_slack(self):
+        _bg(self._abrir_slack_)
+
+    def _abrir_slack_(self):
+        # Com o Slack aberto do jeito normal, o lançador só traz esse Slack para a frente (sem a porta).
+        # Conferido antes de abrir: depois, o Slack do Fio também contaria como aberto.
+        sem_porta = self._slack_sem_porta()
         if sistema.WINDOWS:
-            _bg(sistema.abrir_slack_windows, PORTA_SLACK)
-            return
+            sistema.abrir_slack_windows(PORTA_SLACK)
+        else:
+            try:
+                if os.path.exists(LANCADOR_SLACK):
+                    subprocess.Popen([LANCADOR_SLACK], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception:
+                pass
+        if sem_porta:
+            # a janela avisa e oferece "Fechar e reabrir"
+            self._na_ui(self._resultado, {"acao": "abrir_slack", "aberto_sem_porta": True})
+
+    def _slack_sem_porta(self, porta=None, aberto=None) -> bool:
+        """Um Slack desta conta aberto sem a porta do Fio (o mesmo teste do bin/fio-slack e do abrir_slack_windows).
+        A porta e o "aberto" já conferidos (o _checar_) não são conferidos de novo."""
         try:
-            if os.path.exists(LANCADOR_SLACK):
-                subprocess.Popen([LANCADOR_SLACK], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except Exception:
+            if porta if porta is not None else CDP.targets(PORTA_SLACK):
+                return False
+        except (OSError, ValueError, http.client.HTTPException):
             pass
+        try:
+            if not (sistema.slack_aberto() if aberto is None else aberto):
+                return False
+            if sistema.WINDOWS:
+                return not any(f"--user-data-dir={PERFIL_SLACK}".lower() in c.lower() for _, c in sistema.processos_slack())
+            # o Slack do Fio ainda subindo (porta fechada) não conta
+            return subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", "--", f"--user-data-dir={PERFIL_SLACK}"],
+                                  capture_output=True).returncode != 0
+        except Exception:
+            return False
 
     def _lembrar(self, texto, prazo):
         resultado = {"acao": "lembrar", "ok": False}
@@ -627,7 +679,7 @@ class Nucleo:
             subprocess.run(["lembrete", "add", instante.date().isoformat(), instante.strftime("%H:%M"), texto],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=True)
         except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-            return {**resultado, "error": "Não foi possível confirmar o lembrete. Confira o sino da barra."}
+            return {**resultado, "error": "Não consegui confirmar o lembrete. Confira o sino da barra."}
         return {"acao": "lembrar", "ok": True}
 
     def _pedir_seguir(self, channel, ts=None, thread_ts=None, nome=None, silencioso=False):
@@ -663,6 +715,7 @@ class Nucleo:
         data["estilo"] = self.store.get_estilo()
         data["agora"] = __import__("time").time()
         data["versao"] = atualizacao.__version__
+        data["sistema"] = "windows" if sistema.WINDOWS else "linux"   # os Ajustes explicam o fechar da janela
         if self.bandeja is not None:
             data["bandeja"] = self.bandeja.ativa
         if atualizacao.disponivel():

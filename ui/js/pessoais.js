@@ -98,7 +98,15 @@ function marcarData(){
   if(horaTarefa.disabled) horaTarefa.value='';
   mostrarHoraTarefa();
 }
+// Sem valor, o WebKitGTK mostra a data de hoje em cinza, como se já houvesse prazo. O Chromium
+// (Electron, WebView2) mostra o "dd/mm/aaaa", que fica. Data digitada pela metade não dispara
+// input, por isso a marca também é refeita quando o foco sai do campo.
+function marcarVazio(...campos){
+  const wk=document.documentElement.classList.contains('webkitgtk');
+  for(const c of campos) c.classList.toggle('vazio',wk && !c.value && !c.validity.badInput);
+}
 function mostrarHoraTarefa(){
+  marcarVazio(dataTarefa,horaTarefa);
   const data=dataTarefa.value, hora=horaTarefa.value;
   const ts=Date.parse(data+'T'+(hora||'12:00'))/1000;
   $('#prazo-local').textContent=!Number.isFinite(ts)?'':!hora?diaCurto(ts)+' · até o fim do dia':
@@ -112,6 +120,7 @@ function enviarTarefa(excluir=false){
   if(!excluir){
     if(!texto){ erro.textContent='Escreva o que precisa fazer.'; $('#tarefa-texto').focus(); return; }
     if(dataTarefa.validity.badInput || (dataTarefa.value && !horaTarefa.checkValidity())){
+      marcarVazio(dataTarefa,horaTarefa);
       erro.textContent='Confira a data e a hora.'; return;
     }
     if(dataTarefa.value && horaTarefa.value){
@@ -152,6 +161,7 @@ editorTarefa.oncancel=e=>{if(edicaoTarefa?.salvando) e.preventDefault();};
 editorTarefa.onclose=()=>{if(!editorTarefa.open) edicaoTarefa=null;};
 dataTarefa.oninput=marcarData;
 horaTarefa.oninput=mostrarHoraTarefa;
+for(const c of [dataTarefa,horaTarefa]) c.addEventListener('focusout',()=>marcarVazio(c));
 for(const b of $$('[data-dia]',editorTarefa)) b.onclick=()=>{
   // O editor pode ter ficado aberto durante a noite.
   dataTarefa.value=dataRapida(b.dataset.dia);

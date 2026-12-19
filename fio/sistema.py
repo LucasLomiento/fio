@@ -33,6 +33,23 @@ def pasta_temporaria() -> str:
     return os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
 
 
+def trocar_arquivo(origem: str, destino: str) -> None:
+    """os.replace. No Windows, um antivírus ou o indexador lendo um dos dois por um instante faz a troca
+    falhar (PermissionError): tenta de novo por até ~1 s antes de desistir."""
+    for tentativa in range(10):
+        try:
+            os.replace(origem, destino)
+            return
+        except PermissionError:
+            if not WINDOWS or tentativa == 9:
+                raise
+            time.sleep(0.05 + 0.005 * tentativa)
+
+
+# 127.0.0.1 direto: o urllib do Windows manda até o endereço local pelo proxy do sistema
+SEM_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 # ---- o claude -------------------------------------------------------------------------------------
 def claude_cmd() -> list[str]:
     """Como chamar o Claude Code. FIO_CLAUDE aponta para outro (os testes usam o Claude de mentira).
@@ -55,7 +72,40 @@ def claude_cmd() -> list[str]:
                     break
         if p:
             return _sem_cmd(p)
-    return [p or "claude"]
+    return [p or _claude_do_login() or "claude"]
+
+
+_claude_login: str | None = None   # o claude que só o shell de login achou
+_claude_perguntou = False
+
+
+def _claude_do_login(de_novo: bool = False) -> str | None:
+    """O claude que só o shell de login acha: aberto pelo menu, o PATH do Fio pode não ter a pasta dele (npm com
+    outro prefixo, nvm). Pergunta uma vez (de novo só na conferência das boas-vindas e dos Ajustes), guarda o
+    caminho e põe a pasta no PATH do Fio: todo uso é o mesmo programa, e o claude do npm acha o node ao lado."""
+    global _claude_login, _claude_perguntou
+    if WINDOWS:
+        return None   # o bash do WSL piscaria um console e o caminho dele nunca vale no Windows
+    if _claude_login and os.access(_claude_login, os.X_OK):
+        return _claude_login
+    if _claude_perguntou and not de_novo:
+        return None
+    _claude_perguntou = True
+    try:
+        saida = subprocess.run(["bash", "-lc", "command -v claude"], capture_output=True, encoding="utf-8",
+                               errors="replace", stdin=subprocess.DEVNULL, timeout=10).stdout
+    except Exception:
+        return None
+    linhas = saida.strip().splitlines()
+    caminho = linhas[-1].strip() if linhas else ""
+    # o command -v também devolve o nome de um alias ou de uma função: só vale um programa de verdade
+    if not (os.path.isabs(caminho) and os.path.isfile(caminho) and os.access(caminho, os.X_OK)):
+        return None
+    _claude_login = caminho
+    pasta = os.path.dirname(caminho)
+    if pasta not in os.environ.get("PATH", "").split(os.pathsep):
+        os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + pasta
+    return caminho
 
 
 def _sem_cmd(caminho: str) -> list[str]:
@@ -111,23 +161,22 @@ def _alvo_do_cmd(caminho: str) -> list[str] | None:
 
 
 def tem_claude() -> bool:
-    c = claude_cmd()[0]
     if WINDOWS:
+        c = claude_cmd()[0]
         return os.path.isfile(c) or bool(shutil.which(c))
-    if shutil.which("claude"):
-        return True
     # aberto pelo menu, o PATH pode não ter a pasta do claude: pergunta ao shell de login
-    try:
-        return bool(subprocess.run(["bash", "-lc", "command -v claude"], capture_output=True).stdout.strip())
-    except Exception:
-        return False
+    return bool(shutil.which("claude") or _claude_do_login(de_novo=True))
 
 
 def abrir_terminal_claude() -> None:
     """Abre um terminal com o Claude Code, para fazer o login."""
     if WINDOWS:
+        # A linha vai montada à mão: o cmd tira as aspas de um caminho com @ ou com mais de um par de aspas (o
+        # claude do npm em C:\Users\João Silva\…\@anthropic-ai\…) e tentaria rodar C:\Users\João. Com /s, ele só
+        # tira a primeira e a última aspa da linha, e cada caminho fica entre as suas.
         try:
-            subprocess.Popen(["cmd.exe", "/k"] + claude_cmd(), creationflags=0x00000010)   # CREATE_NEW_CONSOLE
+            linha = " ".join(f'"{a}"' for a in claude_cmd())
+            subprocess.Popen(f'cmd.exe /s /k "{linha}"', creationflags=0x00000010)   # CREATE_NEW_CONSOLE
         except Exception:
             pass
         return
@@ -135,7 +184,7 @@ def abrir_terminal_claude() -> None:
               ["konsole", "-e"], ["foot"], ["kitty"], ["alacritty", "-e"], ["ghostty", "-e"], ["xterm", "-e"]):
         if shutil.which(t[0]):
             try:
-                subprocess.Popen(t + ["claude"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(t + claude_cmd(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 return
             except Exception:
                 continue
@@ -174,16 +223,16 @@ def copiar_windows(texto: str) -> bool:
 
 def abrir(alvo: str) -> None:
     """Abre um link ou arquivo no programa padrão do sistema."""
-    if not alvo:
+    # só links da web e arquivos que existem: o os.startfile executa o que receber, o xdg-open abre qualquer
+    # esquema (file:, vscode:, steam:…), e um "link" vindo de uma mensagem não pode virar um programa rodando
+    if not alvo or not (alvo.lower().startswith(("http://", "https://", "mailto:", "slack://"))
+                        or (os.path.isabs(alvo) and os.path.exists(alvo))):
         return
     if WINDOWS:
-        # só links da web e arquivos que existem: o os.startfile executa o que receber, e um "link" vindo de uma
-        # mensagem não pode virar um programa rodando
-        if alvo.lower().startswith(("http://", "https://", "mailto:", "slack://")) or os.path.exists(alvo):
-            try:
-                os.startfile(alvo)   # noqa: S606
-            except Exception:
-                pass
+        try:
+            os.startfile(alvo)   # noqa: S606
+        except Exception:
+            pass
         return
     try:
         subprocess.Popen(["xdg-open", alvo], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -205,6 +254,39 @@ def mostrar_na_pasta(caminho: str) -> None:
         except Exception:
             pass
     abrir(os.path.dirname(caminho))
+
+
+# o que roda ou instala algo ao abrir: vindo do Slack, só aparece na pasta (um clique no Fio não roda programa)
+_EXECUTAVEIS = {".exe", ".com", ".scr", ".pif", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse",
+                ".wsf", ".wsh", ".hta", ".lnk", ".url", ".msi", ".msp", ".msix", ".msixbundle", ".appx",
+                ".appxbundle", ".appinstaller", ".application", ".cpl", ".reg", ".inf", ".scf", ".chm", ".jar",
+                ".jnlp", ".iso", ".img", ".vhd", ".vhdx", ".settingcontent-ms", ".library-ms", ".search-ms",
+                ".appref-ms", ".msc", ".diagcab", ".msu", ".wsb", ".psc1", ".xll", ".mde", ".accde", ".ade", ".adp",
+                ".theme", ".themepack", ".pyz", ".pyzw",
+                ".desktop", ".sh", ".run", ".appimage", ".py", ".pyw", ".pl", ".deb", ".rpm", ".flatpakref",
+                ".flatpak", ".snap"}
+
+
+def abrir_baixado(caminho: str) -> None:
+    """Abre um arquivo que o Fio baixou do Slack. Programa, script ou atalho só aparece na pasta."""
+    marcar_da_internet(caminho)
+    # o Windows ignora pontos e espaços no fim do nome ("x.exe." abre o x.exe)
+    if os.path.splitext(caminho.rstrip(". "))[1].lower() in _EXECUTAVEIS:
+        mostrar_na_pasta(caminho)
+    else:
+        abrir(caminho)
+
+
+def marcar_da_internet(caminho: str) -> None:
+    """No Windows, a marca de arquivo baixado da internet (a mesma que o navegador e o app do Slack põem): ao
+    abrir um programa ou um documento com macro, o Windows avisa antes. No Linux não há marca."""
+    if not WINDOWS:
+        return
+    try:
+        with open(caminho + ":Zone.Identifier", "w", encoding="ascii", newline="\r\n") as f:
+            f.write("[ZoneTransfer]\nZoneId=3\nHostUrl=about:internet\n")
+    except OSError:
+        pass   # disco sem esse recurso (FAT, alguns de rede): fica sem a marca
 
 
 def _downloads_windows() -> str | None:
@@ -245,6 +327,22 @@ def pasta_downloads() -> str:
         p = p or os.path.expanduser("~/Downloads")
     os.makedirs(p, exist_ok=True)
     return p
+
+
+# ---- a moldura da janela (Linux) ------------------------------------------------------------------
+# Nos compositores que arrumam as janelas sozinhos (lado a lado), o Fio fica sem moldura. Nos outros (GNOME, KDE…),
+# sem ela não dá para mover, mudar o tamanho nem fechar a janela com o mouse. FIO_MOLDURA=0 ou 1 força.
+_LADO_A_LADO = ("hyprland", "sway", "niri", "i3", "river", "bspwm", "dwm", "qtile", "awesome", "xmonad")
+
+
+def moldura() -> bool:
+    forcar = os.environ.get("FIO_MOLDURA")
+    if forcar in ("0", "1"):
+        return forcar == "1"
+    if any(os.environ.get(v) for v in ("HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "NIRI_SOCKET")):
+        return False
+    sessao = " ".join(os.environ.get(v, "") for v in ("XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION"))
+    return not any(nome in sessao.lower() for nome in _LADO_A_LADO)
 
 
 # ---- avisos (só de tarefas) -----------------------------------------------------------------------
@@ -318,9 +416,23 @@ def perfil_slack_windows() -> tuple[str, str]:
     return original, os.path.join(roaming, "Slack-fio")
 
 
+def _sessao_windows() -> int | None:
+    """A sessão do Windows em que o Fio roda (outra conta aberta no mesmo computador tem outra sessão)."""
+    try:
+        import ctypes
+        sessao = ctypes.c_ulong()
+        if ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(sessao)):
+            return sessao.value
+    except Exception:
+        pass
+    return None
+
+
 def processos_slack() -> list[tuple[int, str]]:
-    """[(pid, linha de comando)] de todo slack.exe aberto."""
-    ps = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter \"Name='slack.exe'\""
+    """[(pid, linha de comando)] de todo slack.exe aberto nesta sessão (o de outra conta não conta)."""
+    sessao = _sessao_windows()
+    filtro = "Name='slack.exe'" + (f" AND SessionId={sessao}" if sessao is not None else "")
+    ps = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter \"" + filtro + "\""
           " | ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
     try:
         out = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
@@ -336,13 +448,16 @@ def processos_slack() -> list[tuple[int, str]]:
 
 
 def slack_aberto() -> bool:
+    """Um Slack aberto por esta conta (o de outra pessoa logada no mesmo computador não conta)."""
     if not WINDOWS:
         try:
-            return subprocess.run(["pgrep", "-x", "slack"], capture_output=True).returncode == 0
+            return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "slack"], capture_output=True).returncode == 0
         except Exception:
             return False
+    sessao = _sessao_windows()
+    filtros = ["/FI", "IMAGENAME eq slack.exe"] + (["/FI", f"SESSION eq {sessao}"] if sessao is not None else [])
     try:
-        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq slack.exe", "/FO", "CSV", "/NH"], capture_output=True,
+        out = subprocess.run(["tasklist", *filtros, "/FO", "CSV", "/NH"], capture_output=True,
                              encoding="utf-8", errors="replace", timeout=10, **SEM_JANELA).stdout
         return "slack.exe" in out.lower()
     except Exception:
@@ -351,7 +466,7 @@ def slack_aberto() -> bool:
 
 def _porta_viva(porta: int) -> bool:
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{porta}/json/version", timeout=2) as r:
+        with SEM_PROXY.open(f"http://127.0.0.1:{porta}/json/version", timeout=2) as r:
             return r.status == 200
     except Exception:
         return False
@@ -417,9 +532,11 @@ def abrir_slack_windows(porta: int, link: str | None = None) -> bool:
 
 
 def fechar_slack_normal_windows(perfil: str) -> None:
-    """Fecha o Slack aberto do jeito normal (o do Fio fica)."""
+    """Fecha o Slack aberto do jeito normal (o do Fio fica). Com FIO_SLACK_BIN (o teste/rodar_windows.py), só um
+    aberto por esse programa: o Slack de verdade de quem testa não fecha."""
+    so = (os.environ.get("FIO_SLACK_BIN") or "").lower()
     for pid, cmd in processos_slack():
-        if "--type=" in cmd or f"--user-data-dir={perfil}".lower() in cmd.lower():
+        if "--type=" in cmd or f"--user-data-dir={perfil}".lower() in cmd.lower() or (so and so not in cmd.lower()):
             continue
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, **SEM_JANELA)
     for _ in range(40):

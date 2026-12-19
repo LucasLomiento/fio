@@ -9,5 +9,14 @@ for d in "$HOME/.local/bin" "$HOME/.claude/local"; do
   case ":$PATH:" in *":$d:"*) ;; *) [ -d "$d" ] && PATH="$PATH:$d" ;; esac
 done
 export PATH
+# o Python com o GTK (a mesma ordem do instalar.sh): um python3 do conda, do pyenv ou de um venv na frente do
+# PATH não tem o gi, e pelo menu o Fio nem abriria
+GI="import gi; gi.require_version('Gtk','4.0'); gi.require_version('WebKit','6.0')"
+PY="$(command -v python3 || true)"
+if [ "$PY" != /usr/bin/python3 ] && ! "${PY:-false}" -c "$GI" 2>/dev/null; then
+  for p in /usr/bin/python3 /usr/local/bin/python3; do
+    if [ -x "$p" ] && "$p" -c "$GI" 2>/dev/null; then PY="$p"; break; fi
+  done
+fi
 cd "$AQUI"
-exec python3 -m fio "$@"
+exec "${PY:-python3}" -m fio "$@"

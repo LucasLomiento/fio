@@ -100,7 +100,7 @@ HISTORY = {
     ],
     "C0GERAL": [
         m(-600, "U0RUI01", "Reunião de planning amanhã 10h, todo mundo.", "C0GERAL"),
-        m(-300, "U0BIA01", "<@U0ME001> lembra de olhar o PR #13 do Norte quando puder 🙏", "C0GERAL"),
+        m(-300, "U0BIA01", "<@U0ME001> lembra de olhar o PR #13 do importador quando puder 🙏", "C0GERAL"),
     ],
     "D0ANA01": [
         m(-200, "U0ANA01", "oi! <@U0ME001> você me manda o orçamento do GitBook até amanhã?", "D0ANA01"),
@@ -329,6 +329,16 @@ def achar_msg(ch, ts):
     return None, None
 
 
+def tombstone(ch, ts):
+    """O que o Slack põe no lugar da raiz apagada de uma thread com respostas (as respostas continuam)."""
+    reps = THREADS.get((ch, ts)) or []
+    x = {"type": "message", "subtype": "tombstone", "user": "USLACKBOT", "hidden": True,
+         "text": "This message was deleted.", "ts": ts, "thread_ts": ts, "channel": ch, "reply_count": len(reps)}
+    if reps:
+        x["latest_reply"] = reps[-1]["ts"]
+    return x
+
+
 ENVIADAS = []  # o que o Fio mandou (o teste confere)
 NAO_LIDAS = set()      # conversas com mensagem injetada que você ainda não marcou como lida
 MENCOES_EXTRA = {}     # menções a você injetadas, por conversa (somam no client.counts)
@@ -527,7 +537,7 @@ class H(BaseHTTPRequestHandler):
                 if tch != ch:
                     continue
                 if ts == pts:
-                    pai = next(x for x in HISTORY[ch] if x["ts"] == pts)
+                    pai = next((x for x in HISTORY.get(ch, []) if x["ts"] == pts), None) or tombstone(ch, pts)
                     return {"ok": True, "messages": ([pai] + reps)[: int(form.get("limit", 100))]}
                 hit = [x for x in reps if x["ts"] == ts]
                 if hit:
@@ -595,7 +605,13 @@ class H(BaseHTTPRequestHandler):
             lista, x = achar_msg(form.get("channel", ""), form.get("ts", ""))
             if not x or x.get("user") != "U0ME001":
                 return {"ok": False, "error": "cant_delete_message"}
-            lista.remove(x)
+            if THREADS.get((form.get("channel", ""), x["ts"])):
+                # como o Slack: a raiz de uma thread com respostas vira um "tombstone" e as respostas ficam
+                for k in ("files", "reactions", "edited", "attachments"):
+                    x.pop(k, None)
+                x.update(tombstone(form.get("channel", ""), x["ts"]))
+            else:
+                lista.remove(x)
             ENVIADAS.append({"apagada": form.get("ts")})
             return {"ok": True}
         if path == "/api/conversations.mark":
@@ -713,9 +729,9 @@ def pagina():
 </div>
 <script>
 localStorage.setItem('localConfig_v2', JSON.stringify({
-  teams: { T_WC: { token: 'xoxc-fake-token', user_id: 'U0ME001', name: 'WriteChoice',
-                   url: location.origin + '/' } },
-  lastActiveTeamId: 'T_WC'
+  teams: { T_NORTE: { token: 'xoxc-fake-token', user_id: 'U0ME001', name: 'Estúdio Norte',
+                      url: location.origin + '/' } },
+  lastActiveTeamId: 'T_NORTE'
 }));
 </script>
 </body></html>"""

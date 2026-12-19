@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
+import shutil
 import threading
 import time
 from typing import Any
@@ -115,36 +117,157 @@ def _unificar_grupos(d):
     p["voce"] = fila
 
 
+def _interpretar(texto: str) -> dict:
+    """O state.json lido. ValueError se não for um estado do Fio; uma chave com o tipo errado (arquivo
+    editado à mão) volta ao padrão em vez de impedir o Fio de abrir."""
+    d = json.loads(texto)
+    if not isinstance(d, dict):
+        raise ValueError("o state.json não tem um objeto")
+    # quem já usava o Fio antes das boas-vindas (arquivo sem "config") não precisa passar por elas
+    antigo = "config" not in d
+    for k, v in _VAZIO.items():
+        if k not in d or (isinstance(v, (dict, list)) and not isinstance(d[k], type(v))):
+            d[k] = _novo(v)
+    if antigo and d["me"].get("userId"):
+        d["config"]["boas_vindas"] = True
+    try:
+        _unificar_grupos(d)
+    except Exception:
+        pass   # só arruma a fila salva: a próxima varredura refaz as pendências
+    for k, c in list(d["seguidas"].items()):
+        if not isinstance(c, dict):
+            del d["seguidas"][k]
+            continue
+        for campo in ("mensagens", "chat", "pendentes"):
+            if not isinstance(c.get(campo), list):
+                c[campo] = []
+        c.setdefault("rascunho", None)
+        c.setdefault("lido_ts", 0)
+    return d
+
+
+def _pend_estavel(d):
+    """O "Esperam de você" de uma conversa acompanhada tinha a chave pend:<conversa>:<hash do texto do
+    Claude>, que mudava a cada leitura; agora é pend:<conversa>. O adiamento guardado passa para a nova."""
+    seg = d["seguidas"]
+    for dic, pre in ((d["adiados"], "pend:"), (d["avisados"], "adiado:pend:")):
+        for chave in [x for x in dic if x.startswith(pre) and x[len(pre):] not in seg]:
+            k, fim = chave[len(pre):].rsplit(":", 1)[0], chave.rsplit(":", 1)[-1]
+            # pend:<canal>:<ts> já é a chave nova, de uma thread que deixou de ser acompanhada
+            if k in seg and not re.fullmatch(r"\d+\.\d+", fim):
+                dic.setdefault(pre + k, dic.pop(chave))
+
+
+def _ler(caminho: str) -> str | None:
+    """O texto do arquivo, ou None se ele não existe. Outro programa segurando o arquivo por um instante
+    (antivírus no Windows) não é dano: tenta de novo antes de desistir."""
+    for tentativa in range(3):
+        try:
+            with open(caminho, encoding="utf-8") as f:
+                return f.read()
+        except FileNotFoundError:
+            return None
+        except OSError:
+            if tentativa == 2:
+                raise
+            time.sleep(0.2)
+
+
+def _de_lado(caminho: str) -> str | None:
+    """Tira do caminho das gravações um arquivo que não deu para ler; devolve onde ele ficou."""
+    guardado = caminho + time.strftime(".corrompido-%Y%m%d-%H%M%S")
+    try:
+        os.replace(caminho, guardado)
+        return guardado
+    except OSError:
+        return None
+
+
 class Store:
     def __init__(self):
         self._lock = threading.RLock()
         self.data = {k: _novo(v) for k, v in _VAZIO.items()}
+        self._copia_em = 0.0   # quando o state.json.bak foi gravado
+        self._guardar_antes = False   # o state.json que não abriu ficou no lugar: guardar uma cópia antes de trocá-lo
+        self._pend_gravado = 0.0      # quando set_pendencias gravou por último (o cache da varredura vai junto)
         self._load()
 
     def _load(self):
+        aviso, d, texto, bak = None, None, None, STATE_FILE + ".bak"
         try:
-            with open(STATE_FILE, encoding="utf-8") as f:
-                d = json.load(f)
-            # quem já usava o Fio antes das boas-vindas (arquivo sem "config") não precisa passar por elas
-            antigo = "config" not in d and bool(d.get("me", {}).get("userId"))
-            for k, v in _VAZIO.items():
-                d.setdefault(k, _novo(v))
-            if antigo:
-                d["config"]["boas_vindas"] = True
-            _unificar_grupos(d)
-            for c in d["seguidas"].values():
-                c.setdefault("mensagens", [])
-                c.setdefault("chat", [])
-                c.setdefault("rascunho", None)
-                c.setdefault("lido_ts", 0)
-                c.setdefault("pendentes", [])
+            texto = _ler(STATE_FILE)
+            if texto is not None:
+                d = _interpretar(texto)
+        except ValueError:
+            aviso = "Os dados salvos estavam danificados"
+        except OSError:   # outro programa continuou segurando o arquivo
+            aviso = "Os dados salvos estavam bloqueados por outro programa"
+        if d is not None:
+            self._guardar_copia(texto)   # uma cópia boa por início (e uma por dia, no save)
+        elif aviso or os.path.exists(bak):
+            # sem um state.json bom (nem primeiro uso, já que há cópia): o arquivo fica de lado e volta a cópia
+            aviso = aviso or "Os dados salvos tinham sumido"
+            guardado = _de_lado(STATE_FILE)
+            if guardado is None and os.path.exists(STATE_FILE):
+                self._guardar_antes = True
+            try:
+                copia = _interpretar(_ler(bak) or "")
+                aviso += " e voltaram da cópia de " + time.strftime("%d/%m %H:%M",
+                                                                     time.localtime(os.path.getmtime(bak)))
+                d = copia
+                self._copia_em = time.time()   # a primeira gravação não troca a cópia que acabou de voltar
+            except (OSError, ValueError):
+                aviso += " e o Fio começou do zero"
+                if _de_lado(bak) is None and os.path.exists(bak):
+                    self._copia_em = time.time()   # a cópia que não abriu também não é trocada
+            if guardado:
+                aviso += ". O arquivo antigo ficou em " + guardado
+        if d is not None:
+            for arrumar in (_pend_estavel, self._limpar_feitos):
+                try:
+                    arrumar(d)
+                except Exception:
+                    pass
+            # o Slack conectado e a hora da última resposta dele valem só com o Fio aberto: até o primeiro ciclo, a
+            # barra não mostra o aviso "sem resposta desde" com a hora da última vez
+            d["slack_ok"], d["ultimo_ciclo"] = False, 0
             self.data = d
-        except (OSError, ValueError):
-            pass
+        if aviso:
+            self.evento(aviso)
+            try:
+                self.save()   # já no disco: fechar antes da primeira gravação não volta a começar sem nada
+            except OSError:
+                pass
+
+    def _guardar_copia(self, texto: str):
+        """state.json.bak: o que volta se o state.json se perder (queda de energia logo depois de gravar)."""
+        bak = STATE_FILE + ".bak"
+        try:
+            with open(bak + ".tmp", "w", encoding="utf-8", errors="backslashreplace") as f:
+                f.write(texto)
+                f.flush()
+                os.fsync(f.fileno())
+            sistema.trocar_arquivo(bak + ".tmp", bak)
+            self._copia_em = time.time()
+        except OSError:
+            try:
+                os.remove(bak + ".tmp")   # o pedaço gravado não fica ocupando o disco (cheio, talvez)
+            except OSError:
+                pass
+            self._copia_em = time.time() - 86400 + 3600   # tenta de novo daqui a uma hora, não em toda gravação
 
     def save(self):
         with self._lock:
             os.makedirs(DATA_DIR, exist_ok=True)
+            if self._guardar_antes:
+                # o state.json que não abriu no início só é trocado depois de guardado ao lado
+                try:
+                    shutil.copy2(STATE_FILE, STATE_FILE + time.strftime(".corrompido-%Y%m%d-%H%M%S"))
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    return False
+                self._guardar_antes = False
             tmp = STATE_FILE + ".tmp"
             # monta o texto inteiro de uma vez (o json.dump em pedaços quebra se outra thread mexe no meio)
             for tentativa in range(3):
@@ -155,9 +278,13 @@ class Store:
                     if tentativa == 2:
                         return False
                     time.sleep(0.05)
-            with open(tmp, "w", encoding="utf-8") as f:
+            # backslashreplace: um emoji cortado ao meio na página (metade solta) vira \udXXX dentro do JSON
+            # e volta igual ao ler; sem isso, nenhuma gravação passaria mais
+            with open(tmp, "w", encoding="utf-8", errors="backslashreplace") as f:
                 f.write(texto)
-            os.replace(tmp, STATE_FILE)
+            sistema.trocar_arquivo(tmp, STATE_FILE)
+            if time.time() - self._copia_em > 86400:   # sem fsync em toda gravação: só na cópia, uma vez por dia
+                self._guardar_copia(texto)
 
     # ---- acompanhar ----
     @staticmethod
@@ -190,6 +317,12 @@ class Store:
             c = self.data["seguidas"].pop(k, None)
             if c:
                 self.evento(f"Parou de acompanhar {c.get('name', k)}")
+                # acompanhar de novo começa um caderno novo: a tarefa 1 de lá não pode nascer "feita"
+                self._limpar_feitos(self.data)
+                # o adiamento do "Esperam de você" dela sai junto (não passa para o canal da thread)
+                for campo, chave in (("adiados", "pend:" + k), ("avisados", "adiado:pend:" + k)):
+                    if chave in self.data[campo]:
+                        self.data[campo] = {x: v for x, v in self.data[campo].items() if x != chave}
             self.save()
 
     def juntar_mensagens(self, k: str, msgs: list[dict]) -> list[dict]:
@@ -201,7 +334,14 @@ class Store:
             tem = {m["ts"] for m in c["mensagens"]}
             novas = [m for m in msgs if m["ts"] not in tem]
             if novas:
-                c["mensagens"] = sorted(c["mensagens"] + novas, key=lambda m: float(m["ts"]))[-MAX_MSGS:]
+                todas = sorted(c["mensagens"] + novas, key=lambda m: float(m["ts"]))
+                # o que já esperava o Claude não sai no corte (um lote grande depois de uma noite fechado
+                # apagaria o anterior antes de ser lido); teto de segurança em 3× para não crescer sem fim. Alerta de
+                # app que não marca você não segura o corte: num canal onde quase só app escreve, encheria o arquivo
+                pend = set(c.get("pendentes") or [])
+                esperando = {m["ts"] for m in todas if m["ts"] in pend and (not m.get("bot") or m.get("mencionaMe"))}
+                corte = len(todas) - MAX_MSGS
+                c["mensagens"] = [m for i, m in enumerate(todas) if i >= corte or m["ts"] in esperando][-MAX_MSGS * 3:]
             return novas
 
     def coletou(self, k: str, last_ts: float, novas: list[dict]):
@@ -218,6 +358,29 @@ class Store:
                                   if t in guardadas]
                 c["novas"] = len(c["pendentes"])
 
+    def trocar_editadas(self, k: str, msgs: list[dict]) -> int:
+        """Mensagens já guardadas que alguém editou no Slack: troca o texto e põe de volta na fila do Claude, para
+        a próxima leitura do caderno ver a correção. ts que não está guardado fica de fora. Devolve quantas."""
+        with self._lock:
+            c = self.data["seguidas"].get(k)
+            if not c:
+                return 0
+            editadas, tem, trocadas, voltam = {m["ts"]: m for m in msgs}, set(c.get("pendentes") or []), 0, []
+            for m in c["mensagens"]:
+                e = editadas.get(m["ts"])
+                if e is None or e.get("text") == m.get("text"):
+                    continue
+                m["text"], trocadas = e.get("text") or "", trocadas + 1
+                if "mencionaMe" in e:
+                    m["mencionaMe"] = bool(e["mencionaMe"])
+                if m["ts"] not in tem:   # o Claude já leu a versão antiga: a leitura vê que é uma correção
+                    m["editada"] = e.get("editada")
+                    voltam.append(m["ts"])
+            if voltam:
+                c["pendentes"] = list(c.get("pendentes") or []) + voltam
+                c["novas"] = len(c["pendentes"])
+            return trocadas
+
     def atualizar_conversa(self, k: str, last_ts: float, analise: dict | None, novas: int):
         with self._lock:
             c = self.data["seguidas"].get(k)
@@ -233,21 +396,6 @@ class Store:
             c["novas"] = novas
             self.save()
 
-    def marcar_lido(self, k: str):
-        with self._lock:
-            c = self.data["seguidas"].get(k)
-            if c and c["mensagens"]:
-                c["lido_ts"] = float(c["mensagens"][-1]["ts"])
-                self.save()
-
-    def set_rascunho(self, k: str, texto: str | None, do_claude: bool = False):
-        with self._lock:
-            c = self.data["seguidas"].get(k)
-            if c is not None:
-                c["rascunho"] = texto
-                c["rascunho_claude"] = bool(do_claude and texto)
-                self.save()
-
     def chat_add(self, k: str, papel: str, texto: str, **extra):
         with self._lock:
             c = self.data["seguidas"].get(k)
@@ -257,25 +405,25 @@ class Store:
             self.save()
 
     # ---- resto ----
-    def set_mencoes(self, mencoes: list[dict]):
+    # o que o ciclo relê do Slack: grava só quando mudou (devolve se mudou); sem novidade, o state.json fica
+    def set_mencoes(self, mencoes: list[dict]) -> bool:
         with self._lock:
             vistos = {m["ts"] for m in self.data["mencoes"] if m.get("visto")}
             for m in mencoes:
                 m["visto"] = m["ts"] in vistos
+            if mencoes == self.data["mencoes"]:
+                return False
             self.data["mencoes"] = mencoes
             self.save()
+            return True
 
-    def marcar_visto(self, ts: str):
+    def set_recentes(self, conversas: list[dict]) -> bool:
         with self._lock:
-            for m in self.data["mencoes"]:
-                if m["ts"] == ts:
-                    m["visto"] = True
-            self.save()
-
-    def set_recentes(self, conversas: list[dict]):
-        with self._lock:
+            if conversas == self.data["recentes"]:
+                return False
             self.data["recentes"] = conversas
             self.save()
+            return True
 
     def set_reunioes(self, reunioes: list[dict], estado="ok"):
         with self._lock:
@@ -293,9 +441,12 @@ class Store:
         with self._lock:
             self.data["me"] = me
 
-    def set_slack_ok(self, ok: bool):
+    def set_slack_ok(self, ok: bool) -> bool:
+        """Devolve se mudou (a janela fica sabendo na hora, sem esperar o fim do ciclo)."""
         with self._lock:
+            mudou = self.data.get("slack_ok") != ok
             self.data["slack_ok"] = ok
+            return mudou
 
     def planejar(self, msg: dict) -> str:
         """Cria ou edita uma tarefa pessoal, ou muda o foco do dia de uma ação."""
@@ -336,7 +487,8 @@ class Store:
             self.data.update(antes)
             raise
 
-    def dispensar(self, chave: str, desfazer: bool = False, titulo: str | None = None):
+    def dispensar(self, chave: str, desfazer: bool = False, titulo: str | None = None,
+                  lembrete: dict | None = None):
         with self._lock:
             dia = self._dia()
             resolvidas = [r for r in dia.get("resolvidas", []) if r.get("key") != chave]
@@ -347,7 +499,12 @@ class Store:
             else:
                 feitos[chave] = time.time()
                 if titulo:
-                    resolvidas.append({"key": chave, "titulo": titulo, "t": feitos[chave]})
+                    r = {"key": chave, "titulo": titulo, "t": feitos[chave]}
+                    # o Desfazer do "Fechar o dia" devolve o lembrete que o item tinha
+                    if isinstance(lembrete, dict) and lembrete.get("channel") and lembrete.get("ts"):
+                        r["lembrete"] = {k: lembrete[k] for k in ("channel", "ts", "thread_ts", "ate", "texto", "onde",
+                                                                  "avisado", "inconclusivo", "criado") if k in lembrete}
+                    resolvidas.append(r)
                 # Os pedidos são resolvidos por versão, mas adiados pela chave da conversa.
                 key = chave[3:].rsplit(":", 1)[0] if chave.startswith("ok:") else chave
                 a = self.data["adiados"].get(key)
@@ -356,13 +513,59 @@ class Store:
             mudancas["dia"] = {**dia, "resolvidas": resolvidas[-80:]}
             self._gravar(mudancas)
 
+    def limpar_feitos(self) -> bool:
+        with self._lock:
+            return self._limpar_feitos(self.data)
+
+    @staticmethod
+    def _limpar_feitos(d: dict) -> bool:
+        """Tira de "feitos" o que não volta mais a aparecer (senão o state.json só cresce): pendência
+        resolvida há mais de 30 dias (a varredura só olha 7), tarefa de conversa que você parou de acompanhar,
+        "Já resolvi" de um pedido que o Claude já não vê e tarefa pessoal que não existe mais."""
+        seg, velho = d["seguidas"], time.time() - 30 * 86400
+
+        def conversa(resto: str) -> str:   # "C1:t3" -> "C1"; "C1:1765.0001:t3" -> "C1:1765.0001"
+            return resto.rsplit(":", 1)[0]
+
+        def fica(chave: str, quando) -> bool:
+            for pre in ("ok:pend:", "pend:"):   # "Já resolvi": vale enquanto o Claude vir o mesmo pedido
+                if chave.startswith(pre):
+                    c = seg.get(conversa(chave[len(pre):])) or {}
+                    return bool((c.get("analise") or {}).get("pendente_resposta"))
+            if chave.startswith("ok:"):
+                return not isinstance(quando, (int, float)) or quando > velho
+            for pre in ("tar:", "ag:"):
+                if chave.startswith(pre):
+                    return conversa(chave[len(pre):]) in seg
+            if chave.startswith("local:"):
+                return chave in d["pessoais"]
+            return True
+
+        feitos = {k: v for k, v in d["feitos"].items() if fica(k, v)}
+        if len(feitos) == len(d["feitos"]):
+            return False
+        d["feitos"] = feitos   # dicionário novo, como em dispensar (a janela pode estar lendo o antigo)
+        return True
+
     def evento(self, texto: str, chave: str | None = None):
         with self._lock:
             self.data["eventos"] = (self.data["eventos"] + [{"t": time.time(), "texto": texto, "chave": chave}])[-MAX_EVENTOS:]
 
     # ---- pendências (sem o Claude) ----
-    def set_pendencias(self, p: dict, respondidas: list[str] | None = None):
+    def _respondeu(self, key: str | None, titulo: str, ts=None):
+        """Conta no "Fechar o dia" uma vez por pedido (o mesmo pedido saindo duas vezes no dia conta uma)."""
+        d = self._dia()
+        if key and any(r.get("key") == key and r.get("ts") == ts for r in d["respondidas"]):
+            return
+        d["respondidas"] = (d["respondidas"] + [{"titulo": titulo, "t": time.time(), "key": key, "ts": ts}])[-80:]
+
+    def set_pendencias(self, p: dict, respondidas: list | None = None) -> bool:
+        """Devolve se a lista mudou (a hora da varredura não conta). Sem mudança, o state.json só é regravado
+        a cada 10 min, pelo cache da varredura."""
         with self._lock:
+            def sem_hora(x):
+                return {k: v for k, v in (x or {}).items() if k not in ("atualizado", "lidas")}
+            mudou = bool(respondidas) or sem_hora(p) != sem_hora(self.data.get("pendencias"))
             # A mesma pessoa pode cobrar duas vezes dentro de uma única rajada.
             # A contagem não muda, mas o ts da mensagem muda.
             antes = self._pedidos_por_chave()
@@ -374,11 +577,17 @@ class Store:
                 ts = a.get("ts") or anterior.get("ultima_ts") or anterior.get("ts")
                 if not x or _pedido_mais_novo(x, ts, a.get("n", 0)):
                     self.data["adiados"].pop(key, None)
+                    mudou = True
             self.data["pendencias"] = p
-            if respondidas:
-                d = self._dia()
-                d["respondidas"] = (d["respondidas"] + [{"titulo": t, "t": time.time()} for t in respondidas])[-80:]
-            self.save()
+            for r in respondidas or []:
+                if isinstance(r, dict):
+                    self._respondeu(r.get("key"), r.get("titulo") or "", r.get("ts"))
+                else:
+                    self._respondeu(None, r)
+            if mudou or time.time() - self._pend_gravado > 600:
+                self.save()
+                self._pend_gravado = time.time()
+            return mudou
 
     def _dia(self) -> dict:
         hoje = time.strftime("%Y-%m-%d")
@@ -392,12 +601,11 @@ class Store:
         """Você respondeu pelo Fio: some da lista na hora (a próxima varredura confirma)."""
         with self._lock:
             p = self.data.get("pendencias") or {}
-            antes = len(p.get("voce") or [])
+            tirados = [x for x in p.get("voce") or [] if x.get("key") == key]
             p["voce"] = [x for x in p.get("voce") or [] if x.get("key") != key]
             self.data["adiados"].pop(key, None)
-            if titulo and len(p["voce"]) < antes:
-                d = self._dia()
-                d["respondidas"].append({"titulo": titulo, "t": time.time()})
+            if titulo and tirados:
+                self._respondeu(key, titulo, tirados[0].get("ultima_ts"))
             self.save()
 
     def _pedidos_por_chave(self, pendencias=None):
@@ -505,9 +713,9 @@ class Store:
                 return
             os.makedirs(DATA_DIR, exist_ok=True)
             tmp = ESTILO_FILE + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
+            with open(tmp, "w", encoding="utf-8", errors="backslashreplace") as f:
                 json.dump(estilo, f, ensure_ascii=False, indent=1)
-            os.replace(tmp, ESTILO_FILE)
+            sistema.trocar_arquivo(tmp, ESTILO_FILE)
 
     # ---- preferências, seções do Slack, favoritos ----
     def config(self) -> dict:
@@ -522,10 +730,13 @@ class Store:
                     c[k] = v
             self.save()
 
-    def set_secoes(self, secoes: list[dict]):
+    def set_secoes(self, secoes: list[dict]) -> bool:
         with self._lock:
+            if secoes == self.data["secoes"]:
+                return False
             self.data["secoes"] = secoes
             self.save()
+            return True
 
     def favoritar(self, cid: str, sim: bool):
         with self._lock:

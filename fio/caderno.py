@@ -7,8 +7,9 @@ novas, e devolve só o que mudou; o Fio aplica aqui.
 
 Por isso:
 - o tamanho de cada leitura não cresce com a idade da conversa;
-- uma tarefa só sai da lista quando você marca, ou quando o Claude aponta a
-  mensagem que mostra que foi feita (e dá para desfazer);
+- uma tarefa só sai da lista quando você marca, quando o Claude aponta a
+  mensagem que mostra que foi feita (e dá para desfazer) ou quando passa 30 dias
+  sem sinal nenhum e sem prazo pela frente;
 - cada tarefa tem dono, o que alimenta o modo líder sem gastar mais Claude.
 
 Desde as REGRAS 2 o caderno anota as tarefas de TODO mundo na conversa (não só as
@@ -25,6 +26,8 @@ from typing import Callable, Optional
 MAX_DECISOES = 15
 MAX_FEITAS = 40
 MAX_TEXTO = 1000     # caracteres por mensagem no que vai para o Claude
+MAX_NOVA = 4000      # mensagem nova longa (resumo de reunião, plano): as tarefas costumam vir no fim
+MAX_FOLGA = 100000   # o que as mensagens novas longas podem passar de MAX_TEXTO, somadas, numa leitura
 CONTEXTO = 8         # mensagens já lidas que vão junto com as novas
 PRIMEIRA = 150       # a primeira leitura (e "Reler do zero") vê até tantas mensagens
 FEITAS_NO_CADERNO = 10
@@ -47,15 +50,16 @@ def palavras(texto: str) -> set:
 
 
 def parecidas(a: set, b: set) -> bool:
-    """Mesma tarefa com outras palavras? Números diferentes ("PR #12" e "PR #14") nunca são a mesma."""
+    """Mesma tarefa com outras palavras? Só quando as palavras de uma estão todas na outra ("Mandar relatório
+    pra Aurora" e "Mandar o relatório da Aurora atualizado"). Se cada uma tem palavras que a outra não tem
+    ("Aurora" e "Nimbus", "backend" e "frontend"), são tarefas diferentes: uma repetida de vez em quando custa
+    menos que uma tarefa perdida. Números diferentes ("PR #12" e "PR #14") nunca são a mesma."""
     if not a or not b:
         return False
     na, nb = {w for w in a if w.isdigit()}, {w for w in b if w.isdigit()}
     if na and nb and na != nb:
         return False
-    comuns = len(a & b)
-    menor = min(len(a), len(b))
-    return comuns >= min(2, menor) and comuns / menor >= 0.6
+    return a <= b or b <= a
 
 
 def _tipo_para(dono: str, tipo: str) -> str:
@@ -94,11 +98,46 @@ def _data(ts) -> str:
         return "?"
 
 
+_DIAS = ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
+
+
 def _quando(ts) -> str:
+    """Carimbo "seg 14/12/2026 10:00": com o dia da semana e o ano, o Claude acerta "quinta" e "amanhã"."""
     try:
-        return dt.datetime.fromtimestamp(float(ts)).strftime("%d/%m %H:%M")
+        d = dt.datetime.fromtimestamp(float(ts))
+        return f"{_DIAS[d.weekday()]} {d:%d/%m/%Y %H:%M}"
     except Exception:
         return "?"
+
+
+_PRAZO = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?)?")
+
+
+def _prazo(v) -> Optional[str]:
+    """O prazo que o Claude devolveu, como a janela e os avisos entendem: "YYYY-MM-DD" ou "YYYY-MM-DDTHH:MM"
+    na hora local (um "…Z" ou "…-03:00" é convertido). O que não é prazo vira None."""
+    m = _PRAZO.fullmatch(v.strip()) if isinstance(v, str) else None
+    if not m:
+        return None
+    try:
+        if not m.group(2):
+            return dt.date.fromisoformat(m.group(1)).isoformat()
+        d = dt.datetime.fromisoformat(f"{m.group(1)}T{m.group(2)}{m.group(3) or ''}".replace("Z", "+00:00"))
+        if d.tzinfo:
+            d = d.astimezone().replace(tzinfo=None)
+        return d.strftime("%Y-%m-%dT%H:%M")
+    except ValueError:
+        return None
+
+
+def _fim_do_prazo(prazo) -> float:
+    """O prazo como instante (só a data: o fim daquele dia); 0 sem prazo."""
+    p = _prazo(prazo)
+    if not p:
+        return 0.0
+    if "T" in p:
+        return dt.datetime.fromisoformat(p).timestamp()
+    return dt.datetime.combine(dt.date.fromisoformat(p), dt.time(23, 59, 59)).timestamp()
 
 
 _DESC = {"pediram": "pediram a ele", "prometi": "ele prometeu", "minha": "dele", "pedi": "ele pediu",
@@ -149,14 +188,23 @@ def numerar(contexto: list[dict], novas: list[dict]) -> tuple[str, str, dict]:
     """Numera as mensagens (#1, #2…) para o Claude citar de onde tirou cada coisa."""
     mapa: dict[int, dict] = {}
     partes: list[list[str]] = [[], []]
-    n = 1
+    n, folga = 1, MAX_FOLGA
     for i, grupo in enumerate((contexto, novas)):
         for m in grupo:
             t = (m.get("text") or "").strip()
-            if len(t) > MAX_TEXTO:
+            if i and len(t) > MAX_TEXTO:
+                # nova e longa (resumo de reunião, plano): até MAX_NOVA enquanto houver folga; o que passa fica
+                # com o começo e o fim, onde costumam estar os próximos passos
+                lim = MAX_TEXTO + min(MAX_NOVA - MAX_TEXTO, folga)
+                folga -= min(len(t), lim) - MAX_TEXTO
+                if len(t) > lim:
+                    t = t[:lim - lim // 3] + " …(meio cortado)… " + t[-(lim // 3):]
+            elif len(t) > MAX_TEXTO:
                 t = t[:MAX_TEXTO] + " …(cortado)"
+            t = t.replace("\n", " ⏎ ")   # uma linha por mensagem: um "#2" no meio do texto não imita a numeração
             seta = "↳ " if m.get("thread_ts") else ""
-            partes[i].append(f"#{n} {seta}[{_quando(m.get('ts'))}] {m.get('userName') or '?'}: {t}")
+            ed = "(editada) " if m.get("editada") else ""   # já lida e corrigida depois (o prazo novo vale)
+            partes[i].append(f"#{n} {seta}[{_quando(m.get('ts'))}] {m.get('userName') or '?'}: {ed}{t}")
             mapa[n] = m
             n += 1
     return "\n".join(partes[0]), "\n".join(partes[1]), mapa
@@ -184,7 +232,8 @@ def resolver_dono(nome: str, nomes: dict, me_id: Optional[str], me_nome: str) ->
 def _origem(m: Optional[dict]) -> Optional[dict]:
     if not m:
         return None
-    return {"ts": m.get("ts"), "de": m.get("userName"), "texto": (m.get("text") or "")[:200],
+    # uid: a janela reconhece a sua mensagem pelo id ("Você", "Lembrar se ninguém responder"), não só pelo nome
+    return {"ts": m.get("ts"), "de": m.get("userName"), "uid": m.get("user"), "texto": (m.get("text") or "")[:200],
             "permalink": m.get("permalink"), "thread_ts": m.get("thread_ts")}
 
 
@@ -241,8 +290,8 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
         t["visto"] = agora
         if isinstance(x.get("texto"), str) and x["texto"].strip():
             t["texto"] = x["texto"].strip()[:200]
-        if x.get("prazo"):
-            t["prazo"] = x["prazo"]
+        if _prazo(x.get("prazo")):
+            t["prazo"] = _prazo(x["prazo"])
         if isinstance(x.get("dono"), str) and x["dono"].strip():
             antes = t.get("dono")
             t["dono"], t["dono_id"] = resolver_dono(x["dono"], nomes, me_id, me_nome)
@@ -250,8 +299,15 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
                 # mudou de mão: "pedi" que virou seu é "pediram"; o que era seu e passou para alguém é "pedi"/"outros"
                 t["tipo"] = _tipo_para(t["dono"], t.get("tipo"))
 
-    # novas: sem repetir o que já está no caderno (aberto, ou feito há pouco), mesmo com outras palavras
+    # novas: sem repetir o que já está no caderno (aberto, ou feito há pouco), mesmo com outras palavras;
+    # com uma feita, só se o texto é o mesmo (a fatura da Aurora feita não esconde a da Nimbus)
     recentes = [t for t in tarefas if t.get("status") == "aberta" or agora - (t.get("feita_em") or 0) < 14 * 86400]
+
+    def repete(w, dono, t):
+        if (t.get("dono_id") or t.get("dono")) != dono:
+            return False
+        return palavras(t["texto"]) == w if feita(k, t, feitos) else parecidas(w, palavras(t["texto"]))
+
     for x in itens("tarefas_novas"):
         txt = x.get("texto").strip() if isinstance(x.get("texto"), str) else ""
         w = palavras(txt)
@@ -265,22 +321,26 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
             tipo = "outros"
         if tipo not in TIPOS_MEUS + TIPOS_OUTROS or tipo == "equipe":
             tipo = _tipo_para(dono, tipo)
-        if any(parecidas(w, palavras(t["texto"])) and (t.get("dono_id") or t.get("dono")) == (dono_id or dono)
-               for t in recentes):
+        ja = next((t for t in recentes if repete(w, dono_id or dono, t)), None)
+        if ja:
+            if not feita(k, ja, feitos):
+                ja["visto"] = agora   # o Claude listou de novo: a tarefa continua viva
             continue
         m = msg(x.get("msg"))
         t = {"id": cad.get("prox", 1), "texto": txt[:200], "dono": dono, "dono_id": dono_id, "tipo": tipo,
-             "prazo": x.get("prazo"), "bloqueante": bool(x.get("bloqueante")), "para": x.get("para"),
+             "prazo": _prazo(x.get("prazo")), "bloqueante": bool(x.get("bloqueante")), "para": x.get("para"),
              "status": "aberta", "criada": float(m["ts"]) if m else agora, "visto": agora, "origem": _origem(m)}
         cad["prox"] = t["id"] + 1
         tarefas.append(t)
         recentes.append(t)
         res["novas"].append(t)
 
-    # guarda só as últimas feitas; aberta sem sinal nenhum há 30 dias sai (a conversa seguiu em frente)
+    # guarda só as últimas feitas; aberta sem sinal nenhum há 30 dias sai (a conversa seguiu em frente),
+    # mas não antes do prazo nem nos 30 dias depois dele
     feitas = sorted((t for t in tarefas if feita(k, t, feitos)), key=lambda t: t.get("feita_em") or t.get("criada") or 0)
     fora = {t["id"] for t in feitas[:-MAX_FEITAS]} if len(feitas) > MAX_FEITAS else set()
-    paradas = {t["id"] for t in tarefas if not feita(k, t, feitos) and agora - _mexida(t) > PARADA}
+    paradas = {t["id"] for t in tarefas if not feita(k, t, feitos)
+               and agora - max(_mexida(t), _fim_do_prazo(t.get("prazo"))) > PARADA}
     res["paradas"] = len(paradas)
     if fora or paradas:
         cad["tarefas"] = [t for t in tarefas if t["id"] not in fora | paradas]

@@ -197,7 +197,7 @@ def roteiro():
     assert props["ToolTip"][2] == "Fio"
     args = GLib.Variant("(iias)", (0, -1, []))
     _, layout = painel.chamar(MENU, "GetLayout", args, props["Menu"])
-    assert [f[1]["label"] for f in layout[2]] == ["Abrir Fio", "Sair do Fio"]
+    assert [f[1]["label"] for f in layout[2]] == ["Abrir o Fio", "Sair do Fio"]
     assert app.js("(selecionar('ajustes'), $('#aj-segundo_plano')?.getAttribute('aria-checked'))") == "true"
     if caso == "desligada":
         assert app.js("($('#aj-segundo_plano').click(), cfg().segundo_plano===false)")

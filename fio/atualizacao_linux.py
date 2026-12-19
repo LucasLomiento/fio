@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tarfile
 import tempfile
 from contextlib import ExitStack
@@ -51,7 +53,7 @@ def _extrair(arquivo: Path, nova: Path, versao: str) -> None:
             or not re.search(rf'''^__version__\s*=\s*["']{re.escape(versao)}["']\s*$''', init, re.M)):
         raise Erro("A versão do pacote Linux não confere. Nada foi instalado.")
     # A release pode exigir uma versão do Python mais recente que a da distro.
-    # Confirme a sintaxe sem importar nem executar o código recebido.
+    # Confirme a sintaxe antes de importar o código recebido (em _abre_aqui).
     try:
         for fonte in (nova / "fio").rglob("*.py"):
             compile(fonte.read_bytes(), str(fonte), "exec", dont_inherit=True)
@@ -61,6 +63,21 @@ def _extrair(arquivo: Path, nova: Path, versao: str) -> None:
         (nova / nome).chmod(0o755)
     if not os.access(nova / "bin/fio", os.X_OK):
         raise Erro("Não é possível abrir o Fio pela pasta de instalação.")
+    _abre_aqui(nova)
+
+
+def _abre_aqui(nova: Path) -> None:
+    """A versão nova abre neste computador? Importa o que o bin/fio carrega (sem abrir a janela) num processo à
+    parte, antes de trocar as pastas: um módulo ou uma biblioteca que falte não deixa a pessoa sem Fio."""
+    try:
+        p = subprocess.run([sys.executable or "python3", "-B", "-c",
+                            "import sys; sys.path.insert(0, sys.argv[1]); import fio.__main__", str(nova)],
+                           cwd=nova, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=60)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Erro("Esta versão não abre neste computador. Nada foi instalado.") from e
+    if p.returncode != 0:
+        raise Erro("Esta versão não abre neste computador. Nada foi instalado.")
 
 
 def _atalhos(app: Path, desfazer: ExitStack) -> None:
@@ -98,18 +115,57 @@ def _atalhos(app: Path, desfazer: ExitStack) -> None:
 
     if menu.exists():
         texto = menu.read_text(encoding="utf-8")
-        original = str(Path(sistema.AQUI) / "bin/fio")
-        if str(app / "bin/fio") not in texto:
-            if f"Exec={original}\n" not in texto:
+        original = Path(sistema.AQUI) / "bin/fio"
+        if str(app / "bin/fio") not in texto and _exec(app / "bin/fio") not in texto:
+            # o atalho que o instalar.sh grava (o das versões antigas, sem aspas)
+            antigo = next((a for a in (f"Exec={_exec(original)}\n", f"Exec={original}\n") if a in texto), None)
+            if not antigo:
                 raise Erro("O atalho do Fio foi personalizado. Nada foi instalado.")
-            texto = texto.replace(f"Exec={original}\n", f'Exec="{app}/bin/fio"\n')
+            texto = texto.replace(antigo, f"Exec={_exec(app / 'bin/fio')}\n")
     else:
-        texto = (f'[Desktop Entry]\nType=Application\nName=Fio\nExec="{app}/bin/fio"\n'
+        texto = (f'[Desktop Entry]\nType=Application\nName=Fio\nExec={_exec(app / "bin/fio")}\n'
                  'Icon=fio\nTerminal=false\nCategories=Network;Utility;\nStartupWMClass=io.writechoice.fio\n')
     gravar(menu, texto.encode("utf-8"))
     for nome in ("fio.svg", "fio-symbolic.svg"):
         if (app / "ui" / nome).is_file():
             gravar(icones / nome, (app / "ui" / nome).read_bytes())
+    # O Slack do menu e os links slack:// que o instalar.sh de um clone ligou ao fio-slack do clone passam para
+    # a cópia instalada: apagar o clone depois não pode deixar o Slack sem abrir.
+    lancador = Path(sistema.AQUI) / "bin/fio-slack"
+    if Path(sistema.AQUI).resolve() != app.resolve():
+        for nome in ("slack.desktop", "slack_slack.desktop", "com.slack.Slack.desktop"):
+            entrada = menu.parent / nome
+            if entrada.is_symlink() or not entrada.is_file():
+                continue
+            try:
+                atual = entrada.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                continue
+            antigo = next((a for a in (f"Exec={_exec(lancador)} ", f"Exec={lancador} ") if a in atual), None)
+            if antigo:
+                gravar(entrada, atual.replace(antigo, f"Exec={_exec(app / 'bin/fio-slack')} ").encode("utf-8"))
+
+
+def _exec(caminho) -> str:
+    """Um caminho no Exec= de um .desktop, como o instalar.sh grava: entre aspas (um espaço não separa o comando),
+    com \\ " ` $ escapados e o % dobrado."""
+    s = str(caminho).replace("\\", "\\" * 4)
+    for c in '"`$':
+        s = s.replace(c, "\\\\" + c)
+    return '"' + s.replace("%", "%%") + '"'
+
+
+def _versao_instalada(app: Path) -> tuple[int, int, int] | None:
+    """A versão da pasta instalada: o VERSAO do pacote ou, numa cópia sem ele (o ZIP do GitHub instalado por um
+    instalar.sh antigo), o __version__ do fio/__init__.py."""
+    try:
+        if (app / "VERSAO").is_file():
+            return atualizacao.versao((app / "VERSAO").read_text(encoding="utf-8"))
+        m = re.search(r'''^__version__\s*=\s*["'](\d+\.\d+\.\d+)["']\s*$''',
+                      (app / "fio/__init__.py").read_text(encoding="utf-8"), re.M)
+        return atualizacao.versao(m[1]) if m else None
+    except (OSError, UnicodeError):
+        return None
 
 
 def instalar(arquivo: Path, versao: str) -> str:
@@ -119,8 +175,7 @@ def instalar(arquivo: Path, versao: str) -> str:
     if Path(sistema.pasta_dados()).resolve().is_relative_to(app.resolve()):
         raise Erro("Os dados do Fio estão na pasta de instalação. Nada foi alterado.")
     if app.exists():
-        marcador = app / "VERSAO"
-        instalada = atualizacao.versao(marcador.read_text(encoding="utf-8")) if marcador.is_file() else None
+        instalada = _versao_instalada(app)
         if not instalada or not (app / "bin/fio").is_file():
             raise Erro(f"A pasta {app} não parece uma instalação do Fio. Nada foi alterado.")
         if instalada > atualizacao.versao(versao):

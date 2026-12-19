@@ -1,7 +1,7 @@
 /* Conversa e thread compartilham os mesmos ritmos de leitura e de escrita. */
 #main{--margem-chat:var(--mx)}
 .sem-painel #main{--margem-chat:max(var(--mx),50% - 512px)}
-#rbody.thread{--margem-chat:16px;position:relative}
+#rbody.thread{--margem-chat:var(--rx);position:relative}
 #chead{
   flex:none;flex-wrap:nowrap;gap:12px;padding:11px var(--margem-chat);
   border-bottom:1px solid var(--line)
@@ -25,7 +25,7 @@
 #cav button.b:hover{color:var(--action);text-decoration:underline}
 #cav .btn.sm{padding-inline:7px}
 @container centro (max-width:620px){
-  #chead .btn span{display:none}
+  #chead .btn .opc,#chead [data-noslack] span{display:none}
 }
 @container centro (max-width:820px){
   #cav .pedido-chat{align-items:stretch;flex-direction:column;gap:6px}
@@ -57,6 +57,9 @@
   font-size:14.5px;line-height:1.5;overflow-wrap:anywhere
 }
 #rbody.thread .tmsgs .msg{padding-inline:var(--margem-chat);font-size:14px}
+/* "Entrou no canal" na coluna do texto: avatar de 33px mais o espaço de 11px */
+.msg.sis{padding:3px var(--margem-chat) 3px calc(var(--margem-chat) + 44px)}
+#rbody.thread .tmsgs .msg.sis{padding-left:calc(var(--margem-chat) + 44px)}
 .msg>.tx{max-width:82ch;margin-right:auto}
 .msg>.av{margin-top:2px;width:33px;height:33px}
 .msg.cont{padding-top:0}
@@ -75,7 +78,9 @@
 .msg .body .cit{font-style:normal;border-left:2px solid var(--border)}
 .msg .img{max-width:100%;border:0;padding:0}
 .msg .img img{object-fit:contain}
-.msg .arq{background:var(--surface);border:1px solid var(--line);border-radius:8px}
+/* Arquivo é uma linha como as outras: sem caixa, o selo alinhado ao texto e o fundo só no hover. */
+.msg .arq{background:none;border-radius:8px;padding:6px 8px;margin-left:-8px}
+.msg .arq:hover{background:var(--hover)}
 .msg .arq .tx{flex:1;min-width:0}
 .msg .arq .ia{flex:none}
 .msg .arq .ext{background:var(--elem);color:var(--fg);border-radius:5px}
@@ -110,7 +115,7 @@
 .msg .mbar button:hover{background:var(--hover)}
 .msg .mbar [data-mact=tarefa]:hover{color:var(--action)}
 .tmsgs .mbar button span{display:none}
-.tmsgs .arq{gap:5px;padding:7px}
+.tmsgs .arq{gap:5px;padding:7px 8px}
 .tmsgs .arq .ext{width:31px}
 .tmsgs .msg .ref-fila{display:grid;grid-template-columns:17px minmax(0,1fr);row-gap:0}
 .tmsgs .msg .ref-fila time{grid-column:2}
