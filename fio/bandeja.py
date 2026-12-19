@@ -69,7 +69,7 @@ _INTERFACES = Gio.DBusNodeInfo.new_for_xml("""
 
 _OPCOES = {
     0: {"children-display": _V("s", "submenu")},
-    1: {"label": _V("s", "Abrir Fio")},
+    1: {"label": _V("s", "Abrir o Fio")},
     2: {"label": _V("s", "Sair do Fio")},
 }
 

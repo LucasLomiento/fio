@@ -95,7 +95,7 @@ def procurar(pasta: str | None, versao_atual: tuple[int, int, int] | None = None
         return {"estado": "vazia", "texto": "Nenhum Fio-<versão>-setup.exe nesta pasta."}
     v, setup = lista[0]
     if v <= agora:
-        return {"estado": "em_dia", "texto": f"Você está na versão mais nova ({texto_versao(agora)})."}
+        return {"estado": "em_dia", "texto": f"O Fio está atualizado ({texto_versao(agora)})."}
     try:
         esperado = _hash_local(setup)
     except (OSError, ValueError) as e:
@@ -105,12 +105,18 @@ def procurar(pasta: str | None, versao_atual: tuple[int, int, int] | None = None
             "texto": f"Versão {texto_versao(v)} disponível."}
 
 
+def _aspas_ps(texto: str) -> str:
+    """Um texto para ir entre '…' no PowerShell. Ele também fecha a aspa com ‘ ’ ‚ ‛: todas são dobradas (um
+    caminho como C:\\Users\\Ana D’Ávila acabaria a aspa no meio, e o script nem rodaria)."""
+    return re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", texto)
+
+
 def instalar_quando_fechar(setup: str, esperado: str, *, temporario: bool = False) -> None:
     """Só entrega ao Inno Setup depois de liberar o AppMutex. A pasta local fica intacta."""
     if not re.fullmatch("[a-f0-9]{64}", esperado) or sha256_do_arquivo(setup) != esperado:
         raise ValueError("O instalador mudou depois da verificação. Procure de novo.")
     args = ",".join("'" + a + "'" for a in ARGS_INSTALADOR)
-    caminho = setup.replace("'", "''")
+    caminho = _aspas_ps(setup)
     # Conferir de novo após a espera também protege pastas compartilhadas.
     limpar = ("Remove-Item -LiteralPath $arquivo -Force -ErrorAction SilentlyContinue; "
               "Remove-Item -LiteralPath (Split-Path -Parent $arquivo) -ErrorAction SilentlyContinue"
@@ -142,7 +148,7 @@ def escolher_pasta(inicial: str | None = None) -> str | None:
     """A janela de escolher pasta do Windows (pelo PowerShell). None se cancelou."""
     if not sistema.WINDOWS:
         return None
-    ini = (inicial or "").replace("'", "''")
+    ini = _aspas_ps(inicial or "")
     ps = ("Add-Type -AssemblyName System.Windows.Forms; "
           "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
           "$d.Description = 'Pasta com os instaladores do Fio (Fio-<versão>-setup.exe)'; "

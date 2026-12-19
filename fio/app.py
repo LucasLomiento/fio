@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
 
 import gi
 
@@ -14,9 +15,24 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Gdk, GLib, Gtk, WebKit  # noqa: E402
 
-from . import janela_electron  # noqa: E402
+from . import janela_electron, sistema  # noqa: E402
 from .bandeja import Bandeja  # noqa: E402
 from .nucleo import UI, Nucleo  # noqa: E402
+
+# Botão direito: só copiar (texto, imagem, link), recortar, colar e selecionar. Sem Voltar, Recarregar (perde os
+# anexos) e Inspecionar; com FIO_DEBUG=1 fica o menu inteiro do WebKit.
+_MENU = {getattr(WebKit.ContextMenuAction, n, None) for n in (
+    "COPY", "CUT", "PASTE", "PASTE_AS_PLAIN_TEXT", "DELETE", "SELECT_ALL",
+    "COPY_IMAGE_TO_CLIPBOARD", "COPY_LINK_TO_CLIPBOARD",
+    "SPELLING_GUESS", "NO_GUESSES_FOUND", "IGNORE_SPELLING", "LEARN_SPELLING", "IGNORE_GRAMMAR")}
+
+
+def _e_da_ui(uri) -> bool:
+    """O endereço é a página do Fio (o #… não conta)?"""
+    try:
+        return GLib.filename_from_uri((uri or "").split("#")[0])[0] == UI
+    except Exception:
+        return False
 
 
 class FioApp(Gtk.Application, Nucleo):
@@ -48,7 +64,8 @@ class FioApp(Gtk.Application, Nucleo):
                 self.electron = janela_electron.Janela(
                     exe, self.titulo, self._tema["bg"], lambda s: self._na_ui(self._mensagem, s),
                     lambda status: self._na_ui(self._fechou_electron, status),
-                    lambda oculta: self._na_ui(self._visibilidade, oculta))
+                    lambda oculta: self._na_ui(self._visibilidade, oculta),
+                    lambda sim: self._na_ui(self._minimizada, sim))
                 self.hold()
                 self._depois(12000, self._verificar_janela)
             except OSError:
@@ -74,14 +91,20 @@ class FioApp(Gtk.Application, Nucleo):
         self.win.set_title(self.titulo)
         _sz = os.environ.get("FIO_SIZE", "1280x820").split("x")
         self.win.set_default_size(int(_sz[0]), int(_sz[1]))
-        self.win.set_decorated(False)
+        self.win.set_decorated(sistema.moldura())
         self.win.set_hide_on_close(self._manter)
         self.win.connect("notify::visible", lambda win, _: self._visibilidade(not win.get_visible()))
 
         ucm = WebKit.UserContentManager()
         ucm.register_script_message_handler("fio", None)
-        ucm.connect("script-message-received", lambda _u, value: self._mensagem(value.to_string()))
+        ucm.connect("script-message-received", lambda _u, value: self._mensagem(value.to_string())
+                    if _e_da_ui(self.webview.get_uri()) else None)
 
+        # campos de data e hora em dd/mm/aaaa e 24 h, mesmo com o sistema em inglês
+        try:
+            WebKit.WebContext.get_default().set_preferred_languages(["pt-BR"])
+        except Exception:
+            pass
         self.webview = WebKit.WebView(user_content_manager=ucm)
         try:
             self.webview.set_background_color(Gdk.RGBA())  # (0,0,0,0) -> transparente
@@ -89,13 +112,51 @@ class FioApp(Gtk.Application, Nucleo):
             pass
         s = self.webview.get_settings()
         try:
-            s.set_enable_developer_extras(True)
+            s.set_enable_developer_extras(os.environ.get("FIO_DEBUG") == "1")
             s.set_property("enable-write-console-messages-to-stdout", True)
         except Exception:
             pass
-        self.webview.load_uri("file://" + UI)
+        self._recargas = []
+        self.webview.connect("decide-policy", self._decidir)
+        self.webview.connect("web-process-terminated", self._web_caiu)
+        self.webview.connect("context-menu", self._menu)
+        self.webview.load_uri(GLib.filename_to_uri(UI, None))
         self.win.set_child(self.webview)
         self.win.present()
+
+    def _decidir(self, _web, decisao, tipo):
+        # A janela só mostra a página do Fio. Um link solto nela (arrastado de fora) não troca a página: o site
+        # receberia os dados da tela e a ponte com o núcleo. Link da web vai para o navegador.
+        tipos = (WebKit.PolicyDecisionType.NAVIGATION_ACTION, WebKit.PolicyDecisionType.NEW_WINDOW_ACTION)
+        if tipo not in tipos:
+            return False
+        uri = decisao.get_navigation_action().get_request().get_uri() or ""
+        if tipo == WebKit.PolicyDecisionType.NAVIGATION_ACTION and _e_da_ui(uri):
+            return False
+        decisao.ignore()
+        if uri.lower().startswith(("http://", "https://")):
+            sistema.abrir(uri)
+        return True
+
+    def _web_caiu(self, _web, motivo):
+        # O processo da página caiu (memória, GPU): sem recarregar, a janela fica em branco até sair do Fio.
+        # No máximo 3 vezes por minuto, para não entrar em laço.
+        if self._terminando or motivo == WebKit.WebProcessTerminationReason.TERMINATED_BY_API:
+            return
+        agora = time.monotonic()
+        self._recargas = [t for t in self._recargas if agora - t < 60] + [agora]
+        if len(self._recargas) > 3:
+            return
+        self._pronto = False
+        self.webview.load_uri(GLib.filename_to_uri(UI, None))
+
+    def _menu(self, _web, menu, *_):
+        if os.environ.get("FIO_DEBUG") == "1":
+            return False
+        for item in menu.get_items():
+            if item.is_separator() or item.get_stock_action() not in _MENU:
+                menu.remove(item)
+        return not menu.get_n_items()   # nada sobrou: sem menu
 
     # ---- segundo plano ------------------------------------------------------
     def _push(self, com_tema=False):
@@ -121,10 +182,18 @@ class FioApp(Gtk.Application, Nucleo):
         self._oculta = oculta
         if self.bandeja:
             self.bandeja.ocultou(oculta)
+        if getattr(self, "bridge", None):
+            self.bridge.chat_visivel(not oculta)   # escondida: o chat aberto não lê o Slack a cada 6 s
         if not oculta:
             self._push(com_tema=True)
         elif not self._manter:
             self._depois(2000, self._verificar_bandeja)
+        return False
+
+    def _minimizada(self, sim):
+        # minimizada (Electron), o chat aberto não relê o Slack a cada 6 s; na bandeja, quem cuida é o _visibilidade
+        if getattr(self, "bridge", None) and not self._oculta and not self._terminando:
+            self.bridge.chat_visivel(not sim)
         return False
 
     def _verificar_bandeja(self):
@@ -138,6 +207,10 @@ class FioApp(Gtk.Application, Nucleo):
             self.bandeja.fechar()
         if self.electron:
             self.electron.enviar(sair=True)
+        try:
+            self.store.save()   # a Atividade e o que mudou desde a última gravação não se perdem ao fechar
+        except Exception:
+            pass
         Gtk.Application.do_shutdown(self)
 
     # ---- o que o núcleo pede à janela ---------------------------------------
@@ -150,7 +223,7 @@ class FioApp(Gtk.Application, Nucleo):
     def _rodar_js(self, js):
         if self.electron:
             self.electron.enviar(js=js)
-        elif self.webview:
+        elif self.webview and _e_da_ui(self.webview.get_uri()):   # os dados só vão para a página do Fio
             try:
                 self.webview.evaluate_javascript(js, -1, None, None, None, None, None)
             except Exception:

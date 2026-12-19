@@ -3,8 +3,10 @@
 # Precisa do Python 3.12 (python.org, ou o do uv) e do Inno Setup 6 (jrsoftware.org). Roda no Windows:
 #   powershell -ExecutionPolicy Bypass -File pacote\windows\montar.ps1
 #   powershell -ExecutionPolicy Bypass -File pacote\windows\montar.ps1 -SubirVersao patch
-#       sobe a versão (patch, minor ou major) no fio\__init__.py antes: o Fio instalado só oferece o instalador
-#       novo se a versão for maior
+#       só sobe a versão (patch, minor ou major) no fio\__init__.py e para: faça o commit e rode de novo sem ele
+#       (o Fio instalado só oferece o instalador novo se a versão for maior)
+# Como o pacote/montar.sh do Linux, só monta com fio, ui e pacote\windows salvos no git: o instalador sai do
+# último commit, igual ao pacote do Linux da mesma versão.
 param(
   [ValidateSet('patch', 'minor', 'major')]
   [string]$SubirVersao
@@ -29,7 +31,28 @@ if ($SubirVersao) {
   }
   $texto = $texto.Substring(0, $m.Index) + $m.Groups[1].Value + ($v -join '.') + $m.Groups[5].Value + $texto.Substring($m.Index + $m.Length)
   [System.IO.File]::WriteAllText($init, $texto, (New-Object System.Text.UTF8Encoding $false))
-  Write-Host "Versão: $antiga -> $($v -join '.') (fio\__init__.py)"
+  Write-Host "Versão: $antiga -> $($v -join '.') (fio\__init__.py). Faça o commit e rode de novo, sem o -SubirVersao."
+  exit 0
+}
+
+# --- só o que está salvo no git ---------------------------------------------------------------------
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw 'falta o git: o instalador só sai do que está salvo no git' }
+# (um aviso do git no stderr não pode virar erro com o 'Stop': conta só o código de saída)
+$ErrorActionPreference = 'Continue'
+$sujo = & git -C $raiz status --porcelain -- fio ui pacote/windows 2>$null
+$codigo = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($codigo -ne 0) {
+  # o motivo vem no stderr do git (fora de um clone, ou "dubious ownership" numa pasta da VM ou do WSL): roda de
+  # novo só para lê-lo, sem misturar no $sujo (um aviso de CRLF ali viraria "mudanças não salvas")
+  $ErrorActionPreference = 'Continue'
+  $motivo = (& git -C $raiz status --porcelain -- fio ui pacote/windows 2>&1 |
+    Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }) -join "`n"
+  $ErrorActionPreference = 'Stop'
+  throw "não consegui conferir o git em ${raiz}:`n$motivo"
+}
+if ($sujo) {
+  throw "há mudanças não salvas no git em fio, ui ou pacote\windows: faça o commit antes de montar o instalador`n$($sujo -join "`n")"
 }
 
 if (-not (Test-Path "$build\venv\Scripts\python.exe")) {

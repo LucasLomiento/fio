@@ -9,6 +9,8 @@ app.setPath('userData', perfil);
 app.setName('Fio');
 app.commandLine.appendSwitch('disable-background-networking');
 app.commandLine.appendSwitch('class', process.env.FIO_APP_ID || 'io.writechoice.fio');
+// campos de data e hora em dd/mm/aaaa e 24 h, mesmo com o sistema em inglês
+app.commandLine.appendSwitch('lang', 'pt-BR');
 const linhas = readline.createInterface({input: process.stdin});
 let manter = false, saindo = false;
 app.on('before-quit', () => { saindo = true; });
@@ -19,7 +21,8 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   const [width,height] = (process.env.FIO_SIZE || '1280x820').split('x').map(Number);
   const win = new BrowserWindow({
-    title: titulo, width, height, minWidth: 720, minHeight: 480, frame: false, show: false,
+    // sem moldura só nos compositores que arrumam as janelas sozinhos (fio/sistema.py, moldura)
+    title: titulo, width, height, minWidth: 720, minHeight: 480, frame: process.env.FIO_MOLDURA === '1', show: false,
     backgroundColor: fundo,
     webPreferences: {preload: path.join(__dirname,'preload.cjs'), sandbox: true,
       nodeIntegration: false, contextIsolation: true, spellcheck: false}
@@ -33,6 +36,11 @@ app.whenReady().then(async () => {
   });
   win.on('hide', () => process.stdout.write('janela:oculta\n'));
   win.on('show', () => process.stdout.write('janela:visivel\n'));
+  // minimizada, o chat aberto não relê o Slack a cada 6 s (não é ir para a bandeja). O foco também conta como
+  // volta: em alguns desktops do Linux o 'restore' não chega.
+  win.on('minimize', () => process.stdout.write('janela:minimizada\n'));
+  win.on('restore', () => process.stdout.write('janela:restaurada\n'));
+  win.on('focus', () => process.stdout.write('janela:restaurada\n'));
   const web = win.webContents;
   web.setWindowOpenHandler(() => ({action:'deny'}));
   // A prévia recarrega o próprio HTML quando o código muda.
@@ -44,6 +52,17 @@ app.whenReady().then(async () => {
   web.session.setPermissionRequestHandler((_wc, _p, cb) => cb(false));
   web.session.on('will-download', e => e.preventDefault());
   web.on('render-process-gone', () => app.exit(1));
+  // Botão direito: copiar e colar, como em qualquer caixa de texto (sem recarregar nem inspecionar)
+  web.on('context-menu', (_e, p) => {
+    const itens = p.isEditable ? [
+      {role: 'cut', label: 'Recortar', enabled: p.editFlags.canCut},
+      {role: 'copy', label: 'Copiar', enabled: p.editFlags.canCopy},
+      {role: 'paste', label: 'Colar', enabled: p.editFlags.canPaste},
+      {type: 'separator'},
+      {role: 'selectAll', label: 'Selecionar tudo'},
+    ] : p.selectionText ? [{role: 'copy', label: 'Copiar'}] : [];
+    if(itens.length) Menu.buildFromTemplate(itens).popup({window: win});
+  });
   ipcMain.on('fio', (event, texto) => {
     if(event.senderFrame !== web.mainFrame || web.getURL() !== pagina || typeof texto !== 'string') return;
     if(!texto.includes('\n')) process.stdout.write('fio:' + texto + '\n');

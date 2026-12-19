@@ -62,7 +62,7 @@ def _abrir(caminho: str, arquivo=False):
             raise Erro("O GitHub limitou as consultas. Tente de novo mais tarde.") from e
         raise Erro(f"O GitHub não respondeu como esperado (HTTP {e.code}). Tente de novo mais tarde.") from e
     except (OSError, http.client.HTTPException) as e:
-        raise Erro("Não foi possível acessar o GitHub. Verifique a conexão e tente de novo.") from e
+        raise Erro("Não consegui acessar o GitHub. Confira a conexão e tente de novo.") from e
 
 
 def procurar() -> dict:
@@ -70,7 +70,7 @@ def procurar() -> dict:
         with _abrir("/latest") as resposta:
             release = json.loads(resposta.read(2 * 1024 * 1024))
     except (OSError, http.client.HTTPException, ValueError, RecursionError) as e:
-        raise Erro("Não foi possível ler a versão no GitHub. Tente de novo mais tarde.") from e
+        raise Erro("Não consegui ler a versão no GitHub. Tente de novo mais tarde.") from e
     if not isinstance(release, dict):
         raise Erro("O GitHub não retornou uma versão do Fio.")
     tag = release.get("tag_name")
@@ -79,7 +79,7 @@ def procurar() -> dict:
         raise Erro("Não encontrei uma versão estável do Fio no GitHub.")
     versao = tag.removeprefix("v")
     if atualizacao.versao(versao) <= atualizacao.atual():
-        return {"estado": "em_dia", "texto": "O Fio está atualizado."}
+        return {"estado": "em_dia", "texto": f"O Fio está atualizado ({atualizacao.texto_versao(atualizacao.atual())})."}
 
     nome = f"Fio-{versao}-setup.exe" if sistema.WINDOWS else f"fio-{versao}-linux.tar.gz"
     ativos = release.get("assets")
