@@ -6,7 +6,7 @@ const TIPOS = {precisa:'Pedido de resposta', tarefas:'Tarefa', prometeu:'Comprom
 function naFila(sel){ return !!sel && sel.startsWith('lista:') && Object.hasOwn(FILTROS,sel.slice(6)); }
 function forma(tipo){
   const icone={precisa:ICON.thread,tarefas:ICON.listaAberta,prometeu:ICON.diamond,outros:ICON.hourglass}[tipo];
-  return `<span class="forma ${tipo}" title="${TIPOS[tipo]}" aria-label="${TIPOS[tipo]}">${icone}</span>`;
+  return `<span class="forma ${tipo}" role="img" title="${TIPOS[tipo]}" aria-label="${TIPOS[tipo]}">${icone}</span>`;
 }
 function dadosOrigem(i, c){
   if(i.origem) return i.origem;
@@ -128,9 +128,10 @@ function revelarItem(key){
 function semAssunto(texto,topico){
   return topico && texto.startsWith('['+topico+']') ? texto.slice(topico.length+2).replace(/^:?\s*/,'') : texto;
 }
-function mensagemOrigem(alvo,de,foto,ts,corpo,rotulo=''){
+// nomeAvatar: as iniciais do avatar sem foto ("Você" no rótulo, as suas iniciais no avatar)
+function mensagemOrigem(alvo,de,foto,ts,corpo,rotulo='',nomeAvatar=de){
   return `<button class="origem-fila" ${attrAlvo(alvo)} title="Ir até esta mensagem">
-    ${avatar(foto,de,'sm')}<span><span class="autor-fila"><b>${esc(de)}</b>
+    ${avatar(foto,nomeAvatar,'sm')}<span><span class="autor-fila"><b>${esc(de)}</b>
     <time>${esc(quandoCurto(ts))}</time>${rotulo}${ICON.ext}</span>
     <span class="citacao-fila">${esc(corpo)}</span></span></button>`;
 }
@@ -167,8 +168,9 @@ function detalheFila(i,inline=false){
   const etapas=[];
   const passo=(t,quando='',cor='')=>etapas.push(`<div class="passo-fila"><span class="dot ${cor}"></span><span>${esc(t)}</span><span class="quando ${cor}">${esc(quando)}</span></div>`);
   if(pessoal) passo('Você criou a tarefa',quandoCurto(i.criada),'ok');
+  // O caderno guarda o nome do autor. Sua própria mensagem aparece como "Você".
+  const eu=de==='Você'||ehEu(de)||(!!o?.uid && o.uid===D.me?.userId);
   if(o?.ts){
-    const eu=de==='Você'||ehEu(de);
     const acao=eu && i.tipo==='prometeu'?'Você prometeu':eu && i.tipo==='outros'?'Você pediu':
       de?nomeCurtoDe(de,true)+' escreveu':'Mensagem recebida';
     passo(acao,quandoCurto(o.ts),'ok');
@@ -181,7 +183,7 @@ function detalheFila(i,inline=false){
   }
   else if(i.tipo==='precisa') passo('Falta sua resposta',i.rotulo);
   else passo(pi.cls==='late'?'Prazo vencido':i.prazo?'Entregar':'Em aberto',i.rotulo,pi.cls==='late'?'err':pi.cls==='today'?'warn':'');
-  const msg=o?.texto?`<div class="sub-fila">Mensagem de origem</div>${mensagemOrigem(i.alvo,de,foto,o.ts,textoPlano(o.texto))}`:'';
+  const msg=o?.texto?`<div class="sub-fila">Mensagem de origem</div>${mensagemOrigem(i.alvo,eu?'Você':de,foto,o.ts,textoPlano(o.texto),'',eu?D.me?.nomeCompleto||de:de)}`:'';
   const relacionadas=filaCompleta.filter(x=>x.key!==i.key && x.alvo.channel===i.alvo.channel &&
     (i.alvo.thread||null)===(x.alvo.thread||null) && x.alvo.msg && x.alvo.msg===i.alvo.msg);
   const pedido=relacionadas.find(x=>x.tipo==='precisa'), outras=relacionadas.filter(x=>x!==pedido);
@@ -194,7 +196,7 @@ function detalheFila(i,inline=false){
     <button class="btn ${i.kind==='cobrar'?'':'primary'}" data-it="concluir">${ICON.check} ${fim}</button>
     ${pessoal?`<button class="btn" data-it="editar-tarefa">${ICON.pen} Editar</button>`:''}
     ${i.ck?'':`<button class="btn" data-it="adiar">${ICON.clock} Adiar</button>`}
-    ${i.tipo==='outros' && i.alvo.msg && (i.ck||i.kind==='ao'||o?.de==='Você')?`
+    ${i.tipo==='outros' && i.alvo.msg && (i.ck||i.kind==='ao'||(o && eu))?`
       <button class="btn" data-it="conferir">${ICON.clock} ${i.ck?'Mudar lembrete':'Lembrar se ninguém responder'}</button>
       ${i.ck&&i.kind!=='cobrar'?'<button class="btn ghost sm" data-it="tirar-lembrete">Cancelar lembrete</button>':''}`:''}
     </div><div class="row opcoes-fila">${botaoFoco(i)}${abrir}
@@ -216,13 +218,13 @@ function linhaFila(i){
   const tarefa=i.tipo==='tarefas', interna=filaInterna(), ativa=interna?UI.expandido===k:UI.itemAgora===k;
   const marca=tarefa?`<button class="marcar-fila" data-it="concluir" aria-label="Concluir ${esc(i.texto)}" title="Marcar como feita">${ICON.check}</button>`:forma(i.tipo);
   const prazo=i.pi.cls==='late'?i.rotulo.replace(/^atrasada · /,''):i.rotulo;
-  const foco=i.prioridade?`<span class="foco-marca" title="Foco de hoje">${ICON.flag}</span>`:'';
+  const foco=i.prioridade?`<span class="foco-marca" role="img" title="Foco de hoje" aria-label="Foco de hoje">${ICON.flag}</span>`:'';
   const arr=i.x?.de_id?attrPessoa(i.x.de_id,i.de,i.avatar):'';
   return `<div class="item-fila${ativa?' ativa':''}" data-item="${esc(k)}">
     <div class="linha-fila" data-it="escolher">${marca}<button class="texto-fila" ${arr} ${interna?`aria-expanded="${ativa}"`:`aria-pressed="${ativa}"`}>
     <span>${esc(i.tituloFila||i.texto)}</span>${i.topico?`<span class="previa-fila">${esc(semAssunto(i.texto,i.topico))}</span>`:''}<small>${esc(i.meta)}</small></button>
     <span class="prazo-fila">${foco}<span class="quando ${i.pi.cls}" title="${esc(i.rotulo)}">
-      ${i.pi.cls==='late'?'<span class="vencido">Vencida</span>':''}${esc(prazo)}</span></span></div>
+      ${i.pi.cls==='late'?'<span class="vencido">Prazo vencido</span>':''}${esc(prazo)}</span></span></div>
     ${interna?`<div class="abre-fila" ${ativa?'':'inert'}><div>${ativa?detalheFila(i,true):''}</div></div>`:''}</div>`;
 }
 let filaCompleta=[], filaVisivel=[], saindo=null;
@@ -304,7 +306,6 @@ function organizarFila(el){
     revelarItem(UI.itemAgora);
   }});
   abrirMenu(el,[opcao('Por prazo',false),opcao('Por conversa',true)],'Agrupar pendências');
-  $('#menu .cur')?.focus();
 }
 function gruposFila(itens,filtro){
   const grupos=new Map(), inicio=hoje0();

@@ -44,14 +44,15 @@ function opcoesAdiar(i){
     if(riscoAdiamento(i,ops[0].ate)) ops.unshift(antes);
     else ops.push(antes);
   }
-  const d=new Date(), h=d.getHours();
-  if(h<17){
+  const d=new Date(), h=d.getHours(), rapidos=retornosRapidos();
+  // De madrugada e antes do turno da noite, "Hoje às" vem do início do intervalo.
+  if(h<17 && !rapidos[0].t.startsWith('Hoje')){
     d.setHours(h<13?14:18,0,0,0);
     ops.push({t:'Hoje às '+hhmm(d.getTime()/1000),ate:d.getTime()/1000});
   }
   const fim=situacaoAgenda()==='ok' && reunioesLocais().filter(r=>!r.pessoa && r.ini<=agora_ && agora_<r.fim).reduce((v,r)=>Math.max(v,r.fim),0);
   if(fim>agora_) ops.push({t:'Depois da reunião',ate:fim});
-  for(const {t,quando} of retornosRapidos()) ops.push({t,ate:quando});
+  for(const {t,quando} of rapidos) ops.push({t,ate:quando});
   return ops.filter((o,j)=>ops.findIndex(x=>Math.abs(x.ate-o.ate)<60)===j);
 }
 function gravarAdiamentos(itens){
@@ -129,6 +130,7 @@ function pintarRetorno(){
     b.hidden=b.dataset.dia==='segunda' && new Date().getDay()===0;
     b.setAttribute('aria-pressed',String(!b.hidden && dataRapida(b.dataset.dia)===dataRetorno.value));
   }
+  marcarVazio(dataRetorno,horaRetomar);
   const data=new Date(dataRetorno.value+'T'+horaRetomar.value);
   const ate=data.getTime()/1000;
   const erro=!Number.isFinite(ate)?'Informe o dia e a hora.':
@@ -150,6 +152,7 @@ for(const b of $$('[data-dia]',dialogoRetorno)) b.onclick=()=>{
   pintarRetorno();
 };
 dialogoRetorno.oninput=pintarRetorno;
+for(const c of [dataRetorno,horaRetomar]) c.addEventListener('focusout',()=>marcarVazio(c));   // data pela metade não dispara input
 $('#cancelar-retorno').onclick=$('#fechar-retorno').onclick=()=>dialogoRetorno.close();
 $('#confirmar-retorno').onclick=()=>{
   const ate=pintarRetorno();
@@ -167,8 +170,9 @@ $('#confirmar-retorno').onclick=()=>{
 function renderAdiados(M){
   const lista=adiadosTodos();
   let grupo='';
+  const amanha=new Date(); amanha.setDate(amanha.getDate()+1);
   const linhas=lista.map(i=>{
-    const dia=diaRotulo(i.retorno);
+    const dia=new Date(i.retorno*1000).toDateString()===amanha.toDateString()?'Amanhã':diaRotulo(i.retorno);
     const cab=grupo!==dia?`<h3 class="rotulo-fio">${esc(dia)}</h3>`:'';
     grupo=dia;
     const risco=riscoAdiamento(i,i.retorno);

@@ -29,7 +29,13 @@ function render(data){
       if(!ja) abrirChat(ch, {thread:th, painel:true});
     }
   }
-  if(D.slack_ok && !ESC.carregado && !ESC.pedido){ ESC.pedido=true; send({action:'escrita'}); }
+  // O Slack voltou: um pedido de pessoas e emojis feito com ele fora pode ter ficado sem resposta.
+  if(D.slack_ok && UI.slackAntes===false) ESC.pedido=false;
+  // O Slack caiu (ou começou fora): uma conferência diz se ele está aberto sem a porta do Fio (o aviso muda o botão).
+  if(!D.slack_ok && UI.slackAntes!==false) send({action:'checar'});
+  UI.slackAntes=!!D.slack_ok;
+  // A janela fica aberta por dias: pessoas novas, nomes e emojis do espaço são lidos de novo a cada hora.
+  if(D.slack_ok && (!ESC.carregado || Date.now()-(ESC.t||0)>3600e3) && !ESC.pedido){ ESC.pedido=true; send({action:'escrita'}); }
   if(primeiraVez){
     primeiraVez=false;
     if(chatAberto() && !$('#msgs')){ abrirChat(chatAberto(), {foco:false}); return; }
@@ -57,11 +63,17 @@ window.__chat = function(json){
         c.mais=r.mais; c.antigas=false; c.prepend=true;
       } else {
         const ini=novas.length?Number(novas[0].ts):Infinity;
-        const velhas=c.mensagens.filter(m=>Number(m.ts)<ini);
+        let velhas=c.mensagens.filter(m=>Number(m.ts)<ini);
         const tinha=c.mensagens.length;
+        // A leitura nova não encosta no que estava guardado (a conversa andou muito desde
+        // a última vez): o guardado sai, senão ficaria um buraco no meio do histórico.
+        const buraco=r.mais && !r.thread_ts && !c.antigas && tinha && novas.length && velhas.length===tinha;
+        if(buraco) velhas=[];
         c.mensagens=velhas.concat(novas);
-        if(!r.leve || !tinha) c.mais = r.thread_ts ? false : (velhas.length ? c.mais : r.mais);
+        if(buraco) c.mais=true;
+        else if(!r.leve || !tinha) c.mais = r.thread_ts ? false : (velhas.length ? c.mais : r.mais);
         if(!tinha) c.irFim=true;
+        tirarEnviados(k);
       }
       if(r.sobre){ c.sobre=r.sobre; if(c.lidoAoAbrir===undefined) c.lidoAoAbrir=r.sobre.lido||0; }
     }
@@ -78,14 +90,29 @@ window.__chat = function(json){
 window.__imagens = function(json){
   const r=typeof json==='string'?JSON.parse(json):json;
   for(const [id,url] of Object.entries(r||{})){
-    IMG[id]=url;
+    delete IMG[id]; IMG[id]=url;   // a ordem de IMG é a da chegada: a mais nova por último
     $$(`.img[data-fid="${CSS.escape(id)}"]`).forEach(el=>{ el.innerHTML=`<img src="${url}" alt="">`; });
-    if(UI.lb===id){ const b=$('#lb .lbimg'); if(b) b.innerHTML=`<img src="${url}" alt="">`; }
+    // ampliada: a versão grande (id:g) troca a miniatura; a miniatura só entra se a grande ainda não veio
+    if(UI.lb && (id===UI.lb+':g' || (id===UI.lb && !IMG[id+':g']))){ const b=$('#lb .lbimg'); if(b) b.innerHTML=`<img src="${url}" alt="">`; }
+  }
+  // A janela fica aberta por dias: guarde só as últimas 300 miniaturas, fora as que estão
+  // na tela. As outras a conversa pede de novo quando voltarem a aparecer.
+  const ids=Object.keys(IMG);
+  if(ids.length>300){
+    const naTela=new Set($$('.img[data-fid]').map(el=>el.dataset.fid).concat(UI.lb?[UI.lb, UI.lb+':g']:[]));
+    for(const id of ids.slice(0,ids.length-300)) if(!naTela.has(id)) delete IMG[id];
   }
 };
 window.__escrita = function(json){
   const r=typeof json==='string'?JSON.parse(json):json;
-  ESC.usuarios=r.usuarios||[]; ESC.emojis=r.emojis||{}; ESC.pedido=false; ESC.carregado=true;
+  ESC.pedido=false;
+  // Slack fora: nada chegou. O pedido sai de novo quando o Slack voltar (render).
+  if(r.ok===false) return;
+  // a releitura de hora em hora sem novidade não repinta a conversa aberta
+  const chave=JSON.stringify([r.usuarios||[], r.emojis||{}]);
+  if(ESC.carregado && chave===ESC.chave){ ESC.t=Date.now(); return; }
+  ESC.chave=chave;
+  ESC.usuarios=r.usuarios||[]; ESC.emojis=r.emojis||{}; ESC.carregado=true; ESC.t=Date.now();
   ESC.versao=(ESC.versao||0)+1;
   if($('#emo').classList.contains('on')) pintarEmojis(($('#emo-q')||{}).value||'');
   if($('#men').classList.contains('on') && $('#men')._onde) sugerirMencao($('#men')._onde);
@@ -102,6 +129,11 @@ window.__resumo = function(json){
   if(D && D.ocupado) delete D.ocupado[r.chave];
   renderRight();
 };
+// arquivo baixado que o Fio oferece abrir (o resto só aparece na pasta); o Windows ignora pontos e espaços no fim do nome
+const ABRIVEIS=new Set(('pdf txt md csv tsv log json rtf odt ods odp doc docx xls xlsx ppt pptx '+
+  'png jpg jpeg gif webp bmp heic heif avif tif tiff mp3 m4a wav ogg opus flac mp4 m4v mov webm mkv '+
+  'zip 7z rar tar gz tgz epub psd ai yaml yml').split(' '));   // svg, xml e html ficam de fora: abrem no navegador com conteúdo ativo
+function abrivel(nome){ const m=/\.([a-z0-9]+)$/i.exec(String(nome||'').replace(/[. ]+$/,'')); return !!m && ABRIVEIS.has(m[1].toLowerCase()); }
 window.__resultado = function(json){
   const r=typeof json==='string'?JSON.parse(json):json;
   if(r.acao==='lembrar'){ toast(r.ok?'Lembrete criado no sino da barra':r.error); return; }
@@ -112,22 +144,31 @@ window.__resultado = function(json){
   if(r.acao==='enviar_chat'){ enviou(r); return; }
   if(['reagir','editar_msg','apagar_msg'].includes(r.acao)){
     if(!r.ok){
-      toast({reagir:'A reação não foi',editar_msg:'A edição não foi',apagar_msg:'A mensagem não foi apagada'}[r.acao]+(r.acao==='apagar_msg'?'':' salva')+': '+(r.error||'erro'));
+      toast({reagir:'A reação não foi',editar_msg:'A edição não foi',apagar_msg:'A mensagem não foi apagada'}[r.acao]+(r.acao==='apagar_msg'?'':' salva')+'. '+erroSlack(r.error));
       const ch=chatAberto(); if(ch) send({action:'abrir_chat', channel:ch});
       if(UI.thread) send({action:'abrir_chat', channel:UI.thread.channel, thread_ts:UI.thread.ts});
     }
     return;
   }
   if(r.acao==='baixar'){
-    if(r.ok) toast('Salvo em Downloads: '+r.nome, [{t:'Abrir', fn:()=>send({action:'abrir_arquivo', caminho:r.caminho})},
+    // "Abrir" só para documento, imagem ou mídia comum; programa, script ou atalho fica só na pasta
+    if(r.ok) toast('Salvo em Downloads: '+r.nome, [...(abrivel(r.nome)?[{t:'Abrir', fn:()=>send({action:'abrir_arquivo', caminho:r.caminho})}]:[]),
       {t:'Mostrar na pasta', fn:()=>send({action:'abrir_arquivo', caminho:r.caminho, pasta:true})}]);
-    else toast('Não consegui baixar: '+(r.error||'erro'));
+    else toast('Não consegui baixar. '+erroSlack(r.error));
     return;
   }
   if(r.acao==='checar'){
     CHK=r;
     if(UI.sel==='ajustes') renderAjustes($('#main'));
+    // sem o Slack, o aviso e os primeiros passos trocam o botão quando ele está aberto sem a porta do Fio
+    else if(D && !D.slack_ok){ renderMain(); renderRight(); }
     if($('#bv').classList.contains('on') && BV.passo===1) pintarBV(false);
+    return;
+  }
+  if(r.acao==='abrir_slack'){
+    // o Slack já estava aberto do jeito normal: o clique só trouxe esse Slack para a frente
+    if(r.aberto_sem_porta) toast('O Slack já estava aberto sem a conexão do Fio',
+      [{t:'Fechar e reabrir', fn:()=>{ send({action:'reabrir_slack'}); toast('Fechando o Slack e abrindo pelo Fio…'); }}]);
     return;
   }
 };
@@ -267,7 +308,7 @@ document.addEventListener('click', e=>{
     if(ds.mact==='tarefa') tarefaDoChat(alvo);
     else if(ds.mact==='reagir') abrirEmojis(t, {tipo:'reagir', alvo});
     else if(ds.mact==='thread') abrirThread(alvo.ch, alvo.m.ts);
-    else if(ds.mact==='copiar'){ send({action:'copiar', texto:decodeEnt(textoEditavel(alvo.m.text).texto)}); toast('Texto copiado'); }
+    else if(ds.mact==='copiar'){ send({action:'copiar', texto:textoCopiar(alvo.m.text)}); toast('Texto copiado'); }
     else if(ds.mact==='mais') menuMensagem(alvo, t);
     return;
   }
@@ -316,7 +357,12 @@ document.addEventListener('click', e=>{
     return;
   }
   if(ds.lembrar){ lembrarTarefa(ds.lembrar); return; }
-  if(ds.pend){ send({action:'dispensar',key:ds.pend}); D.feitos=D.feitos||{}; D.feitos[ds.pend]=agora(); render(D); return; }
+  if(ds.pend){
+    // O mesmo título do aviso no topo do chat, para entrar em "O que você fechou".
+    const pedido=precisaTodos().find(x=>x.ok===ds.pend||x.key===ds.pend);
+    resolver(ds.pend, pedido?pedido.de+' · '+pedido.onde:t.closest('.rs')?.querySelector('.ask')?.textContent||'Pedido');
+    return;
+  }
   if(ds.ask){ perguntar(ds.ask); return; }
   if(ds.parar){
     if(armado('parar:'+ds.parar)){ UI.armado=null; send({action:'parar',channel:ds.parar}); toast('O Claude parou de acompanhar'); }
@@ -424,6 +470,15 @@ document.addEventListener('change', e=>{
 document.addEventListener('keydown', e=>{
   const t=e.target;
   if(editorTarefa.open||dialogoRetorno.open||dialogoAtualizacao.open) return;
+  // a foto ampliada e o #menu ficam no fim da página: o Tab circula pelos botões deles em vez de sair da página
+  // (na foto, também pelos do aviso por cima dela; no WebKitGTK o Shift+Tab chega como "Unidentified", só o code diz Tab)
+  if((e.key==='Tab'||e.code==='Tab') && !e.ctrlKey && !e.altKey){
+    const M=$('#menu'), caixas=$('#lb').classList.contains('on') ? [$('#lb'),$('#toast')] : M.classList.contains('on') && M.contains(t) ? [M] : [];
+    const fs=caixas.flatMap(c=>$$('button:not([disabled]),select:not([disabled]),input:not([disabled])',c)).filter(x=>x.getClientRects().length);
+    if(fs.length){ const i=fs.indexOf(t), n=fs.length; fs[e.shiftKey?(i<=0?n-1:i-1):(i+1)%n].focus(); e.preventDefault(); return; }
+  }
+  // links sem href (para não navegar): Enter abre como o clique
+  if(e.key==='Enter' && t.matches?.('[role=link]')){ t.click(); e.preventDefault(); return; }
   // sugestões de @menção abertas
   const men=$('#men');
   if(men.classList.contains('on') && t.classList && t.classList.contains('resp')){
@@ -452,7 +507,7 @@ document.addEventListener('keydown', e=>{
     return;
   }
   if(e.key==='Escape'){
-    if($('#menu').classList.contains('on')) return fecharPop('#menu');
+    if($('#menu').classList.contains('on')) return fecharMenu();
     if($('#emo').classList.contains('on')) return fecharPop('#emo');
     if($('#lb').classList.contains('on')) return fecharLb();
     if(t.id==='q'){ t.value=''; UI.q=''; t.parentNode.classList.remove('tem'); renderSide(); t.blur(); return; }
@@ -474,16 +529,26 @@ function temArquivos(e){ const ty=[...((e.dataTransfer&&e.dataTransfer.types)||[
 function mostrarSolta(onde){
   ['main','thread'].forEach(o=>{ const s=$('#solta-'+o); if(s) s.classList.toggle('on', o===onde); const b=$('#cbox-'+o); if(b) b.classList.toggle('arrastando', o===onde); });
 }
+// o resto (link, imagem, texto) só cai num campo de texto. Fora dele não acontece nada: no Windows
+// não há guarda de navegação, e soltar um link trocaria a página do Fio
+function soltaLivre(e){
+  const t=e.target, ty=[...((e.dataTransfer&&e.dataTransfer.types)||[])];
+  return !!(ARR.p || ty.includes('text/x-fio-pessoa') || t && (t.isContentEditable || t.tagName==='TEXTAREA' ||
+    t.tagName==='INPUT' && /^(text|search|url|email|tel|number|password)$/.test(t.type)));
+}
 document.addEventListener('dragenter', e=>{ if(!temArquivos(e)) return; arrastoN++; e.preventDefault(); mostrarSolta(ondeSoltar(e)); });
-document.addEventListener('dragover', e=>{ if(!temArquivos(e)) return; e.preventDefault(); const o=ondeSoltar(e); e.dataTransfer.dropEffect=o?'copy':'none'; mostrarSolta(o); });
+document.addEventListener('dragover', e=>{
+  if(!temArquivos(e)){ if(!soltaLivre(e)){ e.preventDefault(); if(e.dataTransfer) e.dataTransfer.dropEffect='none'; } return; }
+  e.preventDefault(); const o=ondeSoltar(e); e.dataTransfer.dropEffect=o?'copy':'none'; mostrarSolta(o);
+});
 document.addEventListener('dragleave', e=>{ if(!temArquivos(e)) return; arrastoN=Math.max(0,arrastoN-1); if(!arrastoN) mostrarSolta(null); });
 document.addEventListener('drop', e=>{
-  if(!temArquivos(e)) return;
+  if(!temArquivos(e)){ if(!soltaLivre(e)) e.preventDefault(); return; }
   e.preventDefault(); arrastoN=0;
   const o=ondeSoltar(e); mostrarSolta(null);
   const fs=[...e.dataTransfer.files];
   if(!o){ toast('Abra uma conversa para mandar arquivos'); return; }
-  if(fs.length) adicionarArquivos(o, fs); else toast('Não consegui ler o que foi solto: tente pelo clipe 📎');
+  if(fs.length) adicionarArquivos(o, fs); else toast('Não consegui ler o que foi solto. Use o botão de anexar.');
 });
 document.addEventListener('paste', e=>{
   const t=e.target; if(!(t.classList && t.classList.contains('resp'))) return;

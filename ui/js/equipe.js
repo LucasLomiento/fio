@@ -111,8 +111,8 @@ function abriuDM(r){
   }
   // não deu para abrir aqui: abre no app do Slack
   const t=D.me && D.me.teamId;
-  if(t){ send({action:'abrir', url:`slack://user?team=${encodeURIComponent(t)}&id=${encodeURIComponent(r.uid)}`}); toast('Não consegui abrir aqui ('+(r.error||'erro')+'). Abrindo a conversa com '+primeiroNome(nome)+' no Slack'); }
-  else toast('Não consegui abrir a conversa com '+nome+': '+(r.error||'erro'));
+  if(t){ send({action:'abrir', url:`slack://user?team=${encodeURIComponent(t)}&id=${encodeURIComponent(r.uid)}`}); toast('Não consegui abrir aqui. '+erroSlack(r.error)+' Abrindo a conversa com '+primeiroNome(nome)+' no Slack.'); }
+  else toast('Não consegui abrir a conversa com '+nome+'. '+erroSlack(r.error));
 }
 
 // A página Pessoas usa os contatos e as pendências que já chegaram na janela.
@@ -375,7 +375,7 @@ function tlLinha(ts, quando, txt, cita, alvo, extra, quem){
   const at=attrAlvo(alvo), tag=at?'button':'div';
   const av=quem ? avatar(quem.avatar, quem.nome, 'xs') : '<div class="av xs vazio-av"></div>';
   return `<${tag} class="evento-pessoa" ${at}>${av}<time>${esc(quando||quandoCurto(ts))}</time>
-    <span class="tx2">${txt}${cita?` <span class="cita">“${esc(curto(cita,140))}”</span>`:''}${extra||''}</span></${tag}>`;
+    <span class="tx2">${txt}${cita?` <span class="cita">“${esc(curto(emojiTexto(cita),140))}”</span>`:''}${extra||''}</span></${tag}>`;
 }
 // o rosto de alguém pelo nome (da equipe, do espaço ou o da própria pessoa da página)
 function rostoDe(nome, pess){
@@ -399,7 +399,7 @@ function entregaHTML(e, g, pn, sozinha, pess){
   if(e.feita) linhas.push(e.prova ? tlLinha(e.prova.ts, null, esc(nomeCurtoDe(e.prova.de,true)||'Alguém')+':', textoPlano(e.prova.texto), e.alvoProva, ' <span class="ok">· o Claude viu que foi entregue</span>', rostoDe(e.prova.de, pess))
     : tlLinha(e.quando, null, 'Você marcou como entregue', '', null, '', {nome:(D.me||{}).nomeCompleto, avatar:(D.me||{}).avatar}));
   return `<div class="ent${e.feita?' feita':''}" data-item="${esc(k)}">
-    <button class="et" data-it="abrir"><span class="a">${esc(e.texto)}${e.bloqueante&&!e.feita?' <span class="warn">· bloqueante</span>':''}</span><span class="w ${ct.cls}">${esc(ct.txt)}</span></button>
+    <button class="et" data-it="abrir"><span class="a">${esc(emojiTexto(e.texto))}${e.bloqueante&&!e.feita?' <span class="warn">· bloqueante</span>':''}</span><span class="w ${ct.cls}">${esc(ct.txt)}</span></button>
     ${etapasHTML(e, pn)}
     ${linhas.length?`<div class="tl"><div class="tl-t">O que aconteceu</div>${linhas.join('')}</div>`:''}
     <div class="acts"><button class="btn sm" data-it="abrir">Ver conversa</button>${e.feita ? (e.porVoce?`<button class="btn sm ghost" data-it="desfazer">Desfazer</button>`:'')
@@ -410,13 +410,13 @@ function esperaLinha(x, pn, pess){
   const oque=x.tarefa ? esc(x.tarefa.charAt(0).toLowerCase()+x.tarefa.slice(1)) : '';
   const q=x.quem?nomeCurtoDe(x.quem):'';
   return tlLinha(desde, null, `${esc(nomeCurtoDe(pn,true))} pediu ${q?(ehA(q)?'à ':'a ')+esc(q):''}${oque?': '+oque:''}`, oque?'':x.texto, x.alvo,
-    ` <span class="${quente?'warn':'muted'}">· sem resposta ${esc(espera(desde))}</span>`, pess);
+    ` <span class="${quente?'warn':'muted'} sem-quebra">· sem resposta ${esc(espera(desde))}</span>`, pess);
 }
 function esperamLinha(x, pn, pess){
   const desde=Number(x.desde||x.ultima_ts||agora()), eu=x.de_id && x.de_id===meId();
   const quem=eu?'Você':(nomeCurtoDe(x.de,true)||'Alguém'), cl=calor(desde, x.n||1);
   return tlLinha(desde, null, `${esc(quem)} espera resposta ${esc(daNome(pn))}:`, textoPlano(x.texto), {channel:x.channel, thread:alvoAw(x).thread, msg:x.ultima_ts||null},
-    ` <span class="${cl||'muted'}">· ${esc(espera(desde))}${(x.n||1)>1?' · '+esc(cobrou({n:x.n, pessoas:x.pessoas})):''}</span>`, {nome:x.de, avatar:x.avatar||null});
+    ` <span class="${cl||'muted'} sem-quebra">· ${esc(espera(desde))}${(x.n||1)>1?' · '+esc(cobrou({n:x.n, pessoas:x.pessoas})):''}</span>`, {nome:x.de, avatar:x.avatar||null});
 }
 function frenteHTML(g, pn, pess){
   const seguir = !g.conv && g.entregas.some(e=>!e.feita) && g.channel

@@ -102,14 +102,17 @@ function parouHTML(c){
 }
 function ritmoHTML(c, oc){
   const r=c.ritmo, pausa=pausaClaude();
+  // sem login no Claude, a pausa não tem hora para acabar: volta quando você entrar
+  const frase=(ate)=>pausa?.instalar ? 'O Claude Code não está instalado. Instale (veja em Ajustes) e o Fio volta a ler sozinho.'
+    : pausa?.conta ? 'O Claude pediu login. Entre na sua conta do Claude e o Fio volta a ler sozinho.' : frasePausa(ate);
   if(oc) return '';
   if(parou(c)) return parouHTML(c);
   if(c.analise_pendente) return '';
   // limite do plano sem mensagem nova: só a frase, no mesmo lugar
-  if(!r || !r.n) return pausa ? `<div class="ritmo"><div class="l2">${frasePausa(Number(pausa.ate))}</div></div>` : '';
+  if(!r || !r.n) return pausa ? `<div class="ritmo"><div class="l2">${frase(Number(pausa.ate))}</div></div>` : '';
   const n=r.n>1 ? r.n+' mensagens novas' : '1 mensagem nova';
   const ate=Number(r.ate||0);
-  if(r.motivo==='limite' || pausa) return `<div class="ritmo"><div class="l1"><b>${n}</b><button class="btn sm ghost" data-analisar="${esc(c.k)}" title="O Claude tenta ler agora (pode recusar de novo até o limite voltar)">${ICON.spark} Ler agora</button></div><div class="l2">${frasePausa(Number((pausa&&pausa.ate)||ate))}</div></div>`;
+  if(r.motivo==='limite' || pausa) return `<div class="ritmo"><div class="l1"><b>${n}</b><button class="btn sm ghost" data-analisar="${esc(c.k)}" title="O Claude tenta ler agora (pode recusar de novo até o limite voltar)">${ICON.spark} Ler agora</button></div><div class="l2">${frase(Number((pausa&&pausa.ate)||ate))}</div></div>`;
   const quando = r.motivo==='falhou' ? (ate && ate>agora()+60 ? 'o Claude não conseguiu ler; tenta de novo às '+hhmm(ate) : 'o Claude tenta de novo em instantes')
     : ate && ate<=agora()+30 ? 'o Claude lê em instantes'
     : 'o Claude lê quando a conversa acalmar'+(ate?` (no máximo às ${hhmm(ate)})`:'');
@@ -131,7 +134,7 @@ function linhaOutro(c, x){
   const o=x.origem||{}, propria=o.de && semAcento(primeiroNome(o.de))===semAcento(primeiroNome(x.quem));
   const de=o.de ? (propria?'disse ':'pedido de '+nomeCurtoDe(o.de)+' ')+quandoCurto(o.ts) : '';
   return `<div class="task${done?' done':''}">${botaoConclusao(key,x.texto)}
-    <div class="tx"><div class="tt">${esc(x.texto)}</div><div class="meta"><span class="fg"${eq?` data-sel="p:${esc(x.quem_id)}" style="cursor:pointer" title="Da sua equipe: ver a página"`:''}>${esc(nomeCurtoDe(x.quem,true)||'?')}${eq?' · sua equipe':''}</span>
+    <div class="tx"><div class="tt">${esc(x.texto)}</div><div class="meta">${eq?`<button class="fg" data-sel="p:${esc(x.quem_id)}" title="Da sua equipe: ver a página">`:'<span class="fg">'}${esc(nomeCurtoDe(x.quem,true)||'?')}${eq?' · sua equipe</button>':'</span>'}
     ${x.para?`<span>para ${esc(nomeCurtoDe(x.para))}</span>`:''}${pi.txt&&!done?`<span class="${pi.cls}">${esc(pi.txt)}</span>`:''}${x.bloqueante&&!done?'<span class="warn">bloqueante</span>':''}
     ${ao&&de?`<button ${attrAlvo(ao)} title="Ver a mensagem: ${esc(curto(textoPlano(o.texto),140))}">${esc(de)}</button>`:''}</div></div></div>`;
 }
@@ -198,7 +201,7 @@ function painelClaude(ch){
   h+=`<div class="rs"><h3>Resumo <span class="r">${a.prioridade==='alta'?'<span class="prio alta">PRIORIDADE ALTA</span> · ':''}${haQuanto(c.lido_claude_em||c.atualizado)}</span></h3><p>${esc(a.resumo)}</p>${ritmoHTML(c, oc)}</div>`;
   if(pendente(c) && !pedidoAdiado({key:chavePend(c),...esperaSeguida(c)}) && a.pergunta){
     h+=`<div class="rs"><h3>Esperam de você</h3><p class="ask">${esc(a.pergunta)}</p>
-      <div class="row"><button class="btn sm" data-claude="escrever" data-onde="${c.thread_ts&&th?'thread':'main'}">${ICON.spark} Rascunhar resposta</button><button class="btn sm ghost" data-pend="${esc(chavePend(c))}">${ICON.check} Já resolvi</button></div></div>`;
+      <div class="row"><button class="btn sm" data-claude="escrever" data-onde="${c.thread_ts&&th?'thread':'main'}">${ICON.spark} Rascunhar resposta</button><button class="btn sm ghost" data-pend="${esc(okPend(c))}">${ICON.check} Já resolvi</button></div></div>`;
   }
   if(a.assunto && a.assunto.trim()!==String(a.resumo||'').trim()) h+=`<div class="rs"><h3>Do que se trata</h3><p>${esc(a.assunto)}</p></div>`;
   const dec=a.decisoes||[];
@@ -229,7 +232,7 @@ function painelClaude(ch){
       <button class="btn sm ghost" data-ask="O que exatamente eu preciso fazer aqui, e até quando?">O que eu preciso fazer?</button>
       <button class="btn sm ghost" data-ask="Quem está esperando o quê de quem nesta conversa?">Quem espera o quê?</button>
       <button class="btn sm ghost" data-ask="Resuma a conversa inteira em tópicos curtos.">Resumo em tópicos</button></div>`;
-  h+=`<div class="askbox"><input id="askin" placeholder="Pergunte sobre esta conversa…" autocomplete="off"><button class="btn" data-act="perguntar">${ICON.send}</button></div></div>`;
+  h+=`<div class="askbox"><input id="askin" placeholder="Pergunte sobre esta conversa…" aria-label="Pergunta sobre esta conversa" autocomplete="off"><button class="btn" data-act="perguntar" aria-label="Perguntar ao Claude" title="Perguntar ao Claude">${ICON.send}</button></div></div>`;
   return h+pararHTML(c);
 }
 function pararHTML(c){
@@ -258,7 +261,7 @@ function painelDetalhes(ch){
   const fs=[]; for(const m of (c.mensagens||[]).slice().reverse()) for(const f of (m.arquivos||[])) if(!f.oculto) fs.push({...f, quem:m.userName, ts:m.ts});
   h+=`<div class="rs"><h3>Arquivos recentes <span class="n">${fs.length}</span></h3>`;
   if(!fs.length) h+=`<p class="muted" style="font-size:12.5px">Nenhum arquivo nas mensagens carregadas.</p>`;
-  else h+='<div class="flist">'+fs.slice(0,20).map(f=>`<div class="arq">${f.imagem?`<div class="img" data-ver="${esc(f.id)}" data-fid="${esc(f.id)}" data-thumb="${esc(f.thumb)}" style="width:36px;height:36px;border-radius:8px;flex:none">${IMG[f.id]?`<img src="${IMG[f.id]}" alt="">`:''}</div>`:`<div class="ext ${extClasse(f)}">${esc(extDe(f.arquivo||f.nome,f.tipo))}</div>`}
+  else h+='<div class="flist">'+fs.slice(0,20).map(f=>`<div class="arq">${f.imagem?`<button class="img" data-ver="${esc(f.id)}" data-fid="${esc(f.id)}" data-thumb="${esc(f.thumb)}" style="width:36px;height:36px;border-radius:8px;flex:none;border:0;padding:0" aria-label="Ampliar ${esc(f.nome)}">${IMG[f.id]?`<img src="${IMG[f.id]}" alt="">`:''}</button>`:`<div class="ext ${extClasse(f)}">${esc(extDe(f.arquivo||f.nome,f.tipo))}</div>`}
       <div class="tx"><div class="t" title="${esc(f.nome)}">${esc(f.nome)}</div><div class="s">${esc(f.quem||'')} · ${rel(f.ts)}${f.tamanho?' · '+tamanho(f.tamanho):''}</div></div>
       <button class="ia" data-baixar="${esc(f.id)}" title="Baixar para a pasta Downloads">${ICON.down}</button></div>`).join('')+'</div>';
   return h+'</div>';

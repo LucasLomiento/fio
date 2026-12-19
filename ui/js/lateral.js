@@ -14,10 +14,13 @@ function mostrarPainel(aba){
   if(!compacta() && !UI.painel){ UI.painel=true; localStorage.setItem('fio.painel','1'); }
 }
 function renderTop(){
-  $('#team').innerHTML = `<span class="dot ${D.slack_ok?'ok':'err'}"></span><span class="nome-team">${esc(D.teamName||'Slack')}</span>${ICON.chev}`;
-  $('#team').title = D.slack_ok ? (D.teamName||'Slack')+' conectado ao Fio. Ver conexões' : 'O Slack não está conectado: clique para ver como resolver';
+  // o mesmo estado da barra de baixo: conectado, mas sem resposta (sem rede, VPN caída), fica amarelo
+  const semResposta=slackSemResposta();
+  $('#team').innerHTML = `<span class="dot ${semResposta?'warn':D.slack_ok?'ok':'err'}"></span><span class="nome-team">${esc(D.teamName||'Slack')}</span>${ICON.chev}`;
+  $('#team').title = semResposta ? `O Slack não responde desde ${D.ultimo_ciclo>agora()-86400?hhmm(D.ultimo_ciclo):rel(D.ultimo_ciclo)}. Confira a internet ou a VPN.`
+    : D.slack_ok ? (D.teamName||'Slack')+' conectado ao Fio. Ver conexões' : 'O Slack não está conectado: clique para ver como resolver';
   const est=D.estilo, apr=(D.ocupado||{}).__estilo;
-  $('#btn-estilo').innerHTML = (apr?'<span class="spin"></span>':ICON.pen)+' Seu jeito'+(apr||(est&&est.guia)?'':' <span class="dot warn" title="ainda não aprendido"></span>');
+  $('#btn-estilo').innerHTML = (apr?'<span class="spin"></span>':ICON.pen)+' Seu jeito'+(apr||est?.guia||est?.desligado?'':' <span class="dot warn" title="ainda não aprendido"></span>');   // guia apagado de propósito: sem alerta
   $('#btn-estilo').classList.toggle('on', UI.sel==='estilo');
   $('#btn-ajustes').classList.toggle('on', UI.sel==='ajustes');
   const painel=painelVisivel(), compacto=compacta();
@@ -185,7 +188,7 @@ function irAoResultado(tipo,key){
   setTimeout(()=>linha.classList.remove('achado-ativo'),2500);
 }
 function iconeConversa(r){
-  if(r.tipo==='dm') return r.avatar ? `<span class="ci"><img src="${esc(r.avatar)}" alt="" draggable="false" onerror="this.parentNode.textContent='${esc(iniciais(r.label))}'"></span>` : `<span class="ci">${esc(iniciais(r.label))}</span>`;
+  if(r.tipo==='dm') return r.avatar ? `<span class="ci"><img src="${esc(r.avatar)}" alt="" draggable="false" data-falha-ini="${esc(iniciais(r.label))}"></span>` : `<span class="ci">${esc(iniciais(r.label))}</span>`;
   if(r.tipo==='grupo') return `<span class="ci">${ICON.users}</span>`;
   if(r.tipo==='privado') return `<span class="ci">${ICON.lock}</span>`;
   return `<span class="ci">${ICON.hash}</span>`;
@@ -194,12 +197,12 @@ function nomeCurto(r){ return r.tipo==='dm'||r.tipo==='canal'||r.tipo==='privado
 function itemConversa(r, pend){
   const sel = UI.sel==='c:'+r.id ? ' sel' : '';
   const seg = !!(D.seguidas||{})[r.id];
-  const marcas = (seg?`<span class="marca" title="O Claude acompanha esta conversa">${ICON.spark}</span>`:'')+
-    (pend?`<span class="tag" title="Alguém espera sua resposta aqui">●</span>`:'');
-  const fim = r.mentions ? `<span class="badge">${r.mentions}</span>` : '';
+  const marcas = (seg?`<span class="marca" role="img" title="O Claude acompanha esta conversa" aria-label="O Claude acompanha esta conversa">${ICON.spark}</span>`:'')+
+    (pend?`<span class="tag" role="img" title="Alguém espera sua resposta aqui" aria-label="Alguém espera sua resposta">●</span>`:'');
+  const fim = r.mentions ? `<span class="badge" role="img" aria-label="${r.mentions} ${r.mentions>1?'menções':'menção'}">${r.mentions}</span>` : '';
   // mensagem direta: dá para arrastar o nome para Pessoas (modo líder)
   const arr = r.tipo==='dm' && liderOn() ? attrPessoa(uidDaDM(r), nomeCurto(r), r.avatar) : '';
-  return `<button class="conv${sel}${r.unread?' unread':''}" data-abrir="${esc(r.id)}" title="${esc(r.label)}" ${arr}>${iconeConversa(r)}<span class="nm">${esc(nomeCurto(r))}</span>${marcas}${fim}</button>`;
+  return `<button class="conv${sel}${r.unread?' unread':''}" data-abrir="${esc(r.id)}"${sel?' aria-current="true"':''} title="${esc(r.label)}" ${arr}>${iconeConversa(r)}<span class="nm">${esc(nomeCurto(r))}</span>${marcas}${fim}</button>`;
 }
 function itemSeguida(c, fila){
   const {channel:ch,thread:th}=alvoSeg(c);
@@ -217,7 +220,7 @@ function itemSeguida(c, fila){
   else if(!a) estado='Aguardando o Claude';
   else { estado='Em dia'+(a.resumo?' · '+a.resumo:''); cor='ok'; }
   const titulo=label(c.name)+(th?' › '+(a?.titulo||c.titulo||'thread'):'');
-  return `<button class="conv seg${sel?' sel':''}" data-seguida="${esc(c.k)}" ${attrAlvo({channel:ch,thread:th})} title="${esc(titulo+' · '+estado)}">
+  return `<button class="conv seg${sel?' sel':''}" data-seguida="${esc(c.k)}"${sel?' aria-current="true"':''} ${attrAlvo({channel:ch,thread:th})} title="${esc(titulo+' · '+estado)}">
     <span class="dot ${cor}"></span><span class="tx"><span class="t1">${esc(titulo)}</span><span class="t2">${esc(estado)}</span></span></button>`;
 }
 function secao(id,titulo,conversas,corpo,padrao=true){
@@ -265,13 +268,15 @@ function secoesSlack(fila){
     return todos.length?'<div class="rotulo-fio">Conversas</div>'+linhas('busca',todos):'';
   }
   if(!rec.length && !D.slack_ok) return '<div class="rotulo-fio">Slack</div><div class="side-empty">Suas conversas aparecem aqui quando o Slack estiver conectado.</div>';
-  const fav=filtrar((D.favoritos||[]).map(id=>porId.get(id)));
+  // Uma conversa parada pode ficar fora das recentes. Se o Fio souber o nome, ela continua na lateral.
+  const achar=id=>{ const r=porId.get(id), nome=r?'':nomeConversa(id); return r||(nome!==id?{id,label:nome,tipo:tipoDe(nome)}:null); };
+  const fav=filtrar((D.favoritos||[]).map(achar));
   const diretas=ordenar(rec.filter(r=>['dm','grupo'].includes(r.tipo)&&(r.latest||novas(r))));
   const usadas=new Set(), projetos=[];
   let grupos='';
   for(const s of D.secoes||[]){
     if(!['standard','stars'].includes(s.tipo)) continue;
-    const rs=filtrar((s.ids||[]).map(id=>porId.get(id)));
+    const rs=filtrar((s.ids||[]).map(achar));
     if(!rs.length) continue;
     for(const r of rs) usadas.add(r.id);
     projetos.push(...rs);
@@ -315,15 +320,24 @@ function renderSide(){
 // ======================================================================
 // barra de baixo
 // ======================================================================
+// a última resposta boa do Slack ficou para trás (sem rede, VPN caída): a lista pode estar parada
+function slackSemResposta(){ return !!(D.slack_ok && D.ultimo_ciclo && agora()-D.ultimo_ciclo>180); }
 function renderStatus(){
   const ev=(D.eventos||[]).slice(-1)[0];
   const ult=D.ultimo_ciclo?rel(D.ultimo_ciclo):'';
+  const semResposta=slackSemResposta();
   const apr=(D.ocupado||{}).__estilo;
-  $('#status').innerHTML=`<b>Atividade</b><span class="ev">${apr?`<span>Aprendendo o seu jeito de escrever: ${esc(apr)}…</span>`:ev?`<span>${esc(ev.texto)}</span> · ${rel(ev.t)}`:'Nenhuma atividade recente'}</span>
+  // a barra repinta a cada leitura e a cada 30 s: o link ou botão dela com o foco continua com ele
+  const S=$('#status'), a=document.activeElement, foco=S.contains(a) && a.matches('[data-act],[data-sel]') ? a.outerHTML : null;
+  S.innerHTML=`<b>Atividade</b><span class="ev">${apr?`<span>Aprendendo o seu jeito de escrever: ${esc(apr)}…</span>`:ev?`<span>${esc(ev.texto)}</span> · ${rel(ev.t)}`:'Nenhuma atividade recente'}</span>
     <span class="r">${avisoAtualizacao(D.atualizacao)}
-    ${D.slack_ok?`<span title="O Slack está conectado ao Fio"><span class="dot ok"></span>${ult?'Slack lido '+haQuanto(D.ultimo_ciclo):'Slack conectado'}</span>`
-      :`<span><span class="dot err"></span>Slack desconectado</span><a data-sel="ajustes">Como conectar</a>`}
-    ${pausaClaude()?`<span class="warn" title="O Claude recusou por limite do plano. Até lá, “Ler agora” ainda tenta.">Claude no limite do plano até ${hhmm(pausaClaude().ate)}</span>`
+    ${semResposta?`<span title="O Fio não está conseguindo ler o Slack. Confira a internet ou a VPN."><span class="dot warn"></span>Slack sem resposta desde ${D.ultimo_ciclo>agora()-86400?hhmm(D.ultimo_ciclo):rel(D.ultimo_ciclo)}</span>`
+      :D.slack_ok?`<span title="O Slack está conectado ao Fio"><span class="dot ok"></span>${ult?'Slack lido '+haQuanto(D.ultimo_ciclo):'Slack conectado'}</span>`
+      :`<span><span class="dot err"></span>Slack desconectado</span><a tabindex="0" role="link" data-sel="ajustes">Como conectar</a>`}
+    ${pausaClaude()?.instalar?`<span class="warn" title="O Claude Code não está instalado neste computador. A leitura automática volta depois que você instalar.">Instale o Claude Code</span><a tabindex="0" role="link" data-sel="ajustes">Como instalar</a>`
+      :pausaClaude()?.conta?`<span class="warn" title="O Claude pediu login. A leitura automática volta depois que você entrar.">Entre na sua conta do Claude</span><a tabindex="0" role="link" data-act="entrar-claude">Entrar no Claude</a>`
+      :pausaClaude()?`<span class="warn" title="O Claude recusou por limite do plano. Até lá, “Ler agora” ainda tenta.">Claude no limite do plano até ${hhmm(pausaClaude().ate)}</span>`
       :cfg().claude_auto===false?`<span title="O Claude só lê as conversas quando você clica em “Ler agora”. Mude em Ajustes.">Leitura manual</span>`
       :`<span title="O Claude lê sozinho as novidades das conversas que você acompanha (Haiku; Sonnet ao escrever). Mude em Ajustes.">Leitura automática</span>`}</span>`;
+  if(foco) $$('[data-act],[data-sel]',S).find(x=>x.outerHTML===foco)?.focus({preventScroll:true});
 }

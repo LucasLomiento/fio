@@ -1,13 +1,21 @@
 "use strict";
 // Reuniões da equipe aparecem na agenda dela e nunca ocupam o seu dia.
 function agendaDoDia(){
-  const {inicio,fim,intervalos,personalizado}=limitesDia(), agora_=agora();
-  const [abre,fecha]=intervalos.find(([,ate])=>ate>agora_)||intervalos.at(-1);
+  const {inicio,fim,intervalos,personalizado,virada}=limitesDia(), agora_=agora();
+  let [abre,fecha]=intervalos.find(([,ate])=>ate>agora_)||intervalos.at(-1);
+  // Um turno da noite vai até a manhã seguinte. Até a metade da folga, o dia
+  // ainda é o do turno que terminou de manhã.
+  if(virada){
+    const [manha,noite]=[intervalos[0][1],intervalos[1][0]];
+    if(agora_>=manha && agora_<(manha+noite)/2) [abre,fecha]=intervalos[0];
+    else if(abre===noite) fecha=virada;
+  }
   const estado=situacaoAgenda();
   const agenda=reunioesLocais().filter(r=>!r.pessoa);
   const reunioes=agenda.filter(r=>r.inicio_iso);
   const livres=[];
-  for(const [de,ate] of estado==='ok'?intervalos:[]){
+  // Só o turno atual conta. As reuniões conhecidas vão até a meia-noite.
+  for(const [de,ate] of estado==='ok'?[[abre,Math.min(fecha,fim)]]:[]){
     let cursor=Math.max(agora_,de);
     for(const r of reunioes){
       if(r.ini>=ate) break;
@@ -57,13 +65,14 @@ function fraseDia(d){
 // prometer que a tarefa termina nele. Intervalos curtos priorizam respostas.
 function sugestaoDia(d){
   if(d.atual) return {rotulo:(d.estado==='ok'?'Em reunião até ':'Na última leitura, até ')+horaLocal(d.atual.fim,d.fim), titulo:d.atual.titulo, reuniao:d.atual};
-  if(d.agora_>=d.fecha) return {rotulo:'Fim do intervalo',titulo:'Fechar o dia', motivo:'Confira o que foi resolvido e o que fica para amanhã.'};
+  const depois=diaDoRetorno(proximoRetorno());
+  if(d.agora_>=d.fecha) return {rotulo:'Fim do intervalo',titulo:'Fechar o dia', motivo:'Confira o que foi resolvido e o que fica para '+depois+'.'};
   const inicio=Math.max(d.agora_,d.abre);
   const ocupada=d.reunioes.find(r=>r.ini<=inicio && inicio<r.fim);
   const proxima=ocupada||d.reunioes.find(r=>r.ini>inicio && r.ini<d.fecha);
   const limite=ocupada?inicio:proxima?.ini||d.fecha;
   if(limite-inicio<300) return {rotulo:proxima?'Próxima reunião':'Fim do dia',titulo:proxima?.titulo||'Fechar o dia',
-    motivo:proxima?'Começa às '+hhmm(proxima.ini)+'.':'Confira o que fica para amanhã.',reuniao:proxima};
+    motivo:proxima?'Começa às '+hhmm(proxima.ini)+'.':'Confira o que fica para '+depois+'.',reuniao:proxima};
   const disponivel=Math.floor((limite-inicio)/60);
   // Não empurre um prazo para depois de uma reunião para encaixar uma resposta curta.
   const primeira=d.minhas[0], critica=primeira && (primeira.prioridade||primeira.pi.cls==='late'||d.durante.has(primeira.key)||

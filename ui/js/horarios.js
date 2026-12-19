@@ -8,11 +8,20 @@ function limitesDia(){
   const [a,b]=Array.isArray(faixa)?faixa:[];
   const personalizado=Number.isInteger(a)&&Number.isInteger(b)&&a>=0&&a<24&&b>0&&b<=24&&a!==b;
   const intervalos=!personalizado?[[inicio,fim]]:a<b?[[hora(a),hora(b)]]:[[inicio,hora(b)],[hora(a),fim]];
-  return {inicio,fim,intervalos,personalizado};
+  // O turno que começa à noite só termina no dia seguinte.
+  const virada=personalizado&&a>b?hora(24+b):null;
+  return {inicio,fim,intervalos,personalizado,virada};
 }
 function horaRetorno(){
   return limitesDia().personalizado?cfg().expediente[0]:9;
 }
+// O próximo começo do dia de trabalho. Quem fecha o dia de madrugada, ou
+// antes de um turno que atravessa a meia-noite, ainda volta hoje.
+function proximoRetorno(){
+  const a=horaRetorno(), h=new Date().getHours();
+  return retornoEm(h<a && (limitesDia().virada || h<5)?0:1);
+}
+function diaDoRetorno(ts){ return diaLocal(new Date(ts*1000))===diaLocal()?'mais tarde':'amanhã'; }
 // Se a hora sugerida cair no salto de horário de verão, os botões mostram
 // a hora que existirá de fato. Uma escolha explícita exige confirmação válida.
 function retornoEm(dias=1){
@@ -24,6 +33,8 @@ function retornosRapidos(){
   const opcao=(nome,ts)=>({t:nome+' às '+hhmm(ts),quando:ts});
   const opcoes=[opcao('Amanhã',retornoEm())];
   if(diasSegunda!==1) opcoes.push(opcao('Segunda',retornoEm(diasSegunda)));
+  const proximo=proximoRetorno();
+  if(proximo<opcoes[0].quando) opcoes.unshift(opcao('Hoje',proximo));
   return opcoes;
 }
 function horaCheia(h){ return String(h).padStart(2,'0')+':00'; }
@@ -117,6 +128,7 @@ function preferenciasVisuais(c){
   const horas=(ini,v,ignorar)=>Array.from({length:24},(_,i)=>i+ini).map(h=>
     `<option value="${h}"${v===h?' selected':''}${h===ignorar?' disabled':''}>${horaCheia(h)}</option>`).join('');
   const [a,b]=personalizado?c.expediente:[9,18];
+  const lista=html=>`<span class="sel">${html}${ICON.chev}</span>`;
   const temas=[['claro','Claro'],['grafite','Grafite'],['zed','Zed']].map(([v,n])=>escolha('tema',v,n,v===paleta)).join('');
   return `<section class="grupo preferencias"><h2>Aparência</h2>
     <div class="opt"><div class="tx"><div class="a">Tema</div><div class="b">Zed usa as cores do seu editor.</div></div>
@@ -129,9 +141,9 @@ function preferenciasVisuais(c){
         ${grupo('Intervalo de trabalho',escolha('exp','dia','Dia inteiro',!personalizado)+escolha('exp','ajustar','Personalizar',personalizado))}</div>
       ${personalizado?`<div class="opt"><div class="tx"><div class="a">Início e fim</div>
         ${a>b?'<div class="b">O intervalo termina no dia seguinte.</div>':''}</div>
-        <div class="row"><select id="exp-de" aria-label="Início do intervalo">${horas(0,a,b)}</select> até <select id="exp-ate" aria-label="Fim do intervalo">${horas(1,b,a)}</select></div></div>`:''}
+        <div class="row">${lista(`<select id="exp-de" aria-label="Início do intervalo">${horas(0,a,b)}</select>`)} até ${lista(`<select id="exp-ate" aria-label="Fim do intervalo">${horas(1,b,a)}</select>`)}</div></div>`:''}
       <div class="opt"><div class="tx"><div class="a">Segundo fuso</div><div class="b">Compare horários em Meu dia, ao criar tarefas e ao agendar mensagens.</div></div>
-        <select id="fuso-extra" aria-label="Segundo fuso">${opcoesFuso()}</select></div>
+        ${lista(`<select id="fuso-extra" aria-label="Segundo fuso">${opcoesFuso()}</select>`)}</div>
     </section>`;
 }
 function ajustarPreferencias(mudancas){

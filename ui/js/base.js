@@ -43,6 +43,8 @@ function send(msg){
   }catch(e){ console.log('send', t.slice(0,300)); }
 }
 window.addEventListener('pywebviewready', ()=>{ while(FILA_PV.length) window.pywebview.api.msg(FILA_PV.shift()); });
+// janela do WebKitGTK: só ela mostra a data de hoje em cinza num campo de data vazio (ver marcarVazio)
+if(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.fio) document.documentElement.classList.add('webkitgtk');
 function hash(s){ let h=0; for(const c of String(s)) h=(h*31 + c.charCodeAt(0))|0; return (h>>>0).toString(36); }
 // Voltar e Avançar, como num navegador: cada ida a outro lugar (outra tela, outra conversa, outra
 // thread) guarda de onde você veio; voltar guarda onde você estava para poder avançar de novo
@@ -107,13 +109,24 @@ function guardarSelecao(campo){
 }
 
 // aviso rápido, com botões opcionais: toast('Salvo', [{t:'Abrir', fn}])
+// O tempo cresce com o texto e para enquanto o mouse ou o foco estão no aviso.
 function toast(t, acoes, ms){
   const el=$('#toast');
   el.innerHTML=`<span class="t">${esc(t)}</span>`+(acoes||[]).map((a,i)=>`<button class="btn sm ${i?'ghost':''}" data-ti="${i}">${esc(a.t)}</button>`).join('');
   el._acoes=acoes||[];
   lugarToast(el);
-  el.classList.add('on'); clearTimeout(toast._t);
-  toast._t=setTimeout(()=>el.classList.remove('on'), ms || (acoes&&acoes.length?7000:2200));
+  el.classList.add('on');
+  toast._ms=ms || Math.min(12000, Math.max(acoes&&acoes.length?8000:2500, 1500+55*String(t||'').length));
+  // o aviso novo (o "Desfazer" clicado mostra outro) já nasce sob o mouse, sem mouseenter: espera ele sair
+  if(el.matches(':hover')) clearTimeout(toast._t); else contarToast();
+}
+function contarToast(){ clearTimeout(toast._t); toast._t=setTimeout(()=>$('#toast').classList.remove('on'), toast._ms); }
+{
+  const el=$('#toast');
+  el.addEventListener('mouseenter',()=>clearTimeout(toast._t));
+  el.addEventListener('focusin',()=>clearTimeout(toast._t));
+  el.addEventListener('mouseleave',()=>{ if(!el.contains(document.activeElement)) contarToast(); });
+  el.addEventListener('focusout',e=>{ if(!el.contains(e.relatedTarget) && !el.matches(':hover')) contarToast(); });
 }
 
 // com uma conversa aberta, o aviso fica logo acima da caixa de escrever, no meio da conversa (não cobre o Enviar)
@@ -233,7 +246,19 @@ const EMOJI = {'+1':'👍','thumbsup':'👍','-1':'👎','thumbsdown':'👎','wh
 'white_heart':'🤍','black_heart':'🖤','green_heart':'💚','blue_heart':'💙','purple_heart':'💜','yellow_heart':'💛','orange_heart':'🧡','broken_heart':'💔','sparkling_heart':'💖','two_hearts':'💕',
 'warning':'⚠️','x':'❌','question':'❓','exclamation':'❗','bangbang':'‼️','heavy_plus_sign':'➕','heavy_minus_sign':'➖','no_entry':'⛔','no_entry_sign':'🚫','red_circle':'🔴','large_green_circle':'🟢','large_yellow_circle':'🟡','large_blue_circle':'🔵','white_circle':'⚪','black_circle':'⚫','ballot_box_with_check':'☑️','negative_squared_cross_mark':'❎','arrow_right':'➡️','arrow_left':'⬅️','arrow_up':'⬆️','arrow_down':'⬇️','repeat':'🔁','arrows_counterclockwise':'🔄','new':'🆕','ok':'🆗','sos':'🆘','up':'🆙','cool':'🆒','soon':'🔜','top':'🔝','information_source':'ℹ️','zap':'⚡','sparkles':'✨','boom':'💥','dart':'🎯','trophy':'🏆','medal':'🏅','first_place_medal':'🥇','gift':'🎁','balloon':'🎈','confetti_ball':'🎊','crown':'👑','gem':'💎','star':'⭐','star2':'🌟','dizzy':'💫','rainbow':'🌈','sunny':'☀️','cloud':'☁️','snowflake':'❄️','umbrella':'☂️',
 'bulb':'💡','memo':'📝','pencil2':'✏️','pushpin':'📌','round_pushpin':'📍','paperclip':'📎','calendar':'📆','date':'📅','spiral_calendar_pad':'🗓️','hourglass':'⌛','hourglass_flowing_sand':'⏳','alarm_clock':'⏰','stopwatch':'⏱️','clock3':'🕒','bell':'🔔','mega':'📣','loudspeaker':'📢','speech_balloon':'💬','thought_balloon':'💭','email':'📧','envelope':'✉️','inbox_tray':'📥','outbox_tray':'📤','package':'📦','clipboard':'📋','file_folder':'📁','open_file_folder':'📂','page_facing_up':'📄','bookmark_tabs':'📑','books':'📚','book':'📖','link':'🔗','lock':'🔒','unlock':'🔓','key':'🔑','mag':'🔍','gear':'⚙️','wrench':'🔧','hammer':'🔨','hammer_and_wrench':'🛠️','bug':'🐛','construction':'🚧','rotating_light':'🚨','computer':'💻','desktop_computer':'🖥️','keyboard':'⌨️','iphone':'📱','telephone_receiver':'📞','camera':'📷','movie_camera':'🎥','headphones':'🎧','microphone':'🎤','video_game':'🎮','chart_with_upwards_trend':'📈','chart_with_downwards_trend':'📉','bar_chart':'📊','moneybag':'💰','money_with_wings':'💸','dollar':'💵','credit_card':'💳','shopping_trolley':'🛒','scales':'⚖️','test_tube':'🧪','shield':'🛡️','toolbox':'🧰','broom':'🧹','floppy_disk':'💾','satellite':'📡','globe_with_meridians':'🌐','earth_americas':'🌎','world_map':'🗺️','house':'🏠','office':'🏢','airplane':'✈️','car':'🚗','checkered_flag':'🏁','triangular_flag_on_post':'🚩',
-'coffee':'☕','tea':'🍵','beer':'🍺','beers':'🍻','champagne':'🍾','clinking_glasses':'🥂','wine_glass':'🍷','pizza':'🍕','hamburger':'🍔','fries':'🍟','taco':'🌮','popcorn':'🍿','doughnut':'🍩','cookie':'🍪','cake':'🍰','birthday':'🎂','apple':'🍎','banana':'🍌','avocado':'🥑','cat':'🐱','dog':'🐶','unicorn_face':'🦄','monkey':'🐒','turtle':'🐢','snail':'🐌','rabbit':'🐰','fox_face':'🦊','penguin':'🐧','owl':'🦉','bee':'🐝','butterfly':'🦋','seedling':'🌱','herb':'🌿','four_leaf_clover':'🍀','sunflower':'🌻','rose':'🌹','cactus':'🌵','palm_tree':'🌴','christmas_tree':'🎄','jack_o_lantern':'🎃','santa':'🎅','flag-br':'🇧🇷','flag-us':'🇺🇸','flag-jp':'🇯🇵','moyai':'🗿','hole':'🕳️','bomb':'💣','zzz':'💤','dash':'💨','sweat_drops':'💦','muscle_arm':'💪'};
+'coffee':'☕','tea':'🍵','beer':'🍺','beers':'🍻','champagne':'🍾','clinking_glasses':'🥂','wine_glass':'🍷','pizza':'🍕','hamburger':'🍔','fries':'🍟','taco':'🌮','popcorn':'🍿','doughnut':'🍩','cookie':'🍪','cake':'🍰','birthday':'🎂','apple':'🍎','banana':'🍌','avocado':'🥑','cat':'🐱','dog':'🐶','unicorn_face':'🦄','monkey':'🐒','turtle':'🐢','snail':'🐌','rabbit':'🐰','fox_face':'🦊','penguin':'🐧','owl':'🦉','bee':'🐝','butterfly':'🦋','seedling':'🌱','herb':'🌿','four_leaf_clover':'🍀','sunflower':'🌻','rose':'🌹','cactus':'🌵','palm_tree':'🌴','christmas_tree':'🎄','jack_o_lantern':'🎃','santa':'🎅','flag-br':'🇧🇷','flag-us':'🇺🇸','flag-jp':'🇯🇵','moyai':'🗿','hole':'🕳️','bomb':'💣','zzz':'💤','dash':'💨','sweat_drops':'💦','muscle_arm':'💪',
+'grin':'😁','satisfied':'😆','relaxed':'☺️','kissing':'😗','kissing_smiling_eyes':'😙','kissing_closed_eyes':'😚','stuck_out_tongue_closed_eyes':'😝','smiling_face_with_3_hearts':'🥰','zany_face':'🤪','money_mouth_face':'🤑','face_with_hand_over_mouth':'🤭','face_with_open_eyes_and_hand_over_mouth':'🫢','face_with_peeking_eye':'🫣','face_with_raised_eyebrow':'🤨','lying_face':'🤥','drooling_face':'🤤','sneezing_face':'🤧','face_vomiting':'🤮','hot_face':'🥵','cold_face':'🥶','woozy_face':'🥴','dizzy_face':'😵','face_with_spiral_eyes':'😵‍💫','face_exhaling':'😮‍💨','face_in_clouds':'😶‍🌫️','dotted_line_face':'🫥','shaking_face':'🫨','face_with_head_bandage':'🤕','cowboy_hat_face':'🤠','face_with_cowboy_hat':'🤠','disguised_face':'🥸','unamused':'😒','white_frowning_face':'☹️','hushed':'😯','frowning':'😦','anguished':'😧','fearful':'😨','disappointed_relieved':'😥','persevere':'😣','confounded':'😖','face_with_symbols_on_mouth':'🤬','smiling_imp':'😈','imp':'👿','alien':'👽','space_invader':'👾','heart_eyes_cat':'😻','joy_cat':'😹','scream_cat':'🙀',
+'heart_hands':'🫶','point_up_2':'👆','raised_back_of_hand':'🤚','raised_hand_with_fingers_splayed':'🖐️','spock-hand':'🖖','i_love_you_hand_sign':'🤟','the_horns':'🤘','left-facing_fist':'🤛','right-facing_fist':'🤜','pinching_hand':'🤏','index_pointing_at_the_viewer':'🫵','nail_care':'💅','selfie':'🤳','ear':'👂','lips':'👄','tongue':'👅','footprints':'👣','speaking_head_in_silhouette':'🗣️','bust_in_silhouette':'👤','busts_in_silhouette':'👥','baby':'👶','technologist':'🧑‍💻','male-technologist':'👨‍💻','female-technologist':'👩‍💻','ninja':'🥷','superhero':'🦸','man-facepalming':'🤦‍♂️','woman-facepalming':'🤦‍♀️','man-raising-hand':'🙋‍♂️','woman-raising-hand':'🙋‍♀️','man-bowing':'🙇‍♂️','woman-bowing':'🙇‍♀️','ok_woman':'🙆','no_good':'🙅','information_desk_person':'💁','walking':'🚶','running':'🏃',
+'brown_heart':'🤎','pink_heart':'🩷','light_blue_heart':'🩵','grey_heart':'🩶','heartbeat':'💓','heartpulse':'💗','cupid':'💘','gift_heart':'💝','revolving_hearts':'💞','heart_decoration':'💟','heavy_heart_exclamation_mark_ornament':'❣️','heart_on_fire':'❤️‍🔥','mending_heart':'❤️‍🩹','kiss':'💋','love_letter':'💌','anger':'💢','collision':'💥','left_speech_bubble':'🗨️','right_anger_bubble':'🗯️',
+'heavy_exclamation_mark':'❗','grey_exclamation':'❕','grey_question':'❔','interrobang':'⁉️','heavy_multiplication_x':'✖️','heavy_division_sign':'➗','heavy_dollar_sign':'💲','copyright':'©️','registered':'®️','recycle':'♻️','beginner':'🔰','infinity':'♾️','radio_button':'🔘','black_small_square':'▪️','white_small_square':'▫️','black_large_square':'⬛','white_large_square':'⬜','small_orange_diamond':'🔸','small_blue_diamond':'🔹','large_orange_diamond':'🔶','large_blue_diamond':'🔷','large_orange_circle':'🟠','large_purple_circle':'🟣','large_brown_circle':'🟤','large_red_square':'🟥','large_orange_square':'🟧','large_yellow_square':'🟨','large_green_square':'🟩','large_blue_square':'🟦','large_purple_square':'🟪','sparkle':'❇️','eight_spoked_asterisk':'✳️','stars':'🌠',
+'zero':'0️⃣','one':'1️⃣','two':'2️⃣','three':'3️⃣','four':'4️⃣','five':'5️⃣','six':'6️⃣','seven':'7️⃣','eight':'8️⃣','nine':'9️⃣','keycap_ten':'🔟','keycap_star':'*️⃣',
+'arrow_forward':'▶️','arrow_backward':'◀️','arrow_up_small':'🔼','arrow_down_small':'🔽','arrow_upper_right':'↗️','arrow_lower_right':'↘️','arrow_lower_left':'↙️','arrow_upper_left':'↖️','arrow_up_down':'↕️','left_right_arrow':'↔️','arrow_right_hook':'↪️','leftwards_arrow_with_hook':'↩️','arrow_heading_up':'⤴️','arrow_heading_down':'⤵️','arrows_clockwise':'🔃','twisted_rightwards_arrows':'🔀','fast_forward':'⏩','rewind':'⏪','double_vertical_bar':'⏸️',
+'loud_sound':'🔊','mute':'🔇','no_bell':'🔕','musical_note':'🎵','notes':'🎶','watch':'⌚','clock1':'🕐','clock2':'🕑','clock4':'🕓','clock5':'🕔','clock6':'🕕','clock9':'🕘','clock10':'🕙','clock11':'🕚','clock12':'🕛',
+'pencil':'📝','lower_left_ballpoint_pen':'🖊️','scissors':'✂️','straight_ruler':'📏','triangular_ruler':'📐','card_index':'📇','notebook':'📓','ledger':'📒','spiral_note_pad':'🗒️','newspaper':'📰','label':'🏷️','bookmark':'🔖','card_file_box':'🗃️','file_cabinet':'🗄️','wastebasket':'🗑️','incoming_envelope':'📨','envelope_with_arrow':'📩','mailbox':'📫','phone':'☎️','telephone':'☎️','battery':'🔋','electric_plug':'🔌','printer':'🖨️','clapper':'🎬','art':'🎨','microscope':'🔬','telescope':'🔭','magnet':'🧲','nut_and_bolt':'🔩','chains':'⛓️','pill':'💊','thermometer':'🌡️','mag_right':'🔎','flashlight':'🔦','candle':'🕯️','closed_lock_with_key':'🔐','briefcase':'💼','eyeglasses':'👓','dark_sunglasses':'🕶️','mortar_board':'🎓','ring':'💍','door':'🚪','euro':'💶','chart':'💹','ribbon':'🎀','ticket':'🎫','fireworks':'🎆','second_place_medal':'🥈','third_place_medal':'🥉','soccer':'⚽','game_die':'🎲','jigsaw':'🧩','bus':'🚌','ship':'🚢','octagonal_sign':'🛑','anchor':'⚓','earth_africa':'🌍','earth_asia':'🌏',
+'sun_with_face':'🌞','crescent_moon':'🌙','partly_sunny':'⛅','rain_cloud':'🌧️','thunder_cloud_and_rain':'⛈️','tornado':'🌪️','ocean':'🌊','droplet':'💧','snowman':'⛄','sunrise':'🌅','tulip':'🌷','cherry_blossom':'🌸','bouquet':'💐','fallen_leaf':'🍂','leaves':'🍃','evergreen_tree':'🌲','deciduous_tree':'🌳','potted_plant':'🪴','mushroom':'🍄',
+'frog':'🐸','pig':'🐷','cow':'🐮','chicken':'🐔','hatching_chick':'🐣','bird':'🐦','duck':'🦆','horse':'🐴','tiger':'🐯','lion_face':'🦁','bear':'🐻','panda_face':'🐼','koala':'🐨','mouse':'🐭','wolf':'🐺','snake':'🐍','dragon':'🐉','whale':'🐳','dolphin':'🐬','fish':'🐟','octopus':'🐙','shark':'🦈','crab':'🦀','sloth':'🦥','llama':'🦙','parrot':'🦜','feet':'🐾',
+'hotdog':'🌭','sushi':'🍣','ramen':'🍜','spaghetti':'🍝','bread':'🍞','croissant':'🥐','cheese_wedge':'🧀','egg':'🥚','fried_egg':'🍳','icecream':'🍦','ice_cream':'🍨','chocolate_bar':'🍫','candy':'🍬','lollipop':'🍭','watermelon':'🍉','strawberry':'🍓','grapes':'🍇','lemon':'🍋','cherries':'🍒','pineapple':'🍍','tomato':'🍅','hot_pepper':'🌶️','mate_drink':'🧉','cup_with_straw':'🥤','tropical_drink':'🍹','cocktail':'🍸','bubble_tea':'🧋',
+'flag-pt':'🇵🇹','flag-es':'🇪🇸','flag-ar':'🇦🇷','flag-gb':'🇬🇧','flag-de':'🇩🇪','flag-fr':'🇫🇷','flag-it':'🇮🇹','flag-mx':'🇲🇽','flag-ca':'🇨🇦','flag-in':'🇮🇳','rainbow-flag':'🏳️‍🌈','waving_white_flag':'🏳️'};
 const EMOJI_FREQ=['+1','white_check_mark','eyes','pray','joy','heart','tada','fire','100','rocket','raised_hands','clap','ok_hand','muscle','sweat_smile','thinking_face','smile','slightly_smiling_face','wink','sunglasses','heart_eyes','sob','scream','see_no_evil','face_palm','shrug','wave','handshake','crossed_fingers','point_up','warning','x','heavy_check_mark','bulb','memo','pushpin','calendar','hourglass_flowing_sand','coffee','beers'];
 function emojiNome(n){ return String(n||'').replace(/::skin-tone-\d$/,''); }
 function emojiHTML(nome, cls='emo'){
@@ -257,18 +282,22 @@ function fmtSlack(t){
   s=s.replace(/`([^`\n]+)`/g,(_,c)=>put('<code>'+esc(decodeEnt(c))+'</code>'));
   const me=meId();
   s=s.replace(/<@([UW][A-Z0-9]+)(?:\|([^>]*))?>/g,(_,id,n)=>put(`<span class="men${id===me?' me':''}">@${esc(n||'alguém')}</span>`));
-  s=s.replace(/<#([CG][A-Z0-9]+)(?:\|([^>]*))?>/g,(_,id,n)=>put(`<a class="men" data-canal="${esc(id)}">#${esc(n||'canal')}</a>`));
+  s=s.replace(/<#([CG][A-Z0-9]+)(?:\|([^>]*))?>/g,(_,id,n)=>put(`<a class="men" tabindex="0" role="link" data-canal="${esc(id)}">#${esc(n||'canal')}</a>`));
   s=s.replace(/<!(here|channel|everyone)(?:\|[^>]*)?>/g,(_,n)=>put(`<span class="men me">@${n}</span>`));
   s=s.replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g,(_,n)=>put(`<span class="men">${esc(n||'@grupo')}</span>`));
   s=s.replace(/<!date\^[^|>]*\|([^>]*)>/g,(_,n)=>put(esc(n)));
-  s=s.replace(/<((?:https?|mailto):[^|>]+)(?:\|([^>]+))?>/g,(_,u,l)=>{ const url=decodeEnt(u); return put(`<a data-url="${esc(url)}" title="${esc(url)}">${esc(l?decodeEnt(l):encurta(u))}</a>`); });
+  s=s.replace(/<((?:https?|mailto):[^|>]+)(?:\|([^>]+))?>/g,(_,u,l)=>{ const url=decodeEnt(u); return put(`<a tabindex="0" role="link" data-url="${esc(url)}" title="${esc(url)}">${esc(l?decodeEnt(l):encurta(u))}</a>`); });
   s=esc(decodeEnt(s));
-  // citação: linhas que começam com ">"
+  // duas passadas para um dentro do outro (*_x_*); depois do esc, só as marcas postas aqui têm "<" e ">";
+  // a marca vai colada ao texto, como no Slack ("2 * 3 = 6 e 4 * 5" não vira negrito)
+  for(let i=0;i<2;i++){
+    s=s.replace(/(^|[\s(\u0002>])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?=[\s).,!?:;\u0001<]|$)/g,'$1<b>$2</b>');
+    s=s.replace(/(^|[\s(\u0002>])_([^_\s](?:[^_\n]*[^_\s])?)_(?=[\s).,!?:;\u0001<]|$)/g,'$1<i>$2</i>');
+    s=s.replace(/(^|[\s(\u0002>])~([^~\s](?:[^~\n]*[^~\s])?)~(?=[\s).,!?:;\u0001<]|$)/g,'$1<s>$2</s>');
+  }
+  s=s.replace(/(^|[\s(])(https?:\/\/[^\s<\u0001]+[^\s<.,;:!?)\]\u0001])/g,(_,a,u)=>a+`<a tabindex="0" role="link" data-url="${u}" title="${u}">${u.length>60?u.slice(0,57)+'…':u}</a>`);
+  // citação: linhas que começam com ">" (depois do negrito e do itálico, que pedem espaço antes)
   s=s.replace(/^&gt;\s?(.*)$/gm,(_,x)=>'<span class="cit">'+x+'</span>');
-  s=s.replace(/(^|[\s(\u0002])\*([^*\n]+)\*(?=[\s).,!?:;\u0001]|$)/g,'$1<b>$2</b>');
-  s=s.replace(/(^|[\s(\u0002])_([^_\n]+)_(?=[\s).,!?:;\u0001]|$)/g,'$1<i>$2</i>');
-  s=s.replace(/(^|[\s(\u0002])~([^~\n]+)~(?=[\s).,!?:;\u0001]|$)/g,'$1<s>$2</s>');
-  s=s.replace(/(^|[\s(])(https?:\/\/[^\s<\u0001]+[^\s<.,;:!?)\]\u0001])/g,(_,a,u)=>a+`<a data-url="${u}" title="${u}">${u.length>60?u.slice(0,57)+'…':u}</a>`);
   // texto que já veio "plano" (pendências antigas): realça o seu nome
   const meu=(D&&D.me&&D.me.nomeCompleto)||'';
   if(meu) s=s.split('@'+esc(meu)).join('<span class="men me">@'+esc(meu)+'</span>');
@@ -284,12 +313,20 @@ function soEmoji(t){ return /^(\s*:[a-z0-9_+'\-]+(?:::skin-tone-\d)?:\s*){1,3}$/
 function iniciais(n){ n=String(n||'?').replace(/^[#@]/,'').replace(/^grupo:\s*/,'').trim(); const p=n.split(/[\s,]+/).filter(Boolean); return ((p[0]||'?')[0]+(p[1]?p[1][0]:'')).toUpperCase(); }
 function avatar(url, nome, cls='', tipo, attrs=''){
   if(attrs) return avatar(url, nome, cls, tipo).replace('<div ', '<div '+attrs+' ');
-  if(url) return `<div class="av ${cls}"><img src="${esc(url)}" onerror="this.parentNode.textContent='${esc(iniciais(nome))}'" alt="" draggable="false"></div>`;
+  if(url) return `<div class="av ${cls}"><img src="${esc(url)}" data-falha-ini="${esc(iniciais(nome))}" alt="" draggable="false"></div>`;
   if(tipo==='canal') return `<div class="av ${cls}">${ICON.hash}</div>`;
   if(tipo==='privado') return `<div class="av ${cls}">${ICON.lock}</div>`;
   if(tipo==='grupo') return `<div class="av ${cls}">${ICON.users}</div>`;
   return `<div class="av ${cls}">${esc(iniciais(nome))}</div>`;
 }
+// Foto que não carrega: o avatar mostra as iniciais e a imagem de anexo some.
+// Um só ouvinte aqui, sem onerror no HTML montado com o conteúdo do Slack.
+document.addEventListener('error', e=>{
+  const img=e.target;
+  if(!(img instanceof HTMLImageElement)) return;
+  if(img.hasAttribute('data-falha-tirar')) img.remove();
+  else if(img.hasAttribute('data-falha-ini') && img.parentNode) img.parentNode.textContent=img.dataset.falhaIni;
+}, true);
 function tipoDe(nome){ nome=nome||''; if(nome.startsWith('@')) return 'dm'; if(nome.startsWith('#')) return 'canal'; return 'grupo'; }
 function label(n){ n=n||'?'; return /^[#@]|^grupo/.test(n)?n:(/\s/.test(n)?n:'#'+n); }
 function conversa(id){ return (D.recentes||[]).find(r=>r.id===id) || null; }
@@ -314,8 +351,17 @@ function avatarConversa(c){
   if(c.thread_ts){ const p=ms[0]; if(p&&p.avatar) return {url:p.avatar,tipo:'canal'}; }
   return {url:null,tipo:tipoDe(c.name)};
 }
-function chavePend(c){ const a=c.analise||{}; return 'pend:'+c.k+':'+hash(a.pergunta||a.resumo||''); }
-function pendente(c){ const a=c.analise; return !!(a && a.pendente_resposta && !feito(chavePend(c))); }
+// pedido de resposta numa conversa acompanhada: a chave é a conversa (o texto do Claude muda a cada leitura);
+// "Já resolvi" vale até chegar outra menção (em DM, outra mensagem da pessoa); a versão olha a conversa
+// inteira, como o bridge._lembretes, para a sua resposta e as mensagens sem menção não reabrirem o pedido
+function chavePend(c){ return 'pend:'+c.k; }
+function okPend(c){
+  const ms=c.mensagens||[], dm=String(c.channel||c.k).startsWith('D'), eu=(D.me&&D.me.nomeCompleto)||'\u0000';
+  const u=[...ms].reverse().find(m=>!m.eu && (dm || m.mencionaMe || (m.text||'').includes('@'+eu)));
+  return 'ok:pend:'+c.k+':'+(u?.ts||'');
+}
+function pendente(c){ const a=c.analise; return !!(a && a.pendente_resposta && !feito(okPend(c))
+  && !feito('pend:'+c.k+':'+hash(a.pergunta||a.resumo||''))); }   // a marcação de antes da chave estável
 // chaves de "feito": com o número fixo da tarefa no caderno (t.id); sem ele, o antigo hash do texto
 function chaveTar(k, t){ return t && t.id!=null ? 'tar:'+k+':t'+t.id : 'tar:'+k+':'+hash(t.texto); }
 function chaveAg(k, a){ return a && a.id!=null ? 'ag:'+k+':t'+a.id : 'ag:'+k+':'+hash(a.quem+'|'+a.o_que); }
@@ -380,11 +426,78 @@ function ehEu(nome){ const me=(D&&D.me)||{}, n=semAcento(String(nome||'').replac
 function nomeCurtoDe(nome, maiuscula){ return ehEu(nome) ? (maiuscula?'Você':'você') : primeiroNome(nome); }
 // "Rui · 14:32" (ontem: "Rui · ontem 14:32")
 function quemQuando(o){ return o ? [nomeCurtoDe(o.de, true), quandoCurto(o.ts)].filter(Boolean).join(' · ') : ''; }
-// texto do Slack sem marcação, para citar numa linha
+// texto do Slack sem marcação, para citar numa linha. Só as sequências do Slack saem: o texto que a ponte
+// já decodificou (pendências) pode ter "<" e ">" da própria pessoa ("count < 0 ou > 10")
 function textoPlano(t){
+  const cod=[]; const guardar=c=>{ cod.push(c); return '\u0001'+(cod.length-1)+'\u0002'; };
+  const s=String(t||'').replace(/```([\s\S]*?)```/g,(_,c)=>' '+guardar(c)+' ').replace(/`([^`\n]+)`/g,(_,c)=>guardar(c))
+    .replace(/<@[UW][A-Z0-9]+\|([^>]*)>/g,'@$1').replace(/<@[UW][A-Z0-9]+>/g,'@alguém')
+    .replace(/<#[CG][A-Z0-9]+(?:\|([^>]*))?>/g,(_,n)=>'#'+(n||'canal'))
+    .replace(/<!(here|channel|everyone)(?:\|[^>]*)?>/g,'@$1').replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g,(_,n)=>n||'@grupo')
+    .replace(/<![a-z]+(?:\^[^|>]*)?(?:\|([^>]*))?>/g,(_,n)=>n||'')
+    .replace(/<([a-z][a-z0-9+.\-]*:[^\s|>]+)(?:\|([^>]+))?>/gi,(_,u,l)=>l||u.replace(/^mailto:/i,''))
+    // *negrito*, _itálico_ e ~riscado~, também um dentro do outro (o snake_case fica); como no
+    // Slack, só com a marca colada ao texto ("2 * 3 = 6 e 4 * 5" fica como está)
+    .replace(/(^|[\s(_~])\*([^*\s](?:[^*\n]*[^*\s])?)\*(?=[\s).,!?:;_~]|$)/g,'$1$2')
+    .replace(/(^|[\s(*~])_([^_\s](?:[^_\n]*[^_\s])?)_(?=[\s).,!?:;*~]|$)/g,'$1$2')
+    .replace(/(^|[\s(*_])~([^~\s](?:[^~\n]*[^~\s])?)~(?=[\s).,!?:;*_]|$)/g,'$1$2');
+  return decodeEnt(emojiTexto(s).replace(/\u0001(\d+)\u0002/g,(_,i)=>cod[+i])).replace(/\s+/g,' ').trim();
+}
+// :nome: em texto plano: o caractere do emoji (também o apelido de um padrão); o emoji de imagem
+// do espaço sai, porque numa linha de texto não tem imagem (se for só ele, fica o código);
+// código desconhecido fica como está
+function emojiTexto(t){
+  t=String(t||'');
+  const r=t.replace(/:([a-z0-9_+'\-]+(?:::skin-tone-\d)?):/g,(x,nome)=>{
+    const n=emojiNome(nome), v=Object.hasOwn(ESC.emojis,n) && ESC.emojis[n], a=typeof v==='string' && v.startsWith('alias:') ? v.slice(6) : n;
+    return Object.hasOwn(EMOJI,a) ? EMOJI[a] : v || Object.hasOwn(ESC.emojis,a) ? '' : x;
+  });
+  return r.trim() ? r : t;
+}
+// texto do Slack para copiar: sem marcação, com as quebras de linha e o endereço de cada link
+function textoCopiar(t){
+  const link=(u,l)=>{ const e=u.replace(/^mailto:/,''); return !l||l===e||l===u ? e : l+' ('+e+')'; };
   return decodeEnt(String(t||'').replace(/<@[UW][A-Z0-9]+\|([^>]*)>/g,'@$1').replace(/<@[UW][A-Z0-9]+>/g,'@alguém')
-    .replace(/<#[CG][A-Z0-9]+\|([^>]*)>/g,'#$1').replace(/<![a-z]+(?:\^[^|>]*)?(?:\|([^>]*))?>/g,(_,n)=>n||'@aqui')
-    .replace(/<([^|>]+)\|([^>]+)>/g,'$2').replace(/<([^>]+)>/g,'$1')).replace(/\s+/g,' ').trim();
+    .replace(/<#[CG][A-Z0-9]+\|([^>]*)>/g,'#$1').replace(/<#[CG][A-Z0-9]+>/g,'#canal')
+    .replace(/<!(here|channel|everyone)(?:\|[^>]*)?>/g,'@$1').replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g,(_,n)=>n||'@grupo')
+    .replace(/<![a-z]+(?:\^[^|>]*)?(?:\|([^>]*))?>/g,(_,n)=>n||'').replace(/<([^|>]+)(?:\|([^>]*))?>/g,(_,u,l)=>link(u,l)));
+}
+// Códigos de erro do Slack (is_archived, not_in_channel…) em frase simples. O que já
+// vem em português (do próprio Fio) só ganha a maiúscula e o ponto final.
+const ERROS_SLACK={
+  not_in_channel:'Você não está nesta conversa.', channel_not_found:'O Slack não achou esta conversa.',
+  is_archived:'A conversa foi arquivada.', msg_too_long:'A mensagem é longa demais.', no_text:'A mensagem está vazia.',
+  edit_window_closed:'O prazo para editar esta mensagem acabou.', cant_update_message:'O Slack não deixa editar esta mensagem.',
+  cant_delete_message:'O Slack não deixa apagar esta mensagem.', message_not_found:'A mensagem não existe mais.',
+  ratelimited:'O Slack pediu uma pausa. Tente de novo daqui a pouco.', restricted_action:'O Slack não permite isso neste espaço.',
+  no_permission:'Você não tem permissão para isso.', already_reacted:'Você já reagiu com este emoji.',
+  no_reaction:'Esta reação já tinha saído.', too_many_reactions:'A mensagem chegou ao limite de reações.',
+  invalid_name:'O Slack não conhece este emoji.', time_in_past:'O horário já passou.', time_too_far:'O horário está longe demais.',
+  invalid_time:'O Slack não aceitou o horário.', not_authed:'O Slack desconectou. Abra o Slack e tente de novo.',
+  invalid_auth:'O Slack desconectou. Abra o Slack e tente de novo.', token_revoked:'O Slack desconectou. Abra o Slack e tente de novo.',
+  file_too_large:'O arquivo é grande demais para o Slack.',
+};
+// Erros técnicos da ligação com o Slack (cdp.py), da rede e do disco: a frase simples no lugar do jargão
+const ERROS_TECNICOS=[
+  [/^(timeout em |timed out$)/,'O Slack demorou para responder. Tente de novo.'],
+  [/^(não conectado$|conexão fechada|handshake|ws_url)/,'O Slack não está conectado ao Fio.'],
+  [/^net::/,'A conexão falhou. Confira a internet e tente de novo.'],
+  [/^http 40[13]$/,'O Slack não liberou este arquivo.'],
+  [/^http /,'O Slack não entregou o arquivo. Tente de novo.'],
+  // a resposta da API que não veio em JSON (agent.js: "http_502"), como numa queda do Slack
+  [/^http_429$/,'O Slack pediu uma pausa. Tente de novo daqui a pouco.'],
+  [/^http_\d+$/,'O Slack não respondeu direito. Tente de novo daqui a pouco.'],
+  [/^(JS: |[A-Z]\w*\.\w+: |\[Errno|['"])|line \d+ column \d+ \(char \d+\)$/,'Algo deu errado. Tente de novo.'],
+];
+function erroSlack(cod){
+  const c=String(cod||'').trim();
+  if(!c) return 'Confira a conexão.';
+  if(/^[a-z_]+$/.test(c)) return (Object.hasOwn(ERROS_SLACK,c)&&ERROS_SLACK[c])||'O Slack recusou o pedido.';
+  for(const [re,txt] of ERROS_TECNICOS) if(re.test(c)) return txt;
+  // "o Slack recusou foto.png (file_too_large)": a frase do Fio, com o código traduzido quando conhecido
+  const m=/^(.+?) \(([A-Za-z_]+)\)$/.exec(c);
+  if(m) return (cap(m[1])+'. '+(Object.hasOwn(ERROS_SLACK,m[2])?ERROS_SLACK[m[2]]:'')).trim();
+  return cap(c)+(/[.!?]$/.test(c)?'':'.');
 }
 function curto(t, n){ t=String(t||''); return t.length>n ? t.slice(0,n-1).trimEnd()+'…' : t; }
 // "Rui: “subi o hotfix” · 14:32": a mensagem que mostrou que a tarefa foi feita
@@ -415,7 +528,7 @@ function precisaTodos(){
   const respondeu=c=>{ const u=(c.mensagens||[]).slice(-1)[0]; return !!(u && u.eu); };
   for(const c of seguidas().filter(c=>pendente(c) && !respondeu(c))){
     const w=esperaSeguida(c);
-    out.push({kind:'seg', key:chavePend(c), ok:chavePend(c), desde:w.desde, ultima_ts:w.ultima_ts, n:w.n, pessoas:w.pessoas, de:w.de||label(c.name), avatar:w.avatar,
+    out.push({kind:'seg', key:chavePend(c), ok:okPend(c), desde:w.desde, ultima_ts:w.ultima_ts, n:w.n, pessoas:w.pessoas, de:w.de||label(c.name), avatar:w.avatar,
       onde:label(c.name), titulo:(c.analise&&c.analise.titulo)||c.titulo, texto:c.analise.pergunta||c.analise.resumo||'', alvo:alvoSeg(c), c});
   }
   const peso=i=>({fervendo:2,quente:1})[calor(i.desde,i.n)]||0;
@@ -442,7 +555,7 @@ function promessasItens(){ return promessasTodas().filter(x=>!adiado(x.key,0)); 
 function outrosTodos(){
   const out=[];
   for(const x of P().outros||[]){ const ok='ok:'+x.key+':'+x.ts; if(feito(ok)) continue;
-    out.push({kind:'ao', key:x.key, ok, quem:x.quem||(x.label||'').replace(/^[@#]/,''), avatar:x.avatar, texto:x.texto||'', desde:Number(x.ts),
+    out.push({kind:'ao', key:x.key, ok, quem:x.quem||'', avatar:x.avatar, texto:x.texto||'', desde:Number(x.ts),
       onde:x.tipo==='dm'?'mensagem direta':label(x.label), alvo:{channel:x.channel, thread:x.thread_ts||null}, x}); }
   for(const c of seguidas()) for(const a of ((c.analise||{}).aguardando_de||[])){
     const key=chaveAg(c.k,a); if(feito(key)) continue;
