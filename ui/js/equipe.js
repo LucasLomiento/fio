@@ -254,7 +254,7 @@ function painelPessoa(uid){
   const p=pessoasDaFila(filaAgora()).get(uid);
   const lista=p?[p]:[];
   const rs=liderOn() && naEquipe(uid) && dadosDe(uid)?.resumo;
-  const feitas=tarefasCaderno().filter(({c,t})=>t.dono_id===uid && (t.feita_em||D.feitos?.[chaveTar(c.k,t)])>=agora()-7*86400);
+  const feitas=tarefasCaderno().filter(({c,t})=>t.dono_id===uid && (Number(t.prova?.ts)||t.feita_em||D.feitos?.[chaveTar(c.k,t)])>=agora()-7*86400);
   const historico=rs?.texto?resumoHTML(rs.texto):feitas.map(({c,t})=>`<button class="atalho-fila" ${attrAlvo(alvoOrigem(c,t.prova||t.origem))}><span class="ok">${ICON.check}</span><span>${esc(t.texto)}</span></button>`).join('');
   const pendencias=p?.minhas.length||p?.dela.length?pendenciasPessoa(lista,'minhas',true)+pendenciasPessoa(lista,'dela',true):
     '<div class="rs"><p class="muted">Sem pendências entre vocês.</p></div>';
@@ -294,7 +294,8 @@ function frentesDe(uid){
   for(const {c,t} of tarefasCaderno()){
     if(t.dono_id!==uid) continue;
     const marcada=f[chaveTar(c.k,t)] || (t.tipo==='pedi'&&f[chaveAg(c.k,t)]), feita=t.status==='feita' || !!marcada;
-    const quando=t.status==='feita' ? Number(t.feita_em||0) : Number(marcada||0);
+    // entregue quando a mensagem que mostra foi escrita (prova.ts), não quando o Claude leu
+    const quando=t.status==='feita' ? Number((t.prova&&t.prova.ts)||t.feita_em||0) : Number(marcada||0);
     if(feita && quando<desde) continue;
     const {ch, th}=ondeTarefa(c,t), g=fr(chaveFrente(ch,th), {channel:ch, thread:th});
     g.entregas.push({texto:t.texto, prazo:t.prazo, origem:t.origem, feita, quando, prova:t.prova, porVoce:feita&&t.status!=='feita',
@@ -343,21 +344,26 @@ function frentesDe(uid){
     const raiz=g.thread && c ? (c.mensagens||[]).find(m=>m.ts===g.thread) : null;
     g.titulo=(exata && c.analise && c.analise.titulo) || g.tituloThread || (raiz && curto(textoPlano(raiz.text),80)) || null;
     g.onde=g.tipo==='dm' ? 'mensagem direta' : label(c ? c.name : (g.label||g.channel));
-    for(const e of g.entregas) e.etapa=etapaEntrega(e, g);
+    // a espera dela é da conversa: só vira a etapa quando há uma entrega aberta (com duas, cada uma diria
+    // "Esperando a Lara" sem ser por ela; a espera aparece uma vez, em "Também nesta conversa")
+    const sozinha=g.entregas.filter(e=>!e.feita).length===1;
+    for(const e of g.entregas) e.etapa=etapaEntrega(e, g, sozinha);
     g.entregas.sort((a,b)=>(a.feita-b.feita) || prazoInfo(a.prazo).ord-prazoInfo(b.prazo).ord);
     const abertas=g.entregas.filter(e=>!e.feita);
-    g.peso=Math.max(0, ...abertas.map(e=>e.etapa.peso), g.esperam.length?2:0, g.espera.length?1.5:0);
+    // a espera que não virou etapa (duas entregas abertas) ainda trava a conversa: o peso que ela teria na etapa
+    const travou=abertas.length>1 ? (abertas.some(e=>prazoInfo(e.prazo).cls==='late')?4:3) : 1.5;
+    g.peso=Math.max(0, ...abertas.map(e=>e.etapa.peso), g.esperam.length?2:0, g.espera.length?travou:0);
     g.prazo=Math.min(9e15, ...abertas.filter(e=>e.prazo).map(e=>prazoInfo(e.prazo).ord));
     g.feita=!abertas.length && !g.espera.length && !g.esperam.length;
     return g;
   }).sort((a,b)=>(a.feita-b.feita) || b.peso-a.peso || a.prazo-b.prazo);
 }
 // a etapa de uma entrega: assumiu/pediram → em andamento | esperando alguém | atrasada → entregue
-function etapaEntrega(e, g){
+function etapaEntrega(e, g, sozinha=true){
   if(e.feita) return {n:3, cls:'ok', txt:'Entregue', peso:0};
   const late=prazoInfo(e.prazo).cls==='late';
   if(e.semResposta) return {n:1, cls:late?'err':'warn', txt:'Sem resposta', peso:late?4:3};
-  if(g.espera.length) return {n:2, cls:late?'err':'warn', txt:'Esperando '+juntarNomes([...new Set(g.espera.map(x=>x.quem?aNome(nomeCurtoDe(x.quem)):'resposta'))]), peso:late?4:3};
+  if(sozinha && g.espera.length) return {n:2, cls:late?'err':'warn', txt:'Esperando '+juntarNomes([...new Set(g.espera.map(x=>x.quem?aNome(nomeCurtoDe(x.quem)):'resposta'))]), peso:late?4:3};
   if(late) return {n:2, cls:'err', txt:'Atrasada', peso:4};
   return {n:2, cls:'', txt:'Em andamento', peso:1};
 }

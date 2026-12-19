@@ -70,6 +70,14 @@ def responder(out):
     sys.exit(0)
 
 
+def conferir(out, r):
+    """Como o Claude de verdade (regras 3): uma linha por tarefa aberta do caderno, feita ou aberta."""
+    feitas = {x["id"]: x["msg"] for x in out.pop("tarefas_concluidas", [])}
+    out["tarefas_conferidas"] = [{"id": t["id"], "situacao": "feita" if t["id"] in feitas else "aberta",
+                                  "msg": feitas.get(t["id"])} for t in r["abertas"]]
+    return out
+
+
 # ---------------------------------------------------------------------------
 # caderno: lê o caderno + as mensagens numeradas e devolve só o que mudou
 # ---------------------------------------------------------------------------
@@ -262,14 +270,14 @@ def caderno():
     if r["vazio"]:
         novas = minhas + [pedi] + ([{**dela, "dono": bia}] if bia else [])
         out["tarefas_novas"] = [{**t, "msg": melhor(t["texto"], todas)} for t in novas]
-        responder(out)
+        responder(conferir(out, r))
     if r["zero"] or r["inteira"]:
         # "Reler do zero" ou caderno de regras antigas relido: as tarefas que estão ficam, as que faltam entram
         ja = [t["texto"] for t in r["abertas"] + r["feitas"]]
         novas = minhas + [pedi] + ([{**dela, "dono": bia}] if bia else [])
         out["tarefas_novas"] = [{**t, "msg": melhor(t["texto"], todas)} for t in novas
                                 if not any(parecida(t["texto"], j) for j in ja)]
-        responder(out)
+        responder(conferir(out, r))
 
     # leituras seguintes: só o que as mensagens novas mudaram
     extra = []
@@ -304,7 +312,7 @@ def caderno():
         break
     if extra:
         out["resumo"] = base["resumo"] + " " + " ".join(extra)
-    responder(out)
+    responder(conferir(out, r))
 
 
 # ---------------------------------------------------------------------------

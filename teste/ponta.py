@@ -95,6 +95,7 @@ def main() -> int:
 
 def rodar() -> int:
     from fio.bridge import Bridge
+    from fio.caderno import REGRAS
     from fio.store import Store
 
     store = Store()
@@ -121,7 +122,7 @@ def rodar() -> int:
     ok("tarefa de outra pessoa anotada sem ela estar na equipe", bool(dela), str(len(dela)))
     ok("e aparece na conversa", any(x.get("quem_id") == "U0BIA01" for k, _ in dela
                                     for x in (seg[k].get("analise") or {}).get("outros") or []))
-    ok("cadernos com as regras novas", all((c.get("caderno") or {}).get("regras") == 2 for c in seg.values()))
+    ok("cadernos com as regras novas", all((c.get("caderno") or {}).get("regras") == REGRAS for c in seg.values()))
 
     # 1b) caderno feito pelas regras antigas (o caso da thread da Nimbus): uma releitura só, que anota
     # o que faltou e mantém o resto; depois disso, nada de Claude sem novidade
@@ -129,15 +130,15 @@ def rodar() -> int:
         k0, t0 = dela[0]
         cad0 = seg[k0]["caderno"]
         cad0["tarefas"] = [t for t in cad0["tarefas"] if t["id"] != t0["id"]]
-        cad0["regras"] = 1
+        cad0["regras"] = REGRAS - 1
         ids_antes = sorted(t["id"] for t in cad0["tarefas"])
         base = len([x for x in chamadas() if x.get("tipo") == "caderno"])
         fim = time.time() + 20
-        while time.time() < fim and cad0.get("regras") != 2:
+        while time.time() < fim and cad0.get("regras") != REGRAS:
             b.ciclo()
             time.sleep(0.3)
         ok("caderno antigo relido uma vez", len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base == 1
-           and cad0.get("regras") == 2)
+           and cad0.get("regras") == REGRAS)
         de_novo = [t for t in cad0["tarefas"] if t.get("dono_id") == "U0BIA01" and t["status"] == "aberta"]
         ok("a tarefa que faltava entrou", len(de_novo) == 1, str([t["texto"] for t in de_novo]))
         ok("as que já estavam ficaram com o mesmo número",
