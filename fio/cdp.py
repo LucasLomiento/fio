@@ -12,6 +12,7 @@ import os
 import socket
 import struct
 import threading
+import time
 import urllib.request
 from typing import Any, Callable, Optional
 
@@ -20,8 +21,12 @@ class CDPError(RuntimeError):
     pass
 
 
+# a porta é sempre 127.0.0.1: sem o proxy do sistema (no Windows, o urllib mandaria pelo proxy e nunca acharia o Slack)
+_SEM_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def _http_json(url: str) -> Any:
-    with urllib.request.urlopen(url, timeout=5) as r:
+    with _SEM_PROXY.open(url, timeout=5) as r:
         return json.loads(r.read().decode("utf-8"))
 
 
@@ -34,6 +39,9 @@ class CDP:
         self._id = 0
         self._lock = threading.Lock()
         self._pending: dict[int, Any] = {}
+        self._desistidos: set[int] = set()   # chamadas que passaram do tempo: a resposta atrasada é jogada fora
+        self._em_curso = 0                   # chamadas esperando resposta agora
+        self._fechar_depois = False          # fechar quando a última delas terminar
         self._events: dict[int, Any] = {}
         self._cv = threading.Condition()
         self._on_event: Optional[Callable[[str, dict], None]] = None
@@ -183,6 +191,9 @@ class CDP:
             return
         if "id" in msg:
             with self._cv:
+                if msg["id"] in self._desistidos:
+                    self._desistidos.discard(msg["id"])   # ninguém espera mais (ex.: imagem que chegou tarde)
+                    return
                 self._pending[msg["id"]] = msg
                 self._cv.notify_all()
         elif "method" in msg and self._on_event:
@@ -201,16 +212,25 @@ class CDP:
         with self._cv:
             self._id += 1
             mid = self._id
-        self._send_frame(json.dumps({"id": mid, "method": method, "params": params or {}}).encode())
-        with self._cv:
-            end = threading.Event()
-            deadline = __import__("time").time() + timeout
-            while mid not in self._pending:
-                remaining = deadline - __import__("time").time()
-                if remaining <= 0 or not self._alive:
-                    raise CDPError(f"timeout em {method}")
-                self._cv.wait(remaining)
-            msg = self._pending.pop(mid)
+            self._em_curso += 1
+        try:
+            self._send_frame(json.dumps({"id": mid, "method": method, "params": params or {}}).encode())
+            with self._cv:
+                deadline = time.monotonic() + timeout
+                while mid not in self._pending:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not self._alive:
+                        # a resposta que chegar depois não fica guardada para sempre
+                        self._desistidos.add(mid)
+                        raise CDPError(f"timeout em {method}")
+                    self._cv.wait(remaining)
+                msg = self._pending.pop(mid)
+        finally:
+            with self._cv:
+                self._em_curso -= 1
+                fechar = self._fechar_depois and not self._em_curso
+            if fechar:
+                self.close()
         if "error" in msg:
             raise CDPError(f"{method}: {msg['error'].get('message')}")
         return msg.get("result", {})
@@ -233,8 +253,22 @@ class CDP:
             raise CDPError(f"JS: {msg}")
         return res.get("result", {}).get("value")
 
+    def fechar_quando_livre(self) -> None:
+        """Fecha a conexão depois da última chamada em andamento: um envio no meio não é cortado."""
+        with self._cv:
+            self._fechar_depois = True
+            if self._em_curso:
+                return
+        self.close()
+
     def close(self) -> None:
         self._alive = False
+        try:
+            if self._sock:
+                # o shutdown antes: só o close não acorda a thread que lê nem encerra a sessão do lado do Slack
+                self._sock.shutdown(socket.SHUT_RDWR)
+        except Exception:
+            pass
         try:
             if self._sock:
                 self._sock.close()
