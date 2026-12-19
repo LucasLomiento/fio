@@ -402,11 +402,15 @@ _CADERNO_SCHEMA = {
         "pergunta": {"type": ["string", "null"], "description": "o pedido principal que espera resposta dele, ou null"},
         "prioridade": {"type": "string", "enum": ["alta", "media", "baixa"]},
         "tarefas_novas": {"type": "array", "items": _TAREFA_NOVA},
-        "tarefas_concluidas": {
+        # uma linha por tarefa aberta: com a lista para preencher, o Claude confere cada uma (antes, só o que lhe
+        # ocorria; um "all done" do trabalho inteiro não fechava as partes e a entrega combinada antes)
+        "tarefas_conferidas": {
             "type": "array",
+            "description": "uma linha para cada tarefa aberta do caderno (T…): feita com msg = a mensagem que mostra, ou aberta com msg null",
             "items": {"type": "object", "additionalProperties": False,
-                      "properties": {"id": {"type": "integer"}, "msg": {"type": "integer"}},
-                      "required": ["id", "msg"]},
+                      "properties": {"id": {"type": "integer"}, "situacao": {"type": "string", "enum": ["aberta", "feita"]},
+                                     "msg": {"type": ["integer", "null"]}},
+                      "required": ["id", "situacao", "msg"]},
         },
         "tarefas_alteradas": {
             "type": "array",
@@ -423,7 +427,7 @@ _CADERNO_SCHEMA = {
         },
     },
     "required": ["titulo", "resumo", "assunto", "me_envolve", "pendente_resposta", "pergunta", "prioridade",
-                 "tarefas_novas", "tarefas_concluidas", "tarefas_alteradas", "decisoes_novas"],
+                 "tarefas_novas", "tarefas_conferidas", "tarefas_alteradas", "decisoes_novas"],
 }
 
 
@@ -446,21 +450,32 @@ def ler_conversa(me_nome: str, canal: str, caderno_txt: str, contexto_txt: str, 
     system = _sistema(me_nome, escrever=False) + (
         " Você mantém o CADERNO de uma conversa do Slack: do que se trata, decisões e tarefas numeradas (T1, T2…)."
         " Cada mensagem vem numa linha só; ⏎ é uma quebra de linha dentro da mesma mensagem."
-        " Leia as mensagens NOVAS e devolva SÓ o que mudou. "
+        " Leia as mensagens NOVAS e devolva o que mudou; em tarefas_conferidas, uma linha por tarefa aberta. "
         + quem +
         " tarefas_novas: só o que ainda não está nas listas de tarefas do caderno (abertas ou feitas), nem com outras"
         " palavras; o que só aparece em 'Do que se trata', nas decisões ou no resumo NÃO está anotado e entra como"
-        " tarefa; msg = o número (#) da mensagem de onde saiu. tarefas_concluidas: só quando uma mensagem mostra que foi feita ou cancelada"
-        " ('subi', 'feito', 'entreguei', 'pode esquecer', 'done', 'delivered', 'it's live', 'just added you', 'merged',"
-        " o link ou o arquivo da entrega), de qualquer tarefa do caderno, de qualquer pessoa: a entrega ao cliente está"
-        " feita quando alguém diz que entregou, publicou ou mandou; o pedido está feito quando quem recebeu responde que"
-        " fez. msg = o número dessa mensagem; na dúvida, não conclua."
+        " tarefa; msg = o número (#) da mensagem de onde saiu."
+        " tarefas_conferidas: uma linha para CADA tarefa aberta do caderno (T…), sem pular nenhuma, de qualquer pessoa:"
+        " situacao 'feita' quando alguma mensagem (nova ou já lida) mostra que ela foi feita ou cancelada, com msg = o"
+        " número (#) dessa mensagem; 'aberta', com msg null, quando nada mostra isso. Conta como feita: (1) quem devia"
+        " fazer, ou quem esperava, diz que fez ou que não precisa mais ('subi', 'feito', 'entreguei', 'pode esquecer',"
+        " 'done', 'delivered', 'it's live', 'just added you', 'merged', o link ou o arquivo da entrega); (2) alguém diz"
+        " que o trabalho inteiro terminou ('all done', 'tudo pronto', 'final QA is done', 'everything is live'): isso"
+        " fecha as tarefas abertas de quem escreveu sobre esse trabalho (as que ele assumiu ou que pediram a ele),"
+        " inclusive as partes e a entrega combinada antes; tarefa de outra pessoa só fecha se a mensagem falar dela;"
+        " (3) a conversa já passou da tarefa: o passo seguinte, que dependia dela, aconteceu (o QA rodou, então foi"
+        " configurado; a migração foi entregue, então foi iniciada; alguém diz que o problema que ia ser investigado"
+        " foi corrigido ou sumiu). A entrega ao cliente está feita quando alguém diz que entregou, publicou ou mandou;"
+        " o pedido está feito quando quem recebeu responde que fez. Na dúvida, deixe aberta: andamento ('estou"
+        " olhando', 'quase pronto', '8 de 10 passaram') não é feito. A mensagem de onde a tarefa saiu não prova que"
+        " ela foi feita."
         " tarefas_alteradas: prazo, responsável ou texto que mudou (null no que não mudou)."
         " decisoes_novas: o que foi combinado, curto. Prazos: converta 'quinta 17h', 'amanhã' para ISO absoluto a partir"
         " da data de cada mensagem. pendente_resposta: true só se alguém claramente espera resposta de "
         f"{me_nome} e ele não respondeu depois. resumo: o estado atual, juntando o caderno e as novas."
         + (" Desta vez as mensagens NOVAS são a conversa inteira (ou o fim dela): registre as tarefas que continuam"
-           " abertas no fim da conversa e ainda não estão no caderno." if primeira else "")
+           " abertas no fim da conversa e ainda não estão no caderno, e confira as abertas do caderno contra a conversa"
+           " toda." if primeira else "")
     )
     partes = [f"Conversa: {canal}.", "CADERNO:\n" + caderno_txt]
     if equipe:

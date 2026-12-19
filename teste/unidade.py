@@ -3792,6 +3792,119 @@ def conexoes_nao_contam_o_slack_do_fio_subindo():
     igual(avisos, [{"acao": "checar", "slack_sem_porta": False}], "confere depois de reabrir")
 
 
+
+@teste
+def conferidas_fecham_as_tarefas_que_o_trabalho_inteiro_terminou():
+    # o caso que ficou aberto: "vamos entregar até terça" e "vou investigar a página diferente"; dias depois,
+    # "all done!". O Claude devolve uma linha por tarefa aberta, e o "feita" com a mensagem fecha cada uma
+    m1 = msg(1, "Bia Nunes", "We can deliver the migration by Tuesday")
+    m2 = msg(2, "Bia Nunes", "8 passed and 2 failed: one shows a different screenshot, which I'm looking into")
+    m3 = msg(3, "Bia Nunes", "@Ana Prado, all done! All 602 pages pass in the QA tool.")
+    mp = mapa(m1, m2, m3)
+    cad = caderno(tarefa(1, "Entregar a migração até terça", dono="Bia Nunes", tipo="outros", prazo="2026-12-15",
+                         origem={"ts": m1["ts"]}),
+                  tarefa(2, "Investigar a screenshot diferente", dono="Bia Nunes", tipo="outros", origem={"ts": m2["ts"]}),
+                  tarefa(3, "Mandar a migração ao cliente", dono="Ana Prado", tipo="outros", origem={"ts": m1["ts"]}),
+                  tarefa(4, "Revisar o glossário", dono="Rui Campos", tipo="outros", origem={"ts": m3["ts"]}))
+    res = aplicar(cad, {"tarefas_conferidas": [
+        {"id": 1, "situacao": "feita", "msg": 3}, {"id": 2, "situacao": "feita", "msg": 3},
+        {"id": 3, "situacao": "aberta", "msg": None},
+        {"id": 4, "situacao": "feita", "msg": None},                # sem a mensagem que mostra: não conta
+        {"id": 9, "situacao": "feita", "msg": 3}, "solta"]}, mp)    # tarefa que não existe e item mal formado
+    st = {x["id"]: (x["status"], x.get("feita_em"), (x.get("prova") or {}).get("ts")) for x in cad["tarefas"]}
+    igual(st, {1: ("feita", AGORA, m3["ts"]), 2: ("feita", AGORA, m3["ts"]),
+               3: ("aberta", None, None), 4: ("aberta", None, None)}, "o all done fecha as duas, e só elas")
+    igual(sorted(x["id"] for x in res["concluidas"]), [1, 2], "o aviso de concluídas")
+    # a mensagem de antes da tarefa não prova (a mesma regra das concluídas)
+    cad2 = caderno(tarefa(1, "Revisar o glossário", dono="Rui Campos", tipo="outros", origem={"ts": m3["ts"]}))
+    aplicar(cad2, {"tarefas_conferidas": [{"id": 1, "situacao": "feita", "msg": 1}]}, mp)
+    igual(cad2["tarefas"][0]["status"], "aberta", "mensagem de antes da tarefa")
+    aplicar(cad2, {"tarefas_conferidas": [{"id": 1, "situacao": "feita", "msg": 3}]}, mp)
+    igual(cad2["tarefas"][0]["status"], "aberta", "a própria mensagem de onde a tarefa saiu não prova")
+
+
+@teste
+def desfazer_so_aceita_prova_depois_da_recusada():
+    # o Claude fechou pelo "all done"; você desfez. A leitura seguinte cita o "QA pronto" de antes: não vale
+    m1 = msg(1, "Bia Nunes", "vou entregar a migração até terça")
+    m2 = msg(2, "Bia Nunes", "Final QA is done, the fixes are pushed")
+    m3 = msg(3, "Bia Nunes", "all done!")
+    m4 = msg(4, "Bia Nunes", "agora sim: entregue ao cliente")
+    mp = mapa(m1, m2, m3, m4)
+    cad = caderno(tarefa(1, "Entregar a migração", dono="Bia Nunes", tipo="outros", origem={"ts": m1["ts"]},
+                         nao_por=[m3["ts"]]))
+    for n in (2, 3):
+        aplicar(cad, {"tarefas_conferidas": [{"id": 1, "situacao": "feita", "msg": n}]}, mp)
+        igual(cad["tarefas"][0]["status"], "aberta", f"mensagem {n}, até a recusada, não fecha de novo")
+    certo("reaberta por ele: só conta mensagem depois de" in C.texto(cad, K, {}, "Lucas"), "o Claude sabe do Desfazer")
+    aplicar(cad, {"tarefas_conferidas": [{"id": 1, "situacao": "feita", "msg": 4}]}, mp)
+    igual((cad["tarefas"][0]["status"], cad["tarefas"][0]["prova"]["ts"]), ("feita", m4["ts"]), "uma nova conta")
+
+
+@teste
+def tarefa_fechada_por_mensagem_antiga_fica_entre_as_feitas_recentes():
+    # a releitura das regras novas fecha com uma mensagem de semanas atrás: o Fio conta o fechamento de agora (a
+    # lista com Desfazer, o "não recrie" e o corte das feitas), e a hora da entrega fica na prova
+    antiga = {**msg(1, "Bia Nunes", "entreguei a migração"), "ts": f"{AGORA - 18 * 86400:.6f}"}
+    feitas = [tarefa(i, f"Tarefa feita {i}", dono="Bia Nunes", tipo="outros", status="feita") for i in range(1, 11)]
+    cad = caderno(*feitas, tarefa(11, "Entregar a migração da Aurora", dono="Bia Nunes", tipo="outros",
+                                   origem={"ts": f"{AGORA - 20 * 86400:.6f}"}))
+    mp = {1: antiga}
+    aplicar(cad, {"tarefas_conferidas": [{"id": 11, "situacao": "feita", "msg": 1}],
+                  "tarefas_novas": [{"texto": "Entregar a migração da Aurora", "dono": "Bia Nunes", "tipo": "outros",
+                                     "prazo": None, "bloqueante": False, "para": None, "msg": 1}]}, mp)
+    t11 = next(t for t in cad["tarefas"] if t["id"] == 11)
+    igual((t11["status"], t11["feita_em"], t11["prova"]["ts"]), ("feita", AGORA, antiga["ts"]))
+    igual(len(cad["tarefas"]), 11, "o mesmo texto não volta como tarefa nova")
+    certo("T11" in C.texto(cad, K, {}, "Lucas").split("Tarefas já feitas")[1], "entre as já feitas que o Claude vê")
+    igual(C.visao(cad, K, ME, {})["feitas"][0]["id"], 11, "a primeira da lista com Desfazer")
+
+
+@teste
+def releitura_das_regras_novas_avisa_as_concluidas():
+    from unittest.mock import patch
+    with _estado_local():
+        b = _ponte_sem_slack()
+        b._usuarios = None   # a lista de pessoas do Slack (os nomes vêm das mensagens)
+        m1, m2 = msg(1, "Bia Nunes", "vou investigar a página diferente"), msg(2, "Bia Nunes", "all done!")
+        cad = caderno(tarefa(1, "Investigar a página diferente", dono="Bia Nunes", tipo="outros",
+                             origem={"ts": m1["ts"]}))
+        cad["regras"] = C.REGRAS - 1
+        b.store.data["seguidas"][K] = {"channel": K, "name": "aurora", "mensagens": [m1, m2], "pendentes": [],
+                                       "caderno": cad}
+        modos = []
+
+        def ler_conversa(*args, **kw):
+            modos.append(kw.get("primeira"))
+            return {"titulo": "x", "resumo": "y", "tarefas_novas": [], "tarefas_alteradas": [], "decisoes_novas": [],
+                    "tarefas_conferidas": [{"id": 1, "situacao": "feita", "msg": 2}]}
+        with patch("fio.bridge.claude.ler_conversa", side_effect=ler_conversa):
+            b._ler(K, "novas")
+        textos = [e["texto"] for e in b.store.data["eventos"]]
+        igual((modos, cad["regras"], cad["tarefas"][0]["status"]), ([True], C.REGRAS, "feita"), "relida uma vez, como rever")
+        certo(any(x.startswith("Concluída em aurora: Investigar a página diferente") for x in textos), str(textos[-3:]))
+
+
+@teste
+def leitura_pede_a_conferencia_de_cada_tarefa_aberta():
+    from unittest.mock import patch
+    from fio import claude
+    vistos = {}
+
+    def falso(system, prompt, schema, **kw):
+        vistos.update(system=system, prompt=prompt, schema=schema)
+        return {"titulo": "x"}
+
+    with patch.object(claude, "_run", falso):
+        claude.ler_conversa("Lucas", "#aurora", "Tarefas abertas:\nT1 · Bia Nunes · Entregar a migração", "", "#1 …", [])
+    igual("tarefas_conferidas" in vistos["schema"]["required"] and "tarefas_concluidas" not in vistos["schema"]["properties"],
+          True, "o esquema pede uma linha por tarefa aberta")
+    igual(vistos["schema"]["properties"]["tarefas_conferidas"]["items"]["properties"]["situacao"]["enum"], ["aberta", "feita"])
+    igual(all(s in vistos["system"] for s in ("CADA tarefa aberta", "all done", "o passo seguinte", "de quem escreveu",
+                                              "Na dúvida, deixe aberta")), True,
+          "o pedido explica o trabalho inteiro terminado, de quem é, o passo seguinte e a cautela")
+
+
 def main() -> int:
     falhas = 0
     for f in TESTES:

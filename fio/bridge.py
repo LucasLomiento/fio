@@ -997,9 +997,11 @@ class Bridge(ChatMixin, ExtrasMixin):
             if de_outros:
                 self.store.evento(f"O Claude leu {de_outros} "
                                   f"{'mensagem nova' if de_outros == 1 else 'mensagens novas'} em {nome}", k)
-            for t in res["concluidas"]:
-                self.store.evento(f"Concluída em {nome}: {t['texto'][:70]}", k)
             self._avisar_tarefas_novas(k, c, res["novas"])
+        # em toda leitura (também na releitura das regras novas e no Reler do zero): o que foi fechado aparece na
+        # Atividade, para você conferir e desfazer
+        for t in res["concluidas"]:
+            self.store.evento(f"Concluída em {nome}: {t['texto'][:70]}", k)
         self.store.limpar_feitos()   # o Claude já não vê o pedido: o "Já resolvi" dele não vale para o próximo
         self.store.save()
         return True
