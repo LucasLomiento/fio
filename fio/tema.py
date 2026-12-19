@@ -4,8 +4,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 
 ZED = (os.path.join(os.environ.get("APPDATA", ""), "Zed") if os.name == "nt" else os.path.expanduser("~/.config/zed"))
+# os temas que vêm com as extensões do Zed (installed/<extensão>/themes/*.json)
+EXTENSOES = (os.path.join(os.environ.get("LOCALAPPDATA", ""), "Zed", "extensions", "installed") if os.name == "nt"
+             else os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"),
+                               "zed", "extensions", "installed"))
 PADRAO = {
     "bg": "#000000", "fg": "#ffffff", "muted": "#a6a6a6", "accent": "#dedede",
     "elem": "rgba(255,255,255,.055)", "elemHover": "rgba(255,255,255,.1)",
@@ -55,10 +60,13 @@ def carregar(aparencia="claro") -> dict:
     t = dict(PADRAO)
     try:
         settings = _read_jsonc(os.path.join(ZED, "settings.json"))
-        nome = None
+        nome, claro = None, False
         th = settings.get("theme")
         if isinstance(th, dict):
-            nome = th.get("dark") or th.get("light")
+            # o lado que o Zed mostra: "light", "dark" ou "system" (o esquema do sistema)
+            modo = th.get("mode") or "system"
+            claro = modo == "light" or (modo == "system" and th.get("light") != th.get("dark") and not _sistema_escuro())
+            nome = (th.get("light") if claro else th.get("dark")) or th.get("dark") or th.get("light")
         elif isinstance(th, str):
             nome = th
         bf = settings.get("buffer_font_family")
@@ -69,8 +77,15 @@ def carregar(aparencia="claro") -> dict:
             t["monoFont"] = bf
 
         theme = _achar_tema(nome)
+        if not theme and claro:
+            t.update(CLARO)   # um tema claro que o Fio não acha (os que vêm dentro do Zed): o claro do Fio
         if theme:
             s = theme.get("style", {})
+            # as cores trocadas no settings.json do Zed valem por cima do tema
+            trocas = settings.get("theme_overrides")
+            trocas = trocas.get(theme.get("name")) if isinstance(trocas, dict) else None
+            if isinstance(trocas, dict):
+                s = {**s, **trocas}
             g = lambda k: s.get(k)
             if g("background"):
                 fundo = _hex_to_css(g("background"))
@@ -104,8 +119,27 @@ def carregar(aparencia="claro") -> dict:
         pass
     if aparencia == "zed":
         t["esquema"] = "light" if _claro(t["bg"]) else "dark"
+        # O item selecionado usa a cor de destaque. Se ela some no fundo da seleção,
+        # o destaque vira a cor do texto (senão o selecionado parece desativado).
+        contraste = _contraste(t["accent"], t["sel"])
+        if contraste is not None and contraste < 4.5:
+            t["accent"] = t["fg"]
         return t
     return {**t, **(GRAFITE if aparencia == "grafite" else CLARO)}
+
+
+def _contraste(a, b):
+    """Contraste (WCAG) entre duas cores #rrggbb; None se alguma vier em outro formato."""
+    def luz(c):
+        if not isinstance(c, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", c):
+            return None
+        r, g, b = ((x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4)
+                   for x in (int(c[i:i+2], 16) / 255 for i in (1, 3, 5)))
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    la, lb = luz(a), luz(b)
+    if la is None or lb is None:
+        return None
+    return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 
 
 def _claro(bg):
@@ -114,32 +148,57 @@ def _claro(bg):
     return sum(rgb) > 3 * 128
 
 
+def _sistema_escuro() -> bool:
+    """O sistema está no modo escuro (o "system" do Zed)? Sem como saber, sim: o Fio nasceu escuro."""
+    try:
+        if os.name == "nt":
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as k:
+                return winreg.QueryValueEx(k, "AppsUseLightTheme")[0] == 0
+        p = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+                           capture_output=True, text=True, timeout=2)
+        return p.returncode != 0 or "prefer-dark" in p.stdout
+    except Exception:
+        return True
+
+
 def _achar_tema(nome):
-    temas = []
-    dir_temas = os.path.join(ZED, "themes")
-    if os.path.isdir(dir_temas):
-        for f in os.listdir(dir_temas):
+    """O tema do Zed com esse nome, nos seus (themes/) e nos das extensões. Sem achar, None: fica o do Fio
+    (os temas que vêm dentro do Zed, como o One Dark, não estão em arquivo)."""
+    if not nome:
+        return None
+    pastas = [os.path.join(ZED, "themes")]
+    if os.path.isdir(EXTENSOES):
+        pastas += [os.path.join(EXTENSOES, e, "themes") for e in sorted(os.listdir(EXTENSOES))]
+    for pasta in pastas:
+        if not os.path.isdir(pasta):
+            continue
+        for f in sorted(os.listdir(pasta)):
             if not f.endswith(".json"):
                 continue
             try:
-                d = _read_jsonc(os.path.join(dir_temas, f))
-                temas += d.get("themes", [])
+                d = _read_jsonc(os.path.join(pasta, f))
             except Exception:
-                pass
-    if nome:
-        for th in temas:
-            if th.get("name") == nome:
-                return th
-    return temas[0] if temas else None
+                continue
+            for th in d.get("themes", []) if isinstance(d, dict) else []:
+                if isinstance(th, dict) and th.get("name") == nome:
+                    return th
+    return None
+
+
+# um texto entre aspas inteiro (com \" dentro) ou um comentário; o que está entre aspas fica como está
+_JSONC = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\n]*|/\*.*?\*/', re.S)
+_VIRGULA = re.compile(r'("(?:[^"\\]|\\.)*")|,(\s*[}\]])', re.S)
 
 
 def _read_jsonc(path):
     with open(path, encoding="utf-8") as f:
         txt = f.read()
-    # tira comentários // e /* */ (settings.json do Zed tem comentários)
-    txt = re.sub(r"/\*.*?\*/", "", txt, flags=re.S)
-    txt = re.sub(r"(^|[^:])//[^\n]*", lambda m: m.group(1), txt)
-    txt = re.sub(r",(\s*[}\]])", r"\1", txt)
+    # tira comentários // e /* */ (settings.json do Zed tem comentários) e a vírgula antes de } ou ],
+    # sem mexer no que está entre aspas ("**/*.min.js" não abre um comentário)
+    txt = _JSONC.sub(lambda m: m.group(0) if m.group(0).startswith('"') else "", txt)
+    txt = _VIRGULA.sub(lambda m: m.group(1) or m.group(2), txt)
     return json.loads(txt)
 
 

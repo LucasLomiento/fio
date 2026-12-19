@@ -67,9 +67,17 @@ _ANALISE_SCHEMA = {
 }
 
 
+# do que é CLAUDE_CODE_*, só a configuração da própria pessoa passa (o resto marca uma sessão do Claude Code
+# aberta em volta do Fio, que o claude -p não pode herdar). No Windows, o Git Bash fora do lugar padrão. O login
+# por token (claude setup-token) também é da pessoa: sem ele, quem entra só assim ficaria sem conta no Fio
+_ENV_PASSA = ("CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+              "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_OAUTH_TOKEN")
+
+
 def _env() -> dict:
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith("CLAUDE_CODE") and k not in ("CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT")}
+           if (not k.startswith("CLAUDE_CODE") or k in _ENV_PASSA)
+           and k not in ("CLAUDECODE", "CLAUDE_PID", "CLAUDE_EFFORT")}
     # A Empresa é a conta principal (~/.claude) desde 09/12/2026: sem CLAUDE_CONFIG_DIR.
     env.pop("CLAUDE_CONFIG_DIR", None)
     env["OMARCHY_AGENT_CLAUDE_HOME"] = ""
@@ -110,6 +118,46 @@ def limite_ate(erro: str) -> Optional[float]:
     return float(m.group(1)) if m else time.time() + 1800
 
 
+SEM_CLAUDE = "o Claude Code não está instalado"
+TEMPO_ESGOTADO = "tempo esgotado"   # o limite do próprio Fio (_run): pode ser só desta conversa (texto grande)
+_SEM_CONTA = re.compile(r"/login|invalid api key|not logged in|please log ?in|oauth token (?:has )?expired|"
+                        r"authentication_error|api error: 401|" + re.escape(SEM_CLAUDE), re.I)
+_PASSAGEIRO = re.compile(r"tempo esgotado|timed? ?out|connection (?:error|refused|reset)|econn\w+|enotfound|eai_again|"
+                         r"fetch failed|network|socket hang up|overloaded|\b529\b|api error: 5\d\d|"
+                         r"internal server error|bad gateway|service unavailable", re.I)
+
+
+def sem_conta(erro: str) -> bool:
+    """O Claude recusou por falta de login (ou não está instalado)? Não é falha da conversa: volta depois do login."""
+    return bool(erro) and bool(_SEM_CONTA.search(str(erro)))
+
+
+def passageiro(erro: str) -> bool:
+    """Queda de rede, tempo esgotado, Claude sobrecarregado: passa sozinho (o Fio não desiste da conversa)."""
+    return bool(erro) and bool(_PASSAGEIRO.search(str(erro)))
+
+
+def explicar(erro: str) -> str:
+    """O erro do Claude em uma frase simples (o texto técnico fica no fio.log)."""
+    if limite_ate(erro):
+        return "o Claude chegou no limite do plano"
+    if str(erro or "") == SEM_CLAUDE:
+        return "instale o Claude Code (Ajustes, Conexões)"
+    if sem_conta(erro):
+        return "entre na sua conta do Claude (Ajustes, Conexões)"
+    if passageiro(erro):
+        return "sem conexão com o Claude agora"
+    return "o Claude não conseguiu responder"
+
+
+def auth_status() -> dict:
+    """claude auth status (só confere o login, neste computador; não chama o modelo)."""
+    p = subprocess.run(sistema.claude_cmd() + ["auth", "status"], capture_output=True, encoding="utf-8",
+                       errors="replace", timeout=20, env=_env(), **sistema.SEM_JANELA)
+    st = json.loads(p.stdout or "{}")
+    return st if isinstance(st, dict) else {}
+
+
 def _erro_de(p) -> str:
     try:
         out = json.loads(p.stdout or "")
@@ -124,6 +172,8 @@ def _run(system: str, prompt: str, schema: Optional[dict], timeout: float = 120,
          modelo: str = MODELO) -> Optional[dict]:
     """Com schema devolve o objeto; sem schema, {"texto": ...}. Erro: {"_erro": ...}."""
     arq = ""
+    # metade solta de um emoji (texto cortado na página) não passa na linha de comando: vira "?"
+    system, prompt = (s.encode("utf-8", "replace").decode("utf-8") for s in (system, prompt))
     try:
         if sistema.WINDOWS:
             fd, arq = tempfile.mkstemp(prefix="fio-sistema-", suffix=".txt")
@@ -147,7 +197,9 @@ def _run(system: str, prompt: str, schema: Optional[dict], timeout: float = 120,
                 so = None
         return so
     except subprocess.TimeoutExpired:
-        return {"_erro": "tempo esgotado"}
+        return {"_erro": TEMPO_ESGOTADO}
+    except FileNotFoundError:
+        return {"_erro": SEM_CLAUDE}
     except Exception as e:
         return {"_erro": str(e)[:300]}
     finally:
@@ -166,15 +218,26 @@ def hoje() -> str:
     return f"{d:%Y-%m-%d} ({_DIAS[d.weekday()]}-feira, {d:%H:%M})".replace("sábado-feira", "sábado").replace("domingo-feira", "domingo")
 
 
+def quando_volta(ate: float) -> str:
+    """Quando o limite do plano acaba: "às 09:00" hoje; "amanhã às 09:00", "sábado às 09:00" ou "02/01 às 09:00"."""
+    d = dt.datetime.fromtimestamp(ate)
+    dias = (d.date() - dt.date.today()).days
+    dia = "" if dias <= 0 else "amanhã " if dias == 1 else f"{_DIAS[d.weekday()]} " if dias < 7 else f"{d:%d/%m} "
+    return f"{dia}às {d:%H:%M}"
+
+
 def _linhas(mensagens: list[dict]) -> str:
     out = []
     for m in mensagens:
         try:
-            quando = dt.datetime.fromtimestamp(float(m["ts"])).strftime("%d/%m %H:%M")
+            d = dt.datetime.fromtimestamp(float(m["ts"]))
+            quando = f"{_DIAS[d.weekday()][:3]} {d:%d/%m/%Y %H:%M}"   # "seg 14/12/2026 10:00"
         except Exception:
             quando = "?"
         seta = "  ↳ " if m.get("thread_ts") else ""
-        out.append(f"{seta}[{quando}] {m.get('userName', '?')}: {m.get('text', '')}")
+        # quebras de linha de verdade: daqui saem rascunhos para o Slack (o " ⏎ " fica só no caderno, ver caderno.numerar)
+        texto = str(m.get("text") or "")
+        out.append(f"{seta}[{quando}] {m.get('userName', '?')}: {texto}")
     return "\n".join(out)
 
 
@@ -219,6 +282,24 @@ def _sistema(me_nome: str, escrever: bool = True) -> str:
     ) + (_bloco_estilo(me_nome) if escrever else "")
 
 
+def _sem_marca(v, troca: str = "\n"):
+    """O ⏎ é só como a quebra de linha vai para o Claude (caderno, estilo): o que ele copiar volta sem o símbolo."""
+    if isinstance(v, str):
+        return re.sub(r"[ \t]*⏎[ \t]*", troca, v)
+    if isinstance(v, list):
+        return [_sem_marca(x, troca) for x in v]
+    if isinstance(v, dict):
+        return {k: _sem_marca(x, troca) for k, x in v.items()}
+    return v
+
+
+def _para_o_slack(r: dict) -> dict:
+    """Rascunho e reescrita vão para o Slack: um ⏎ copiado (do estilo aprendido, da pergunta) vira quebra de linha."""
+    if isinstance(r.get("texto"), str):
+        r["texto"] = _sem_marca(r["texto"]).strip()
+    return r
+
+
 _ESTILO_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -244,7 +325,8 @@ def aprender_estilo(me_nome: str, mensagens: list[dict], pares: list[dict]) -> d
         f"Você estuda como {me_nome} escreve no Slack do trabalho, para depois escrever respostas por ele que "
         "pareçam ter sido escritas por ele mesmo. Seja específico e fiel ao que está nas mensagens: nada genérico "
         "como 'é educado'. Note detalhes: se começa com minúscula, se usa ponto final, 'kkk' ou 'haha', 'blz', "
-        "'show', 'tmj', emojis, se manda mensagens curtas em sequência, como fala com clientes em inglês, etc."
+        "'show', 'tmj', emojis, se manda mensagens curtas em sequência, como fala com clientes em inglês, etc. "
+        "Nas mensagens abaixo, ⏎ marca uma quebra de linha dentro da mesma mensagem: ele não digita esse símbolo."
     )
     linhas, total = [], 0
     for m in mensagens:
@@ -272,7 +354,7 @@ def rascunhar(me_nome: str, canal: str, mensagens: list[dict], pergunta: Optiona
     )
     prompt = "\n\n".join([f"Conversa: {canal}.", _linhas(mensagens[-40:]),
                            f"O que esperam dele: {pergunta}" if pergunta else ""])
-    return _run(system, prompt, None, modelo=MODELO_CHAT) or {"_erro": "sem resposta"}
+    return _para_o_slack(_run(system, prompt, None, modelo=MODELO_CHAT) or {"_erro": "sem resposta"})
 
 
 def analisar_conversa(me_nome: str, canal: str, anteriores: list[dict], novas: list[dict]) -> dict:
@@ -363,6 +445,7 @@ def ler_conversa(me_nome: str, canal: str, caderno_txt: str, contexto_txt: str, 
     )
     system = _sistema(me_nome, escrever=False) + (
         " Você mantém o CADERNO de uma conversa do Slack: do que se trata, decisões e tarefas numeradas (T1, T2…)."
+        " Cada mensagem vem numa linha só; ⏎ é uma quebra de linha dentro da mesma mensagem."
         " Leia as mensagens NOVAS e devolva SÓ o que mudou. "
         + quem +
         " tarefas_novas: só o que ainda não está nas listas de tarefas do caderno (abertas ou feitas), nem com outras"
@@ -386,7 +469,8 @@ def ler_conversa(me_nome: str, canal: str, caderno_txt: str, contexto_txt: str, 
         partes.append("Mensagens já lidas (contexto):\n" + contexto_txt)
     partes.append("Mensagens NOVAS:\n" + (novas_txt or "(nenhuma)"))
     res = _run(system, "\n\n".join(partes), _CADERNO_SCHEMA)
-    return res or {"_erro": "sem resposta"}
+    # tarefa, pergunta e resumo ficam numa linha: um ⏎ copiado da mensagem vira espaço (a pergunta vai ao rascunho)
+    return _sem_marca(res, " ") if res else {"_erro": "sem resposta"}
 
 
 def resumo_pessoa(me_nome: str, nome: str, mensagens_txt: str, entregas_txt: str) -> dict:
@@ -430,7 +514,7 @@ def reescrever(me_nome: str, canal: str, mensagens: list[dict], rascunho: str, i
         f"Rascunho atual: {rascunho or '(vazio — escreva uma resposta adequada)'}",
         f"Pedido: {instrucao}",
     ])
-    return _run(system, prompt, None, modelo=MODELO_CHAT) or {"_erro": "sem resposta"}
+    return _para_o_slack(_run(system, prompt, None, modelo=MODELO_CHAT) or {"_erro": "sem resposta"})
 
 
 def disponivel() -> bool:

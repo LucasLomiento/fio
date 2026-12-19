@@ -196,7 +196,7 @@ def prazo_do(texto):
 def pedido_em_tarefa(texto, de):
     """'@Lucas consegue revisar o PR #14 hoje?' -> 'Revisar o PR #14 hoje'."""
     t = re.sub(r"<@\w+>|@[A-ZÀ-Ý][\wÀ-ÿ]+(?: [A-ZÀ-Ý][\wÀ-ÿ]+)?", " ", texto or "")
-    m = re.search(r"\b(?:consegue|conseguem|pode|podem|poderia|podia|voc[êe]|vc)\b\s+(.+?)(?:[?.!\n]|$)", t, re.I)
+    m = re.search(r"\b(?:consegue|conseguem|pode|podem|poderia|podia|voc[êe]|vc)\b\s+(.+?)(?:[?.!\n⏎]|$)", t, re.I)
     resto = (m.group(1) if m else "").strip()
     resto = re.sub(r"^(?:me|te|nos|consegue|pode)\s+", "", resto, flags=re.I).strip()
     pal = resto.split()

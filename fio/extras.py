@@ -3,11 +3,12 @@ e "me lembre se ninguém responder". Misturado na Bridge (usa self._call, self.s
 from __future__ import annotations
 
 import json
+import threading
 import time
 import uuid
 from typing import Optional
 
-from .chat import chave_chat
+from .chat import chave_chat, talvez_enviou
 
 
 # a mensagem (ou a conversa) não existe mais para você: o lembrete não tem como valer
@@ -44,6 +45,16 @@ class ExtrasMixin:
             r = self._call(f"window.__FIO.agendar({json.dumps(ch)}, {json.dumps(texto)}, {float(quando)}, "
                            f"{json.dumps(th)})", timeout=30) or {}
         except Exception as e:
+            if talvez_enviou(e):
+                # o tempo acabou, mas o Slack pode ter agendado: "não foi" levaria a agendar duas vezes.
+                # A página ainda pode estar tentando (espera do limite do Slack): relê as agendadas depois disso
+                for espera in (10, 60):
+                    t = threading.Timer(espera, self.agendadas)
+                    t.daemon = True
+                    t.start()
+                return {"ok": False, "incerto": True,
+                        "error": "O Slack demorou para responder. Em um minuto, confira as mensagens agendadas "
+                                 "antes de agendar de novo."}
             r = {"ok": False, "error": str(e)[:160]}
         if r.get("ok"):
             if revisao is not None:

@@ -21,6 +21,8 @@ from . import claude, sistema
 
 VIVO_A_CADA = 6.0               # segundos entre leituras de uma conversa aberta
 MAX_ARQUIVO = 50 * 1024 * 1024  # o mesmo limite que a janela mostra
+CACHE_CONVERSAS = 20            # conversas fechadas que o chat guarda na memória (as abertas ficam sempre)
+CACHE_IMAGENS = 60_000_000      # imagens guardadas na memória, em bytes (a grande do "Ampliar" chega a 3 MB)
 
 _ROT_MEN = re.compile(r"<@([UW][A-Z0-9]+)(?:\|([^>]*))?>")
 _ROT_CH = re.compile(r"<#[CG][A-Z0-9]+(?:\|([^>]*))?>")
@@ -49,14 +51,34 @@ def pasta_downloads() -> str:
     return sistema.pasta_downloads()
 
 
-def nome_livre(pasta: str, nome: str) -> str:
-    nome = os.path.basename(nome or "").strip() or "arquivo"
+# no nome escolhido por quem mandou: sem caracteres de controle nem os que invertem o texto (um "…fdp.exe" que
+# aparece como "…exe.pdf"), para o aviso e a pasta mostrarem a extensão de verdade
+_NOME_INVISIVEL = re.compile(r"[\x00-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+# no Windows: caracteres que o sistema não aceita no nome (o ":" ainda gravaria num fluxo escondido do arquivo)
+_NOME_WINDOWS = re.compile(r'[<>:"/\\|?*]')
+_RESERVADO_WINDOWS = re.compile(r"(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?", re.I)
+
+
+def nome_livre(pasta: str, nome: str, windows: Optional[bool] = None) -> str:
+    nome = _NOME_INVISIVEL.sub("", os.path.basename(nome or "")).strip() or "arquivo"
+    if sistema.WINDOWS if windows is None else windows:
+        nome = _NOME_WINDOWS.sub("_", nome.replace("\\", "/").rsplit("/", 1)[-1]).rstrip(". ") or "arquivo"
+        if _RESERVADO_WINDOWS.fullmatch(nome):
+            nome = "_" + nome
     base, ext = os.path.splitext(nome)
     alvo, i = os.path.join(pasta, nome), 1
     while os.path.exists(alvo):
         alvo = os.path.join(pasta, f"{base} ({i}){ext}")
         i += 1
     return alvo
+
+
+INCERTO = "O Slack demorou para responder. Confira a conversa antes de enviar de novo."
+
+
+def talvez_enviou(e: Exception) -> bool:
+    """O tempo acabou depois de o pedido sair: a página pode ter mandado mesmo assim (não é "não foi")."""
+    return str(e).startswith("timeout em")
 
 
 def chave_chat(channel: str, thread_ts: Optional[str] = None) -> str:
@@ -83,18 +105,21 @@ class ChatMixin:
         self._abertos: set = set()            # {(channel, thread_ts|None)} abertos na janela agora
         self._chat_cache: dict = {}           # (ch, th) -> {"msgs": [...], "assin": str}
         self._thumbs: dict = {}               # id do arquivo -> data URL (None = não deu)
+        self._thumb_falhou: dict = {}         # id -> quando falhou por rede (pede de novo depois de 1 min)
+        self._chat_parado = False             # janela escondida: as conversas abertas não são relidas
         self._thumb_fila: list = []
         self._thumb_ev = threading.Event()
         self._usuarios: Optional[list] = None
         self._usuarios_t = 0.0
         self._emojis: Optional[dict] = None
+        self._emojis_t = 0.0
         self._resumos: dict = {}
         threading.Thread(target=self._laco_chat, daemon=True).start()
         threading.Thread(target=self._laco_thumbs, daemon=True).start()
 
     # ---- conexão ----------------------------------------------------------------
     def _slack(self) -> bool:
-        if self.cdp and self.cdp._alive and self._me:
+        if self.cdp and self.cdp._alive and self._me.get("hasToken"):
             return True
         return self._garantir_agente()
 
@@ -105,6 +130,23 @@ class ChatMixin:
 
     def chat_vivo(self, abertos: list):
         self._abertos = {(a.get("channel"), a.get("thread_ts") or None) for a in abertos or [] if a.get("channel")}
+
+    def chat_visivel(self, visivel: bool):
+        """A janela foi para a bandeja (ou voltou). Escondida, o chat não lê o Slack a cada 6 s;
+        ao voltar, relê o que está aberto uma vez, na hora."""
+        parado = not visivel
+        if parado == getattr(self, "_chat_parado", False):
+            return
+        self._chat_parado = parado
+        if visivel and self._abertos:
+            threading.Thread(target=self._reler_abertos, daemon=True).start()
+
+    def _reler_abertos(self):
+        for ch, th in list(self._abertos):
+            try:
+                self._ler_chat(ch, th, limite=30, leve=True)
+            except Exception:
+                pass
 
     def chat_antigas(self, ch: str, th: Optional[str], antes: str):
         self._ler_chat(ch, th, limite=50, antes=antes, forcar=True)
@@ -125,9 +167,15 @@ class ChatMixin:
             return r
         msgs = r.get("mensagens") or []
         if not antes:
-            assin = hashlib.md5(json.dumps(msgs[-30:], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-            velho = self._chat_cache.get((ch, th or None))
+            assin = hashlib.md5(json.dumps(msgs[-30:], sort_keys=True, ensure_ascii=False)
+                                .encode("utf-8", "backslashreplace")).hexdigest()
+            # a usada agora vai para o fim; ficam as abertas na janela e as 20 usadas por último
+            # (o Fio aberto a semana inteira não guarda toda thread que já abriu)
+            velho = self._chat_cache.pop((ch, th or None), None)
             self._chat_cache[(ch, th or None)] = {"msgs": msgs, "assin": assin}
+            abertos = self._abertos
+            for chave in [x for x in list(self._chat_cache) if x not in abertos][:-CACHE_CONVERSAS]:
+                self._chat_cache.pop(chave, None)
             if velho and velho["assin"] == assin and not forcar:
                 return r   # nada mudou: não incomoda a janela
         r["antes"] = antes
@@ -138,11 +186,8 @@ class ChatMixin:
     def _laco_chat(self):
         while not self._stop.is_set():
             time.sleep(VIVO_A_CADA)
-            for ch, th in list(self._abertos):
-                try:
-                    self._ler_chat(ch, th, limite=30, leve=True)
-                except Exception:
-                    pass
+            if not getattr(self, "_chat_parado", False):
+                self._reler_abertos()
 
     # ---- imagens --------------------------------------------------------------------
     def pedir_imagens(self, itens: list):
@@ -155,7 +200,7 @@ class ChatMixin:
             if fid in self._thumbs:
                 if self._thumbs[fid]:
                     prontos[fid] = self._thumbs[fid]
-            elif (fid, url) not in self._thumb_fila:
+            elif (fid, url) not in self._thumb_fila and time.time() - self._thumb_falhou.get(fid, 0) > 60:
                 self._thumb_fila.append((fid, url))
         if prontos:
             self.emit("__imagens", prontos)
@@ -175,28 +220,41 @@ class ChatMixin:
                     r = self._call(f"window.__FIO.imagem({json.dumps(url)}, 3000000)", timeout=30) or {}
                 except Exception:
                     r = {}
-                self._thumbs[fid] = r.get("dataUrl") if r.get("ok") else None
+                erro = str(r.get("error") or "")
                 if r.get("ok"):
-                    lote[fid] = r["dataUrl"]
+                    self._thumbs[fid] = lote[fid] = r["dataUrl"]
+                elif erro == "grande" or re.fullmatch(r"http 4(?!29)\d\d", erro):
+                    self._thumbs[fid] = None      # não vai dar nunca
+                else:
+                    self._thumb_falhou[fid] = time.time()   # rede, Slack fora: a janela pede de novo depois
                 if len(lote) >= 4:
                     self.emit("__imagens", lote)
                     lote = {}
             if lote:
                 self.emit("__imagens", lote)
-            if len(self._thumbs) > 400:
-                for k in list(self._thumbs)[:120]:
-                    self._thumbs.pop(k, None)
+            # até 400 imagens e uns 60 MB: as mais antigas saem primeiro
+            total = sum(len(v or "") for v in list(self._thumbs.values()))
+            if len(self._thumbs) > 400 or total > CACHE_IMAGENS:
+                for k in list(self._thumbs):
+                    if len(self._thumbs) <= 280 and total <= CACHE_IMAGENS * 0.7:
+                        break
+                    total -= len(self._thumbs.pop(k, None) or "")
+            if len(self._thumb_falhou) > 400:
+                self._thumb_falhou.clear()
 
     # ---- escrever: pessoas para @menção e emojis do espaço ----------------------------
     def dados_escrita(self):
         if not self._slack():
+            # a janela espera uma resposta para poder pedir de novo quando o Slack voltar
+            self.emit("__escrita", {"ok": False})
             return
         try:
             if self._usuarios is None or time.time() - self._usuarios_t > 3600:
                 r = self._call("window.__FIO.usuarios()", timeout=120) or {}
                 if r.get("ok"):
                     self._usuarios, self._usuarios_t = r["usuarios"], time.time()
-            if self._emojis is None:
+            # o Fio fica aberto por dias: emojis criados no espaço depois entram na próxima leitura
+            if self._emojis is None or time.time() - self._emojis_t > 6 * 3600:
                 r = self._call("window.__FIO.emojis()", timeout=60) or {}
                 if r.get("ok"):
                     bruto = r.get("emoji") or {}
@@ -206,7 +264,7 @@ class ChatMixin:
                         while isinstance(alvo, str) and alvo.startswith("alias:") and n < 5:
                             alvo = bruto.get(alvo[6:], alvo); n += 1
                         final[nome] = alvo
-                    self._emojis = final
+                    self._emojis, self._emojis_t = final, time.time()
         except Exception:
             pass
         self.emit("__escrita", {"usuarios": self._usuarios or [], "emojis": self._emojis or {}})
@@ -215,6 +273,7 @@ class ChatMixin:
     def enviar_chat(self, ch: str, th: Optional[str], texto: str, arquivos: list, revisao=None) -> dict:
         texto = (texto or "").strip()
         k = chave_chat(ch, th)
+        postando = False   # o pedido que publica a mensagem já saiu
         try:
             if not texto and not arquivos:
                 return {"ok": False, "error": "nada para mandar"}
@@ -222,6 +281,7 @@ class ChatMixin:
                 return {"ok": False, "error": "o Slack não está conectado"}
             self._marcar(k, "enviando")
             if not arquivos:
+                postando = True
                 r = self._call(f"window.__FIO.post({json.dumps(ch)}, {json.dumps(texto)}, {json.dumps(th)})") or {}
             else:
                 ids = []
@@ -232,6 +292,7 @@ class ChatMixin:
                     if not self._subir(up["url"], up["id"], a):
                         return {"ok": False, "error": f"não consegui subir {a['nome']}"}
                     ids.append({"id": up["id"], "title": a["nome"]})
+                postando = True
                 r = self._call(f"window.__FIO.upConcluir({json.dumps(ids)}, {json.dumps(ch)}, {json.dumps(th)}, "
                                f"{json.dumps(texto)})", timeout=90) or {}
             if r.get("ok"):
@@ -242,9 +303,12 @@ class ChatMixin:
                     r["aviso_local"] = "Mensagem enviada. Não consegui atualizar os rascunhos deste computador."
                 threading.Thread(target=self._reler_depois, args=(ch, th), daemon=True).start()
             else:
-                self.store.evento(f"O Slack recusou a mensagem: {r.get('error')}")
+                self.store.evento("O Slack não aceitou a mensagem")   # o motivo, traduzido, vai no aviso da janela
             return r
         except Exception as e:
+            if postando and talvez_enviou(e):
+                threading.Thread(target=self._reler_depois, args=(ch, th), daemon=True).start()
+                return {"ok": False, "incerto": True, "error": INCERTO}
             return {"ok": False, "error": str(e)[:160]}
         finally:
             self._marcar(k, None)
@@ -292,16 +356,25 @@ class ChatMixin:
         k = chave_chat(ch, th)
         self.store.set_rascunho_item(k, None, se_revisao=revisao)
         p = self.store.data.get("pendencias") or {}
+        mudou = {"ch": ch, "root": th, "L": None}
         for x in list(p.get("voce") or []):
             if _pedido_do_destino(x, ch, th):
                 self.store.tirar_pendencia(x["key"], self._titulo_item(x))
                 self.store.evento(f"Você respondeu {self._titulo_item(x)}")
+                if x.get("tipo") == "mencao" and not th and x.get("root"):
+                    mudou.update(root=x["root"], L=float(x["root"]))   # menção solta respondida no canal
                 break
         else:
             nome = next((r.get("label") for r in self.store.data.get("recentes") or [] if r.get("id") == ch), None)
             self.store.evento(f"Você mandou uma mensagem em {nome or 'uma conversa'}")
-        self.pedir_pendencias()
+        self._pendencia_mudou(mudou)
         self.on_change()
+
+    def _pendencia_mudou(self, e: dict):
+        """Você respondeu ou reagiu por aqui: a próxima varredura de pendências relê a conversa em vez de usar
+        o que guardou dela (que ainda diz que esperam você). Entra no começo da varredura, na thread dela."""
+        self.__dict__.setdefault("_pend_mudadas", []).append(e)
+        self.pedir_pendencias()
 
     # ---- reagir, editar, apagar, marcar como lida ---------------------------------------
     def _acao_msg(self, expr: str, ch: str, th: Optional[str]) -> dict:
@@ -316,8 +389,11 @@ class ChatMixin:
         return r
 
     def reagir(self, ch, ts, nome, tirar, th=None) -> dict:
-        return self._acao_msg(f"window.__FIO.reagir({json.dumps(ch)}, {json.dumps(ts)}, {json.dumps(nome)}, "
-                              f"{json.dumps(bool(tirar))})", ch, th)
+        r = self._acao_msg(f"window.__FIO.reagir({json.dumps(ch)}, {json.dumps(ts)}, {json.dumps(nome)}, "
+                           f"{json.dumps(bool(tirar))})", ch, th)
+        if r.get("ok"):
+            self._pendencia_mudou({"ch": ch, "root": th or ts, "L": None})   # reagir conta como resposta
+        return r
 
     def editar_msg(self, ch, ts, texto, th=None) -> dict:
         return self._acao_msg(f"window.__FIO.editar({json.dumps(ch)}, {json.dumps(ts)}, {json.dumps(texto)})", ch, th)
@@ -362,7 +438,8 @@ class ChatMixin:
                     if c.get("eof"):
                         break
             self.cdp.call("IO.close", {"handle": res["stream"]})
-            os.replace(parcial, alvo)
+            sistema.trocar_arquivo(parcial, alvo)
+            sistema.marcar_da_internet(alvo)   # no Windows, o aviso de arquivo da internet ao abrir
             return {"ok": True, "caminho": alvo, "nome": os.path.basename(alvo)}
         except Exception as e:
             try:
@@ -425,7 +502,7 @@ class ChatMixin:
                 if not self.store.set_rascunho_item(k, r["texto"], do_claude=True, se_revisao=revisao):
                     self.store.evento("Mantive sua edição mais recente no rascunho.")
             else:
-                self.store.evento("O Claude não conseguiu escrever: " + (r.get("_erro") or "?")[:100])
+                self.store.evento("O Claude não conseguiu escrever: " + claude.explicar(r.get("_erro") or ""))
         finally:
             self._marcar(k, None)
 
@@ -437,7 +514,11 @@ class ChatMixin:
             r = claude.perguntar(self._nome(), self._rotulo_chat(ch, th), msgs, None, [],
                                  "Resuma esta conversa em poucos tópicos curtos: o que foi decidido, o que está "
                                  "pendente e o que esperam de mim (se esperam algo).")
-            self._resumos[k] = {"texto": r.get("texto") or "", "erro": r.get("_erro"), "t": time.time()}
+            erro = r.get("_erro") and "Não consegui resumir agora: " + claude.explicar(r["_erro"]) + "."
+            self._resumos.pop(k, None)
+            self._resumos[k] = {"texto": r.get("texto") or "", "erro": erro, "t": time.time()}
+            for velho in list(self._resumos)[:-CACHE_CONVERSAS]:   # só os últimos ficam na memória
+                self._resumos.pop(velho, None)
             self.emit("__resumo", {"chave": k, **self._resumos[k]})
         finally:
             self._marcar(k, None)
