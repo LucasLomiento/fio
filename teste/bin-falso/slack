@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Um app do Slack de mentira para os testes: grava os argumentos e não abre o Slack de verdade.
+Os scripts de teste apontam FIO_SLACK_BIN para ele (o bin/fio-slack, chamado por "Abrir no Slack" e pelos
+links slack://, roda o que estiver ali).
+
+FAKE_BIN_LOG=/arquivo.jsonl   uma linha JSON por chamada: {cmd, args}
+"""
+import json
+import os
+import sys
+
+if os.environ.get("FAKE_BIN_LOG"):
+    with open(os.environ["FAKE_BIN_LOG"], "a", encoding="utf-8") as f:
+        f.write(json.dumps({"cmd": "slack", "args": sys.argv[1:]}, ensure_ascii=False) + "\n")

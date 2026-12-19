@@ -18,9 +18,13 @@ TELA="${TELA:-:149}"
 APPID="${APPID:-io.writechoice.fio.print}"
 
 app_env(){
-  export PATH="$AQUI/teste/claude-falso:$PATH" FIO_SEM_AVISO=1 FIO_SEM_BANDEJA=1 FIO_AGENDA_FALSA=1 FIO_SLACK_PORT=$PORT FIO_CADENCIA=6 \
+  # lembrete e app do Slack de mentira (teste/bin-falso): "Lembrar" e "Abrir no Slack" só ficam em $F/bin-falso.log
+  mkdir -p "$F/slack-perfil"
+  export PATH="$AQUI/teste/bin-falso:$AQUI/teste/claude-falso:$PATH" FIO_SEM_AVISO=1 FIO_SEM_BANDEJA=1 FIO_AGENDA_FALSA=1 FIO_SLACK_PORT=$PORT FIO_CADENCIA=6 \
     XDG_DATA_HOME="$F/data" FIO_APP_ID="$APPID" FIO_SIZE="${TAMANHO:-1440x900}" \
-    GDK_BACKEND=x11 DISPLAY=$TELA FIO_DOWNLOADS="$F/downloads"
+    GDK_BACKEND=x11 DISPLAY=$TELA FIO_DOWNLOADS="$F/downloads" \
+    FAKE_BIN_LOG="$F/bin-falso.log" FIO_SLACK_BIN="$AQUI/teste/bin-falso/slack" FIO_SLACK_PERFIL="$F/slack-perfil" \
+    XDG_STATE_HOME="$F/state" FIO_MOLDURA=0   # sem moldura: o print não muda com o desktop de quem roda
   unset WAYLAND_DISPLAY
 }
 
@@ -35,8 +39,9 @@ preparar)
   python3 - "$PORT" <<'PY'
 import sys; sys.path.insert(0,".")
 from fio.cdp import CDP
+from fio.bridge import carregar_agente   # a mesma versão que a ponte põe: ela não troca o agente (e a fila) depois
 ws=CDP.pick_slack(int(sys.argv[1])); c=CDP(ws); c.connect(); c.call("Runtime.enable")
-c.evaluate(open("fio/pagejs/agent.js").read(), await_promise=False)
+c.evaluate(carregar_agente()[0], await_promise=False)
 c.evaluate("window.__FIO._enqueue('C0AURO1',null,'teste')")
 c.evaluate("""for (const [ch, txt] of [['C0SALES','fase 8'],['D0ANA01','orçamento do GitBook']])
   [...document.querySelectorAll('[data-msg-channel-id='+ch+']')].find(e=>e.textContent.includes(txt))

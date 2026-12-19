@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import os
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -18,6 +19,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fio import atualizacao, atualizacao_linux, releases, sistema  # noqa: E402
 from fio.nucleo import Nucleo  # noqa: E402
+
+POPEN, ABRE_AQUI = subprocess.Popen, atualizacao_linux._abre_aqui
+
+
+def abre_de_verdade(nova):
+    # A conferência da versão nova roda um Python de verdade, só com o pacote de teste.
+    with patch("subprocess.Popen", POPEN):
+        ABRE_AQUI(nova)
 
 
 def manifesto(conteudo=b"exemplo"):
@@ -58,6 +67,7 @@ class Teste(unittest.TestCase):
         self.iniciar(patch.object(sistema, "WINDOWS", False))
         self.iniciar(patch.object(atualizacao, "atual", return_value=(1, 9, 9)))
         self.iniciar(patch("subprocess.Popen", side_effect=AssertionError("processo real")))
+        self.iniciar(patch.object(atualizacao_linux, "_abre_aqui", side_effect=abre_de_verdade))
         self.meta = manifesto()
         self.dados_arquivo = b"exemplo"
         self.abrir = self.iniciar(patch.object(releases, "_abrir", side_effect=self.servidor))
@@ -200,6 +210,58 @@ class Teste(unittest.TestCase):
                 releases.instalar(releases.procurar(), Mock())
             self.assertFalse(atualizacao_linux.destino().exists())
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "instalação do Linux")
+    def test_versao_que_nao_abre_aqui_nao_troca_a_pasta(self):
+        # A sintaxe passa, mas falta um módulo: depois da troca, a pessoa ficaria sem Fio.
+        app = atualizacao_linux.destino()
+        (app / "bin").mkdir(parents=True)
+        (app / "VERSAO").write_text("1.9.9")
+        (app / "bin/fio").write_bytes(b"anterior")
+        self.dados_arquivo = empacotar(principal=b"import modulo_que_nao_existe\n")
+        self.meta = manifesto(self.dados_arquivo)
+        with self.assertRaisesRegex(releases.Erro, "não abre neste computador"):
+            releases.instalar(releases.procurar(), Mock())
+        self.assertEqual((app / "bin/fio").read_bytes(), b"anterior")
+        self.assertEqual(list(app.parent.iterdir()), [app])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "instalação do Linux")
+    def test_copia_sem_versao_se_atualiza_pela_versao_do_codigo(self):
+        # O ZIP do GitHub instalado pelo instalar.sh não traz o VERSAO.
+        app = atualizacao_linux.destino()
+        (app / "bin").mkdir(parents=True)
+        (app / "fio").mkdir()
+        (app / "bin/fio").write_bytes(b"anterior")
+        self.iniciar(patch.object(sistema, "AQUI", str(app)))
+        self.dados_arquivo = empacotar()
+        self.meta = manifesto(self.dados_arquivo)
+        (app / "fio/__init__.py").write_text('__version__ = "2.0.0"\n')
+        with self.assertRaisesRegex(releases.Erro, "mais recente"):
+            releases.instalar(releases.procurar(), Mock())
+        (app / "fio/__init__.py").write_text('__version__ = "1.9.9"\n')
+        self.assertEqual(releases.instalar(releases.procurar(), Mock()), str(app / "bin/fio"))
+        self.assertEqual((app / "VERSAO").read_text(), "1.10.0")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "instalação do Linux")
+    def test_atalhos_com_aspas_e_o_slack_do_clone_vao_para_a_copia(self):
+        # O instalar.sh grava o Exec entre aspas; o Slack do menu e os links slack:// apontavam para o clone.
+        clone = self.home / "meu clone"
+        self.iniciar(patch.object(sistema, "AQUI", str(clone)))
+        (clone / ".git").mkdir(parents=True)
+        apps = self.dados / "applications"
+        apps.mkdir(parents=True)
+        menu, slack, outro = apps / "fio.desktop", apps / "slack.desktop", apps / "com.slack.Slack.desktop"
+        menu.write_text(f'[Desktop Entry]\nExec="{clone}/bin/fio"\n')
+        slack.write_text(f'[Desktop Entry]\nExec="{clone}/bin/fio-slack" %U\nMimeType=x-scheme-handler/slack;\n')
+        outro.write_text("[Desktop Entry]\nExec=/usr/bin/flatpak run com.slack.Slack %U\n")
+        self.dados_arquivo = empacotar()
+        self.meta = manifesto(self.dados_arquivo)
+        app = atualizacao_linux.destino()
+        releases.instalar(releases.procurar(), Mock())
+        self.assertEqual(menu.read_text(), f'[Desktop Entry]\nExec="{app}/bin/fio"\n')
+        self.assertEqual(slack.read_text(),
+                         f'[Desktop Entry]\nExec="{app}/bin/fio-slack" %U\nMimeType=x-scheme-handler/slack;\n')
+        self.assertEqual(outro.read_text(), "[Desktop Entry]\nExec=/usr/bin/flatpak run com.slack.Slack %U\n")
+
     def nucleo(self):
         app = Nucleo()
         with patch("fio.nucleo.Store"), patch("fio.nucleo.tema_mod.carregar"):
@@ -228,6 +290,10 @@ class Teste(unittest.TestCase):
         enviar("depois", numero)
         self.assertTrue(app._atualizacao_publica()["depois"])
         enviar("procurar", None)
+        # a mesma versão e o mesmo pacote (a busca de 30 em 30 min): o diálogo aberto continua valendo
+        self.assertEqual(app._atualizacao_publica()["oferta"], numero)
+        self.meta = manifesto(b"outro pacote")   # o pacote mudou: a confirmação antiga não vale mais
+        enviar("procurar", None)
         self.assertTrue(app._atualizacao_publica()["depois"])
         with patch.object(releases, "instalar", return_value="/fio/novo") as instalar:
             enviar("instalar", None)
@@ -240,7 +306,7 @@ class Teste(unittest.TestCase):
             self.assertTrue(terminou.wait(timeout=3))
             instalar.assert_called_once()
             self.assertEqual(app._reiniciar, "/fio/novo")
-            self.assertEqual(self.abrir.call_count, 2)
+            self.assertEqual(self.abrir.call_count, 3)
 
     def test_busca_na_pasta_e_retorno_ao_github(self):
         sistema.WINDOWS = True

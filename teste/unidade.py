@@ -78,7 +78,8 @@ def aplicar(cad, delta, mp=None, feitos=None, zero=False):
 
 
 def quando(ts):
-    return dt.datetime.fromtimestamp(float(ts)).strftime("%d/%m %H:%M")
+    d = dt.datetime.fromtimestamp(float(ts))
+    return ("seg", "ter", "qua", "qui", "sex", "sáb", "dom")[d.weekday()] + d.strftime(" %d/%m/%Y %H:%M")
 
 
 def data(ts):
@@ -113,11 +114,13 @@ def numerar_formato_da_linha():
 def numerar_corta_texto_longo():
     longo = msg(1, texto="x" * (C.MAX_TEXTO + 500))
     exato = msg(2, texto="y" * C.MAX_TEXTO)
-    _, tn, mp = C.numerar([], [longo, exato])
-    l1, l2 = tn.splitlines()
+    # já lida (contexto): corta em MAX_TEXTO; nova: vai inteira até MAX_NOVA
+    tc, tn, mp = C.numerar([longo], [exato, longo])
+    l1, (l2, l3) = tc, tn.splitlines()
     certo(l1.endswith(": " + "x" * C.MAX_TEXTO + " …(cortado)"), f"corta em MAX_TEXTO ({C.MAX_TEXTO}): {l1[-40:]!r}")
     certo("x" * (C.MAX_TEXTO + 1) not in l1, "não passa de MAX_TEXTO")
     certo(l2.endswith("y" * C.MAX_TEXTO) and "cortado" not in l2, "texto do tamanho exato não é cortado")
+    certo(l3.endswith("x" * (C.MAX_TEXTO + 500)) and "cortado" not in l3, "a nova longa vai inteira")
     igual(len(mp[1]["text"]), C.MAX_TEXTO + 500, "a mensagem original fica inteira no mapa")
 
 
@@ -202,7 +205,8 @@ def texto_mostra_so_as_ultimas_feitas():
 # ---------------------------------------------------------------------------
 @teste
 def aplicar_ids_em_sequencia_e_origem_da_mensagem():
-    m1, m2 = msg(1, "Ana Prado", "a migração trava na sexta"), msg(2, "Rui Campos", "consegue revisar?", thread="1.0")
+    m1 = msg(1, "Ana Prado", "a migração trava na sexta")
+    m2 = msg(2, "Rui Campos", "consegue revisar?", thread="1.0", user="U0RUI01")
     mp = mapa(m1, m2)
     cad = C.novo()
     res = aplicar(cad, {"tarefas_novas": [
@@ -215,7 +219,7 @@ def aplicar_ids_em_sequencia_e_origem_da_mensagem():
     igual(cad["prox"], 4, "prox")
     igual([t["id"] for t in res["novas"]], [1, 2, 3], "res['novas']")
     t1, t2, t3 = cad["tarefas"]
-    igual(t1["origem"], {"ts": m2["ts"], "de": "Rui Campos", "texto": "consegue revisar?",
+    igual(t1["origem"], {"ts": m2["ts"], "de": "Rui Campos", "uid": "U0RUI01", "texto": "consegue revisar?",
                          "permalink": m2["permalink"], "thread_ts": "1.0"}, "origem")
     igual(t1["criada"], float(m2["ts"]), "criada = hora da mensagem")
     igual((t1["status"], t1["prazo"], t1["bloqueante"], t1["para"]), ("aberta", "2026-12-12T17:00", True, "Rui Campos"))
@@ -261,7 +265,7 @@ def aplicar_concluir_exige_mensagem_valida_e_tarefa_aberta():
         igual((t["status"], res["concluidas"]), ("aberta", []), f"concluir com {x}")
     res = aplicar(cad, {"tarefas_concluidas": [{"id": 1, "msg": 2}]}, mp)
     igual((t["status"], t["feita_em"], [x["id"] for x in res["concluidas"]]), ("feita", AGORA, [1]))
-    igual(t["prova"], {"ts": m2["ts"], "de": "Bia Nunes", "texto": "subi o hotfix, pode testar",
+    igual(t["prova"], {"ts": m2["ts"], "de": "Bia Nunes", "uid": None, "texto": "subi o hotfix, pode testar",
                        "permalink": m2["permalink"], "thread_ts": None}, "prova")
     res = aplicar(cad, {"tarefas_concluidas": [{"id": 1, "msg": 3}]}, mp)
     igual((res["concluidas"], t["prova"]["ts"]), ([], m2["ts"]), "já feita: não conclui de novo")
@@ -1326,6 +1330,2466 @@ def claude_do_npm_roda_o_programa_e_nao_o_cmd():
     os.makedirs(os.path.dirname(exe))
     open(exe, "wb").close()
     igual(S._alvo_do_cmd(os.path.join(d, "claude.cmd")), [exe])
+
+
+@teste
+def resolvida_guarda_o_lembrete_para_desfazer():
+    # o Desfazer do "Fechar o dia" devolve o "Lembrar se ninguém responder" que o item tinha
+    from fio.store import Store
+    with _estado_local():
+        s = Store()
+        lemb = {"channel": "C1", "ts": "1783509000.123456", "ate": AGORA + 3600, "texto": "Pode revisar?", "outro": "x"}
+        s.dispensar("ok:ao:C1:1", titulo="Esperando Ana", lembrete=lemb)
+        s.dispensar("ok:ao:C1:2", titulo="Sem conversa", lembrete={"texto": "solto"})
+        r = {x["key"]: x for x in Store().snapshot()["dia"]["resolvidas"]}
+        igual(r["ok:ao:C1:1"]["lembrete"], {k: lemb[k] for k in ("channel", "ts", "ate", "texto")})
+        certo("lembrete" not in r["ok:ao:C1:2"], "lembrete sem conversa não é guardado")
+        s.dispensar("ok:ao:C1:1", desfazer=True)
+        igual([x["key"] for x in Store().snapshot()["dia"]["resolvidas"]], ["ok:ao:C1:2"])
+
+
+@teste
+def escrita_responde_mesmo_com_o_slack_fora():
+    # sem resposta, a @menção ficava em "Carregando as pessoas do Slack…" até reiniciar o Fio
+    from fio.bridge import Bridge
+    b = Bridge.__new__(Bridge)
+    b._slack = lambda: False
+    saiu = []
+    b.emit = lambda nome, dados: saiu.append((nome, dados))
+    b.dados_escrita()
+    igual(saiu, [("__escrita", {"ok": False})])
+    # a releitura de hora em hora falhou no Slack: a lista boa continua, e a próxima tenta de novo
+    import time
+    t0, chamou = time.time() - 4000, []
+    b._slack = lambda: True
+    b._usuarios, b._usuarios_t, b._emojis, b._emojis_t = [{"id": "U0ANA01", "nome": "Ana Prado"}], t0, {}, 9e12
+    b._call = lambda expr, timeout=25: chamou.append(expr) or {"ok": False, "error": "fatal_error"}
+    saiu.clear()
+    b.dados_escrita()
+    igual((chamou, saiu[0][1]["usuarios"], b._usuarios_t),
+          (["window.__FIO.usuarios()"], [{"id": "U0ANA01", "nome": "Ana Prado"}], t0))
+
+
+@teste
+def enviar_chat_grava_os_anexos_fora_da_thread_da_janela():
+    # decodificar até 10 arquivos de 50 MB na thread da janela travava o Fio inteiro
+    import base64
+    from tempfile import TemporaryDirectory
+    from unittest.mock import Mock, patch
+    from fio import nucleo as N
+    n = N.Nucleo.__new__(N.Nucleo)
+    n.bridge = Mock()
+    n.bridge.enviar_chat.return_value = {"ok": True}
+    respostas, fila = [], []
+    n._na_ui = lambda fn, *a: respostas.append(a[0])
+    with TemporaryDirectory() as d, patch.object(N, "PASTA_ENVIO", d), patch.object(N, "_bg", lambda fn, *a: fila.append(fn)):
+        n._enviar_chat({"pedido": "p1", "channel": "C1", "texto": "oi",
+                        "arquivos": [{"nome": "a.txt", "mime": "text/plain", "b64": base64.b64encode(b"conteudo").decode()}]})
+        igual((os.listdir(d), n.bridge.enviar_chat.call_count, len(fila)), ([], 0, 1), "nada gravado antes da thread de fundo")
+        fila[0]()
+        arquivos = n.bridge.enviar_chat.call_args[0][3]
+        with open(arquivos[0]["caminho"], "rb") as f:
+            igual((len(arquivos), arquivos[0]["nome"], arquivos[0]["tamanho"], f.read()), (1, "a.txt", 8, b"conteudo"))
+        igual(respostas, [{"acao": "enviar_chat", "pedido": "p1", "ok": True}])
+
+
+@teste
+def tema_zed_destaque_legivel_e_trocas_do_settings():
+    # no tema Zed, um destaque apagado no fundo da seleção vira a cor do texto;
+    # as cores de theme_overrides no settings.json valem por cima do tema
+    import json
+    import tempfile
+    from unittest.mock import patch
+    from fio import tema
+    estilo = {"background": "#000000ff", "text": "#ffffffff", "text.muted": "#7b7b7bff", "element.selected": "#383838ff"}
+    with tempfile.TemporaryDirectory(prefix="fio-tema-") as d, patch.object(tema, "ZED", d):
+        os.makedirs(os.path.join(d, "themes"))
+        with open(os.path.join(d, "settings.json"), "w", encoding="utf-8") as f:
+            f.write('{"theme": "Cinza", // tema do editor\n "theme_overrides": {"Cinza": {"text.muted": "#a5a0b6"}}}')
+
+        def destaque(cor):
+            with open(os.path.join(d, "themes", "cinza.json"), "w", encoding="utf-8") as f:
+                json.dump({"themes": [{"name": "Cinza", "style": dict(estilo, **{"text.accent": cor})}]}, f)
+            return tema.carregar("zed")
+        t = destaque("#8d8d8dff")
+        igual((t["accent"], t["muted"]), ("#ffffff", "#a5a0b6"))
+        igual(destaque("#dededeff")["accent"], "#dedede", "destaque legível continua")
+        igual(tema.carregar("claro")["accent"], tema.CLARO["accent"], "os temas do Fio não mudam")
+
+
+# ---- sistema: links, arquivos baixados, o claude e a janela (fio/sistema.py) --------------------------------------
+@teste
+def abrir_so_aceita_links_da_web_e_arquivos_que_existem():
+    from unittest.mock import patch
+    from fio import sistema as S
+    d = _pasta_instaladores({"relatorio.pdf": b"pdf"})
+    arquivo = os.path.join(d, "relatorio.pdf")
+    with patch.object(S, "WINDOWS", False), patch("subprocess.Popen") as executar:
+        for alvo in ("", "vscode://abrir?x=1", "file:///etc/passwd", "steam://run/1", "relatorio.pdf",
+                     os.path.join(d, "nao-existe.pdf")):
+            S.abrir(alvo)
+        igual(executar.call_count, 0, "outro esquema, caminho relativo ou que não existe")
+        for alvo in ("https://exemplo.com/a", "mailto:ana@exemplo.com", "slack://channel?id=C1", arquivo):
+            S.abrir(alvo)
+        igual([c.args[0][1] for c in executar.call_args_list],
+              ["https://exemplo.com/a", "mailto:ana@exemplo.com", "slack://channel?id=C1", arquivo])
+
+
+@teste
+def link_da_pagina_so_abre_web_e_o_slack_vai_pelo_slack_do_fio():
+    from unittest.mock import patch
+    from fio import nucleo as N
+    n = N.Nucleo()
+    with patch.object(N.sistema, "WINDOWS", False), patch.object(N.sistema, "abrir") as abrir, \
+            patch.object(N, "_bg", side_effect=lambda fn, *a: fn(*a)), patch("subprocess.Popen") as executar:
+        for url in ("file:///etc/passwd", "/home/ana/Downloads/x.exe", "vscode://x", "javascript:alert(1)", ""):
+            n._abrir(url)
+        igual((abrir.call_count, executar.call_count), (0, 0), "caminho ou outro esquema vindo da página")
+        n._abrir("https://exemplo.com")
+        abrir.assert_called_once_with("https://exemplo.com")
+        n._abrir("slack://user?team=T1&id=U1")
+        igual(executar.call_args.args[0], [N.LANCADOR_SLACK, "slack://user?team=T1&id=U1"])
+        igual(abrir.call_count, 1, "o slack:// não vai pelo tratador do sistema (abriria o Slack normal)")
+
+
+@teste
+def abrir_conversa_no_windows_chama_o_slack_fora_da_thread_da_janela():
+    # o abrir_slack_windows espera a porta do Slack (uns 3 s): na thread da janela, o Fio travava
+    from unittest.mock import Mock, patch
+    from fio import nucleo as N
+    n = N.Nucleo.__new__(N.Nucleo)
+    n.store = Mock(data={"me": {"teamId": "T1"}})
+    fila = []
+    web = "https://aurora.slack.com/archives/C1/p1000001"
+    with patch.object(N.sistema, "WINDOWS", True), patch.object(N, "_bg", lambda fn, *a: fila.append((fn, a))), \
+            patch.object(N.sistema, "abrir_slack_windows", return_value=False) as slack, \
+            patch.object(N.sistema, "abrir") as abrir:
+        n._abrir_conversa("C1", "1.000001", None, web)
+        igual((slack.call_count, abrir.call_count, len(fila)), (0, 0, 1), "nada roda antes da thread de fundo")
+        fn, a = fila[0]
+        fn(*a)
+        igual(slack.call_args.args, (N.PORTA_SLACK, "slack://channel?team=T1&id=C1&message=1.000001"))
+        abrir.assert_called_once_with(web)   # sem o Slack instalado: o link da web
+
+
+@teste
+def arquivo_baixado_que_roda_programa_so_aparece_na_pasta():
+    from unittest.mock import patch
+    from fio import sistema as S
+    with patch.object(S, "WINDOWS", False), patch.object(S, "abrir") as abrir, \
+            patch.object(S, "mostrar_na_pasta") as pasta:
+        for nome in ("proposta.exe", "Proposta.EXE", "atalho.lnk", "x.desktop", "app.jar", "x.exe. ", "script.sh",
+                     "relatorio.msc", "app.appref-ms", "app.flatpak"):
+            S.abrir_baixado("/pasta/Downloads/" + nome)
+        igual((abrir.call_count, pasta.call_count), (0, 10), "programa, script ou atalho")
+        S.abrir_baixado("/pasta/Downloads/proposta.pdf")
+        abrir.assert_called_once_with("/pasta/Downloads/proposta.pdf")
+
+
+@teste
+def nome_do_arquivo_baixado_sem_caracteres_que_invertem_o_texto():
+    from fio.chat import nome_livre
+    d = _pasta_instaladores({})
+    igual(os.path.basename(nome_livre(d, "proposta\u202efdp.exe")), "propostafdp.exe", "o .exe aparece")
+    igual(os.path.basename(nome_livre(d, "../\u200fa\x00b.pdf")), "ab.pdf")
+    igual(os.path.basename(nome_livre(d, "\u2066\u2069")), "arquivo")
+
+
+@teste
+def claude_achado_pelo_shell_de_login_vale_para_todo_uso():
+    import subprocess
+    from unittest.mock import patch
+    from fio import sistema as S
+    d = _pasta_instaladores({"claude": b"#!/bin/sh\n"})
+    exe = os.path.join(d, "claude")
+    os.chmod(exe, 0o755)
+    achou = subprocess.CompletedProcess([], 0, stdout=f"Bem-vindo de volta!\n{exe}\n")
+    alias = subprocess.CompletedProcess([], 0, stdout="alias claude='npx claude'\n")
+    with patch.object(S, "WINDOWS", False), patch.dict(os.environ, {"PATH": "/usr/bin", "FIO_CLAUDE": ""}), \
+            patch.object(S, "_claude_login", None), patch.object(S, "_claude_perguntou", False), \
+            patch.object(S.shutil, "which", return_value=None):
+        with patch("subprocess.run", return_value=alias) as rodar:
+            certo(not S.tem_claude(), "um alias não é o programa")
+            igual(S.claude_cmd(), ["claude"])
+            igual(rodar.call_count, 1, "sem achar, cada leitura não pergunta de novo ao shell")
+            igual(rodar.call_args.kwargs.get("timeout"), 10, "um shell de login travado não prende a conferência")
+        with patch("subprocess.run", return_value=achou):
+            certo(S.tem_claude(), "a conferência das boas-vindas pergunta de novo")
+            igual(S.claude_cmd(), [exe], "a leitura usa o mesmo claude que a conferência achou")
+            certo(d in os.environ["PATH"].split(os.pathsep), "a pasta dele entra no PATH (o node do npm fica ao lado)")
+
+
+@teste
+def claude_no_windows_nao_pergunta_ao_bash():
+    from unittest.mock import patch
+    from fio import sistema as S
+    with patch.object(S, "WINDOWS", True), patch.dict(os.environ, {"FIO_CLAUDE": ""}), \
+            patch.object(S, "_claude_login", None), patch.object(S, "_claude_perguntou", False), \
+            patch.object(S.shutil, "which", return_value=None), patch.object(S.os.path, "isfile", return_value=False), \
+            patch("subprocess.run") as rodar:
+        certo(not S.tem_claude(), "sem claude instalado")
+        igual(S.claude_cmd(), ["claude"])
+        igual(rodar.call_count, 0, "o bash do WSL abriria um console piscando")
+
+
+@teste
+def botao_direito_copia_imagem_e_link_sem_recarregar():
+    import json
+    import subprocess
+    # num processo à parte e sem tela: importar a janela não liga o GTK deste processo
+    script = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+try:
+    from fio.app import FioApp
+    from gi.repository import WebKit
+except Exception as e:
+    print(json.dumps({"pulado": str(e)})); sys.exit()
+M = WebKit.ContextMenuAction
+class Item:
+    def __init__(s, a): s.a = a
+    def is_separator(s): return s.a is None
+    def get_stock_action(s): return s.a
+class Menu:
+    def __init__(s, *acoes): s.itens = [Item(a) for a in acoes]
+    def get_items(s): return list(s.itens)
+    def remove(s, i): s.itens.remove(i)
+    def get_n_items(s): return len(s.itens)
+imagem = Menu(M.OPEN_IMAGE_IN_NEW_WINDOW, M.DOWNLOAD_IMAGE_TO_DISK, M.COPY_IMAGE_TO_CLIPBOARD, None,
+              M.COPY_LINK_TO_CLIPBOARD, M.RELOAD, M.INSPECT_ELEMENT)
+vazio = FioApp._menu(None, None, imagem)
+print(json.dumps([[i.a.value_nick for i in imagem.itens], vazio, FioApp._menu(None, None, Menu(M.GO_BACK, None, M.RELOAD))]))
+"""
+    env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "FIO_DEBUG")}
+    r = subprocess.run([sys.executable, "-c", script, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))],
+                       capture_output=True, text=True, timeout=60, env=env)
+    v = json.loads((r.stdout.strip().splitlines() or ["{}"])[-1] or "{}") if r.returncode == 0 else None
+    certo(v is not None, r.stderr[-400:])
+    if isinstance(v, dict):
+        print(f"        (sem WebKit: pulado; {v.get('pulado', '')[:80]})")
+        return
+    igual(v, [["copy-image-to-clipboard", "copy-link-to-clipboard"], False, True],
+          "copiar imagem e link ficam; abrir, baixar, recarregar e inspecionar saem")
+
+
+@teste
+def slack_de_outra_conta_nao_conta_como_aberto():
+    from unittest.mock import patch
+    from fio import sistema as S
+    with patch.object(S, "WINDOWS", False), patch("subprocess.run") as rodar:
+        rodar.return_value.returncode = 1
+        certo(not S.slack_aberto(), "nenhum Slack desta conta")
+        igual(rodar.call_args.args[0], ["pgrep", "-u", str(os.getuid()), "-x", "slack"])
+
+
+@teste
+def moldura_so_fora_dos_compositores_lado_a_lado():
+    from unittest.mock import patch
+    from fio import sistema as S
+    limpo = dict.fromkeys(("FIO_MOLDURA", "HYPRLAND_INSTANCE_SIGNATURE", "SWAYSOCK", "NIRI_SOCKET",
+                           "XDG_CURRENT_DESKTOP", "XDG_SESSION_DESKTOP", "DESKTOP_SESSION"), "")
+    for amb, esperado in (({"XDG_CURRENT_DESKTOP": "Hyprland"}, False), ({"HYPRLAND_INSTANCE_SIGNATURE": "x"}, False),
+                          ({"XDG_CURRENT_DESKTOP": "sway"}, False), ({"DESKTOP_SESSION": "i3-with-shmlog"}, False),
+                          ({"XDG_CURRENT_DESKTOP": "ubuntu:GNOME"}, True), ({"XDG_CURRENT_DESKTOP": "KDE"}, True),
+                          ({}, True), ({"XDG_CURRENT_DESKTOP": "Hyprland", "FIO_MOLDURA": "1"}, True),
+                          ({"XDG_CURRENT_DESKTOP": "GNOME", "FIO_MOLDURA": "0"}, False)):
+        with patch.dict(os.environ, {**limpo, **amb}):
+            igual(S.moldura(), esperado, str(amb))
+
+
+def _ponte_sem_slack():
+    """Uma ponte que não conecta a nada: os testes trocam os passos do Slack por Mocks."""
+    import threading
+    from fio.store import Store
+    from fio.bridge import Bridge
+    from unittest.mock import Mock
+    b = Bridge.__new__(Bridge)
+    b.store, b.on_change, b._me, b.cdp = Store(), Mock(), {"userId": ME, "userName": "Lucas", "hasToken": True}, None
+    b.store.get_estilo = Mock(return_value={})   # nem lê o estilo.json de verdade
+    b._garantir_agente = Mock(return_value=True)
+    b._call = Mock(return_value=[])
+    b._fila_lock, b._fila, b._ciclos, b._cadencia = threading.Lock(), [], 0, 20.0
+    b._quer_recentes = b._quer_pendencias = b._quer_equipe = True
+    b._equipe_rodando, b._equipe_so, b._equipe_tentou = False, set(), {}
+    b._aprendendo, b._estilo_tentado, b.ocupado, b._lendo, b._depois_ler = False, 0.0, {}, set(), {}
+    b._acompanhar, b._atualizar_recentes = Mock(return_value=False), Mock(return_value=False)
+    b._ver_cobrancas, b._notificar = Mock(return_value=False), Mock()
+    return b
+
+
+@teste
+def ciclo_segue_quando_um_passo_falha():
+    # uma mensagem que a varredura não entende não pode parar os avisos nem mostrar o Slack desconectado
+    import threading
+    from fio import bridge, store
+    from unittest.mock import Mock, patch
+    bridge._LOGADO.clear()
+    with _estado_local(), patch("fio.bridge.calendario.consultar_hoje", return_value=("ok", [])):
+        b = _ponte_sem_slack()
+        b._atualizar_mencoes = Mock(side_effect=ValueError("minute must be in 0..59, not 60"))
+        b._atualizar_pendencias = Mock(side_effect=ValueError("minute must be in 0..59, not 60"))
+        b._lembretes = Mock(return_value=False)
+        # "Slack lido" vem da última resposta boa do Slack, contada na página (ms)
+        b._call = Mock(side_effect=lambda expr, timeout=25: 1765000000000 if "ultimoOk" in expr else [])
+        for _ in range(2):
+            b._ciclo()
+        igual(b._ciclos, 2, "ciclos contados")
+        igual(b._lembretes.call_count, 2, "lembretes em todo ciclo")
+        igual((b._atualizar_mencoes.call_count, b._atualizar_pendencias.call_count), (1, 1), "a cada N ciclos")
+        certo(b.store.data["slack_ok"], "o Slack continua conectado")
+        igual(b.store.data["ultimo_ciclo"], 1765000000.0, "a hora da última leitura boa")
+        with open(os.path.join(store.DATA_DIR, "fio.log"), encoding="utf-8") as f:
+            certo("pendências: ValueError" in f.read(), "o erro fica no fio.log")
+        # o laço: erro com a conexão viva não desliga o Slack na tela; sem conexão, desliga
+        b.ciclo = Mock(side_effect=RuntimeError("quebrou"))
+        b._stop, b._acordar = threading.Event(), Mock()
+        b._acordar.wait.side_effect = lambda t: b._stop.set()
+        b.cdp = Mock(_alive=True)
+        b.rodar()
+        certo(b.store.data["slack_ok"], "conexão viva")
+        b._stop.clear()
+        b.cdp = None
+        b.rodar()
+        certo(not b.store.data["slack_ok"], "conexão perdida")
+
+
+@teste
+def equipe_segue_quando_uma_pessoa_falha():
+    from fio import bridge
+    from unittest.mock import Mock, patch
+    with _estado_local(), patch.object(bridge, "EQUIPE_ESPACO", 0):
+        b = _ponte_sem_slack()
+        b._preparar = lambda msgs: msgs
+        for uid, nome in (("U0BIA01", "Bia Nunes"), ("U0RUI01", "Rui Campos")):
+            b.store.equipe_add(uid, nome)
+        b._call = Mock(return_value={"ok": True, "mensagens": [], "matches": []})
+        vazio = {"promessas": [], "voce": [], "outros": [], "minhas_hoje": 0}
+
+        def varredura(uid, *args, **kw):
+            v = Mock()
+            v.rodar.side_effect = ValueError("minute must be in 0..59") if uid == "U0BIA01" else None
+            v.rodar.return_value = vazio
+            return v
+        with patch.object(bridge.pendencias, "Varredura", side_effect=varredura):
+            certo(b._atualizar_equipe(), "a rodada continua depois da Bia")
+        igual(sorted(b.store.data["equipe_dados"]), ["U0RUI01"])
+        certo(not b._equipe_rodando, "a rodada termina")
+
+
+@teste
+def conexao_que_falha_e_fechada():
+    import json
+    from fio.bridge import Bridge
+    from fio.cdp import CDP, CDPError
+    from unittest.mock import Mock
+    b = Bridge.__new__(Bridge)
+    b._me, velho = {}, Mock(_alive=True)
+    velho.evaluate.side_effect = CDPError("JS: Execution context was destroyed.")
+    b.cdp = velho
+    certo(not b._garantir_agente_(), "sem agente")
+    velho.fechar_quando_livre.assert_called_once()
+    certo(b.cdp is None, "a ponte larga a conexão velha")
+    # resposta que chega depois do tempo limite não fica guardada
+    c = CDP("ws://127.0.0.1:1/teste")
+    c._alive, c._send_frame = True, lambda dados: None
+    try:
+        c.call("Runtime.evaluate", timeout=0.05)
+        raise AssertionError("deveria passar do tempo")
+    except CDPError:
+        pass
+    c._dispatch(json.dumps({"id": 1, "result": {"result": {"value": "x" * 1000}}}))
+    igual((c._pending, c._desistidos), ({}, set()))
+    # um envio no meio termina antes de a conexão velha fechar
+    import threading
+    import time
+    resposta = []
+    envio = threading.Thread(target=lambda: resposta.append(c.call("Runtime.evaluate", timeout=5)))
+    envio.start()
+    for _ in range(100):
+        if c._em_curso:
+            break
+        time.sleep(0.01)
+    c.fechar_quando_livre()
+    certo(c._alive, "espera o envio")
+    c._dispatch(json.dumps({"id": 2, "result": {"ok": True}}))
+    envio.join(5)
+    igual(resposta, [{"ok": True}])
+    certo(not c._alive, "fechou depois do envio")
+    # fechar encerra mesmo a sessão (um DevTools de mentira numa porta qualquer deste computador)
+    import socket
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    c = CDP(f"ws://127.0.0.1:{srv.getsockname()[1]}/devtools/page/1")
+    aceitou = {}
+
+    def devtools():
+        con, _ = srv.accept()
+        con.settimeout(5)
+        while b"\r\n\r\n" not in con.recv(4096):
+            pass
+        con.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+        try:
+            aceitou["fim"] = con.recv(10) == b""
+        except OSError as e:
+            aceitou["fim"] = repr(e)
+        con.close()
+    lado = threading.Thread(target=devtools)
+    lado.start()
+    antes = set(threading.enumerate())
+    c.connect()
+    leitor = [t for t in threading.enumerate() if t not in antes]
+    c.fechar_quando_livre()
+    lado.join(6)
+    srv.close()
+    igual(aceitou.get("fim"), True, "o Slack vê a sessão terminar")
+    for t in leitor:
+        t.join(2)
+    certo(leitor and not any(t.is_alive() for t in leitor), "a thread que lia termina")
+
+
+@teste
+def conexoes_veem_a_porta_do_slack():
+    from fio import nucleo
+    from unittest.mock import Mock, patch
+    n = nucleo.Nucleo()
+    n.store = Mock(data={})
+    with patch.object(nucleo.sistema, "tem_claude", return_value=False), \
+            patch.object(nucleo.sistema, "slack_aberto", return_value=True):
+        with patch.object(nucleo.CDP, "targets", return_value=[{"type": "page"}]):
+            certo(n._checar_()["slack_porta"], "Slack aberto pelo Fio: pedir o login, não reabrir")
+        with patch.object(nucleo.CDP, "targets", side_effect=OSError("recusada")):
+            certo(not n._checar_()["slack_porta"], "porta fechada")
+        import http.client
+        # o Slack caiu no meio da resposta, ou outro programa na porta respondeu algo que não é HTTP
+        for erro in (http.client.IncompleteRead(b"[{"), http.client.BadStatusLine("oi")):
+            with patch.object(nucleo.CDP, "targets", side_effect=erro):
+                certo(not n._checar_()["slack_porta"], type(erro).__name__)
+
+
+@teste
+def nucleo_trata_so_acoes_que_a_janela_manda():
+    import glob
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ui = set()
+    for p in glob.glob(os.path.join(raiz, "ui", "**", "*.js"), recursive=True):
+        with open(p, encoding="utf-8") as f:
+            ui |= set(re.findall(r"action:\s*'([a-z_]+)'", f.read()))
+    with open(os.path.join(raiz, "fio", "nucleo.py"), encoding="utf-8") as f:
+        src = f.read()
+    nucleo = set(re.findall(r'a == "([a-z_]+)"', src))
+    for grupo in re.findall(r"a in \(([^)]*)\)", src):
+        nucleo |= set(re.findall(r'"([a-z_]+)"', grupo))
+    igual(sorted(ui - nucleo), [], "ações da janela sem tratamento")
+    # as duas da atualização são montadas na hora (atualizacao.js)
+    igual(sorted(nucleo - ui - {"atualizacao_instalar", "atualizacao_depois"}), [], "caminhos sem uso no núcleo")
+
+
+@teste
+def pedido_resolvido_ou_adiado_sobrevive_a_releitura():
+    # o Claude reescreve a pergunta a cada leitura: o adiamento é da conversa, e volta com outra menção
+    from fio.store import Store
+    with _estado_local():
+        b = _ponte_sem_slack()
+        m1 = dict(msg(1, texto="@Lucas pode mandar o link do deploy?"), mencionaMe=True)
+        b.store.data["seguidas"]["C1"] = {"channel": "C1", "name": "aurora", "mensagens": [m1],
+                                           "analise": {"pendente_resposta": True, "pergunta": "Bia pediu o link"}}
+        b.store.adiar("pend:C1", dt.datetime.now().timestamp() + 3600, "Link do deploy", ts=m1["ts"])
+        b._lembretes()
+        b.store.data["seguidas"]["C1"]["analise"]["pergunta"] = "Bia ainda espera o link do deploy"
+        b._lembretes()
+        certo("pend:C1" in b.store.data["adiados"], "adiamento continua depois da releitura")
+        m2 = dict(msg(5, texto="@Lucas e o link?"), mencionaMe=True)
+        b.store.data["seguidas"]["C1"]["mensagens"].append(m2)
+        b._lembretes()
+        certo("pend:C1" not in b.store.data["adiados"], "outra menção reabre")
+        # adiamento guardado com a chave antiga (hash do texto do Claude) passa para a nova ao abrir
+        b.store.data["adiados"]["pend:C1:3k2j1x"] = {"ate": AGORA + 3600, "titulo": "Link", "ts": m2["ts"]}
+        b.store.data["adiados"]["pend:C1:1783000000.000100:9z"] = {"ate": AGORA + 3600, "titulo": "Outra"}
+        b.store.save()
+        adiados = Store().data["adiados"]
+        igual(sorted(adiados), ["pend:C1", "pend:C1:1783000000.000100:9z"])
+        igual(adiados["pend:C1"]["ts"], m2["ts"])
+
+
+@teste
+def feitos_que_nao_voltam_saem():
+    import time
+    from fio.store import Store
+    with _estado_local():
+        s = Store()
+        k = s.planejar({"action": "tarefa_salvar", "texto": "Revisar"})
+        s.data["seguidas"]["C1"] = {"channel": "C1", "analise": {"pendente_resposta": True}}
+        s.data["seguidas"]["C2:1783000000.000100"] = {"channel": "C2", "analise": {}}
+        agora = time.time()
+        s.data["feitos"] = {"ok:aw:D1:1.0": agora - 40 * 86400, "ok:aw:D1:2.0": agora, "ok:pend:C1:5.0": agora,
+                            "ok:pend:C2:1783000000.000100:6.0": agora, "pend:C1:abc": agora,
+                            "tar:C1:t1": agora, "tar:C2:1783000000.000100:t2": agora, "tar:C9:t1": agora,
+                            "ag:C9:t3": agora, k: agora, "local:apagada": agora, "pr:C1:10": agora}
+        certo(s.limpar_feitos(), "limpou")
+        igual(sorted(s.data["feitos"]), sorted(["ok:aw:D1:2.0", "ok:pend:C1:5.0", "pend:C1:abc", "tar:C1:t1",
+                                                "tar:C2:1783000000.000100:t2", k, "pr:C1:10"]))
+        s.data["seguidas"]["C1"]["analise"]["pendente_resposta"] = False   # o Claude já não vê o pedido
+        s.save()
+        igual(sorted(Store().data["feitos"]), sorted(["ok:aw:D1:2.0", "tar:C1:t1", "tar:C2:1783000000.000100:t2",
+                                                      k, "pr:C1:10"]))
+        s.parar("C1")   # acompanhar de novo começa outro caderno, com outra tarefa 1
+        certo("tar:C1:t1" not in Store().data["feitos"], "a tarefa 1 da conversa nova não nasce feita")
+
+
+@teste
+def estado_danificado_volta_da_copia_e_fica_guardado():
+    from fio import store
+    from fio.store import Store
+    with _estado_local():
+        s = Store()
+        s.set_config({"modo_lider": True})
+        s.planejar({"action": "tarefa_salvar", "texto": "Revisar"})
+        Store()   # um início bom guarda a cópia
+        with open(store.STATE_FILE, "r+", encoding="utf-8") as f:
+            f.truncate(40)   # queda de energia no meio da gravação
+        s = Store()
+        certo(s.config()["modo_lider"] and len(s.data["pessoais"]) == 1, "voltou da cópia")
+        certo("cópia" in s.data["eventos"][-1]["texto"], "avisa na atividade")
+        guardados = [x for x in os.listdir(store.DATA_DIR) if ".corrompido-" in x]
+        igual(len(guardados), 1, "o arquivo danificado fica guardado")
+        # tipo errado (arquivo editado à mão) não impede o Fio de abrir
+        for texto in ('{"seguidas": null, "feitos": []}', '{"seguidas": {"C1": null, "C2": {"mensagens": null}}}'):
+            with open(store.STATE_FILE, "w", encoding="utf-8") as f:
+                f.write(texto)
+            s = Store()
+            certo(isinstance(s.data["feitos"], dict) and "C1" not in s.data["seguidas"], texto)
+        igual(s.data["seguidas"]["C2"]["mensagens"], [])
+
+
+@teste
+def prazo_mudado_pelo_claude_avisa_de_novo():
+    with _estado_local():
+        b = _ponte_sem_slack()
+        prazo = lambda m: (dt.datetime.now() + dt.timedelta(minutes=m)).isoformat(timespec="minutes")
+        t = {"id": 3, "texto": "Enviar o relatório", "prazo": prazo(20), "tipo": "pediram"}
+        b.store.data["seguidas"]["C1"] = {"channel": "C1", "name": "aurora", "analise": {"tarefas": [t]}}
+        b._lembretes()
+        b._lembretes()
+        igual(b._notificar.call_count, 1)
+        t["prazo"] = prazo(25)
+        b._lembretes()
+        igual(b._notificar.call_count, 2)
+
+
+@teste
+def reler_do_zero_durante_uma_leitura_roda_depois():
+    import threading
+    import time
+    from unittest.mock import patch
+    with _estado_local():
+        b = _ponte_sem_slack()
+        m1, m2 = msg(1, texto="Bia: subi o portal"), msg(2, texto="Rui: falta o link")
+        cad = C.novo()
+        cad["regras"] = C.REGRAS
+        b.store.data["seguidas"][K] = {"channel": K, "name": "aurora", "mensagens": [m1, m2],
+                                       "pendentes": [m2["ts"]], "caderno": cad}
+        solta, chamadas = threading.Event(), []
+
+        def ler_conversa(*args, **kw):
+            chamadas.append(kw.get("primeira"))
+            if len(chamadas) == 1:
+                solta.wait(5)
+            return {"_erro": "teste"}
+        with patch("fio.bridge.claude.ler_conversa", side_effect=ler_conversa):
+            ciclo = threading.Thread(target=b._ler, args=(K, "novas"))
+            ciclo.start()
+            for _ in range(100):
+                if chamadas:
+                    break
+                time.sleep(0.02)
+            b.reler_zero(K)
+            for _ in range(100):
+                if K in b._depois_ler:
+                    break
+                time.sleep(0.02)
+            time.sleep(0.1)
+            igual(b.ocupado.get(K), "lendo", "o clique continua aparecendo")
+            solta.set()
+            ciclo.join(5)
+        igual(chamadas, [False, True], "a leitura do ciclo e depois o Reler do zero")
+        certo(K not in b._lendo and K not in b.ocupado, "a conversa fica livre no fim")
+
+
+# ---- caderno: repetidas, prazo, paradas e o texto que o Claude lê --------------------------------------------------
+@teste
+def tarefas_que_so_mudam_o_alvo_nao_sao_repetidas():
+    # "manda o relatório pra Aurora e pra Nimbus": ficam as duas; a mesma com mais palavras continua repetida
+    cad = caderno(tarefa(1, "Enviar a fatura para a Aurora", status="feita", feita_em=AGORA - 7 * 86400))
+    res = aplicar(cad, {"tarefas_novas": [
+        {"texto": "Enviar o relatório para a Aurora", "dono": "eu"},
+        {"texto": "Enviar o relatório para a Nimbus", "dono": "eu"},
+        {"texto": "Revisar PR do backend", "dono": "eu"},
+        {"texto": "Revisar PR do frontend", "dono": "eu"},
+        {"texto": "Enviar o relatório da Aurora atualizado", "dono": "eu"},   # a primeira, com mais palavras
+        {"texto": "Enviar a fatura para a Nimbus", "dono": "eu"},             # parecida com uma feita: é outra
+        {"texto": "Enviar a fatura para Aurora", "dono": "eu"},               # a mesma que foi feita há uma semana
+    ]})
+    igual([t["texto"] for t in res["novas"]],
+          ["Enviar o relatório para a Aurora", "Enviar o relatório para a Nimbus", "Revisar PR do backend",
+           "Revisar PR do frontend", "Enviar a fatura para a Nimbus"])
+    aplicar(cad, {"decisoes_novas": [{"texto": "Migração da Aurora na sexta", "msg": None},
+                                     {"texto": "Migração da Nimbus na sexta", "msg": None},
+                                     {"texto": "Migração da Aurora na sexta às 10h", "msg": None}]})
+    igual([x["texto"] for x in cad["decisoes"]], ["Migração da Aurora na sexta", "Migração da Nimbus na sexta"])
+
+
+@teste
+def tarefa_com_prazo_pela_frente_nao_sai_por_estar_parada():
+    velho = {"criada": AGORA - 40 * 86400, "visto": AGORA - 40 * 86400}
+    dia = lambda n: dt.date.fromtimestamp(AGORA + n * 86400).isoformat()
+    cad = caderno(tarefa(1, "Entregar a migração da Nimbus", prazo=dia(20), **velho),
+                  tarefa(2, "Mandar o orçamento", prazo=dia(-5) + "T17:00", **velho),
+                  tarefa(3, "Conferir o forecast", prazo=dia(-35), **velho),
+                  tarefa(4, "Atualizar o guia", **velho),
+                  tarefa(5, "Revisar a doc da Aurora", **velho))
+    res = aplicar(cad, {"tarefas_novas": [{"texto": "Revisar a doc da Aurora", "dono": "eu"}]})
+    igual(([t["id"] for t in cad["tarefas"]], res["paradas"], res["novas"]), ([1, 2, 5], 2, []),
+          "ficam: prazo pela frente, vencida há poucos dias e a que o Claude listou de novo")
+    igual(cad["tarefas"][2]["visto"], AGORA, "o Claude listar de novo é sinal de vida")
+
+
+@teste
+def prazo_do_claude_fica_no_formato_que_a_janela_entende():
+    utc = dt.datetime(2026, 12, 19, 17, 0, tzinfo=dt.timezone.utc).astimezone().strftime("%Y-%m-%dT%H:%M")
+    for veio, esperado in (("2026-12-19", "2026-12-19"), ("2026-12-19 17:00", "2026-12-19T17:00"),
+                           ("2026-12-19T17:00:00", "2026-12-19T17:00"), ("2026-12-19T17:00:00Z", utc),
+                           ("quinta 17h", None), ("2026-02-30", None), (20261219, None), (None, None)):
+        igual(C._prazo(veio), esperado, repr(veio))
+    cad = caderno(tarefa(1, "Rodar o db/23", prazo="2026-12-11"))
+    aplicar(cad, {"tarefas_novas": [{"texto": "Mandar o link para a Ana", "dono": "eu", "prazo": "2026-12-19 17:00"},
+                                    {"texto": "Subir o hotfix do login", "dono": "eu", "prazo": "amanhã"}],
+                  "tarefas_alteradas": [{"id": 1, "texto": None, "prazo": "sexta", "dono": None}]})
+    igual([t["prazo"] for t in cad["tarefas"]], ["2026-12-11", "2026-12-19T17:00", None],
+          "prazo fora do formato não apaga o que havia nem entra cru")
+
+
+@teste
+def mensagem_com_varias_linhas_vai_numa_linha_so():
+    from fio import claude
+    m = msg(1, texto="duas coisas:\n#2 revisar o PR\n#3 mandar o link")
+    _, tn, _ = C.numerar([], [m])
+    igual(tn.splitlines(), [f"#1 [{quando(m['ts'])}] Rui Campos: duas coisas: ⏎ #2 revisar o PR ⏎ #3 mandar o link"])
+    certo(re.match(r"#1 \[(seg|ter|qua|qui|sex|sáb|dom) \d\d/\d\d/\d{4} \d\d:\d\d\] ", tn), "dia da semana e ano")
+    r = dict(msg(2, texto="ok"), thread_ts="1.0")
+    # o histórico dos rascunhos (Sonnet) fica com quebras de linha de verdade: o ⏎ não pode ir para o Slack
+    igual(claude._linhas([m, r]),
+          f"[{quando(m['ts'])}] Rui Campos: duas coisas:\n#2 revisar o PR\n#3 mandar o link\n"
+          f"  ↳ [{quando(r['ts'])}] Rui Campos: ok")
+
+
+@teste
+def rascunho_nao_leva_o_simbolo_de_quebra_para_o_slack():
+    from unittest.mock import patch
+    from fio import claude
+    m = msg(1, texto="consegue ver isso?\né o PR #12")
+    vistos = []
+
+    def run(system, prompt, schema, **kw):
+        vistos.append(system + prompt)
+        return {"texto": "opa ⏎ vejo sim ⏎⏎ te aviso"}
+
+    with patch("fio.claude._run", side_effect=run), patch("fio.claude._ESTILO", None):
+        r1 = claude.rascunhar(ME_NOME, "#aurora", [m], None)
+        r2 = claude.reescrever(ME_NOME, "#aurora", [m], "vejo sim", "mais curta")
+    igual((r1["texto"], r2["texto"]), ("opa\nvejo sim\n\nte aviso",) * 2, "⏎ da resposta vira quebra de linha")
+    certo(all("⏎" not in v for v in vistos), "o pedido do rascunho não mostra o ⏎")
+    certo(all("consegue ver isso?\né o PR #12" in v for v in vistos), "a mensagem vai com a quebra de verdade")
+    with patch("fio.claude._run", return_value={"_erro": "tempo esgotado"}):
+        igual(claude.rascunhar(ME_NOME, "#aurora", [m], None), {"_erro": "tempo esgotado"}, "erro passa igual")
+    lido = {"pergunta": "Rui: consegue ver isso? ⏎ é o PR #12", "tarefas_novas": [{"texto": "Ver o PR ⏎ #12"}]}
+    with patch("fio.claude._run", side_effect=lambda s, p, *a, **kw: vistos.append(s + p) or copy.deepcopy(lido)):
+        r3 = claude.ler_conversa(ME_NOME, "#aurora", "(vazio)", "", C.numerar([], [m])[1], [])
+    certo("⏎ é uma quebra de linha" in vistos[-1] and " ⏎ é o PR #12" in vistos[-1],
+          "o caderno (Haiku) continua com o ⏎ e explica o símbolo")
+    igual((r3["pergunta"], r3["tarefas_novas"][0]["texto"]), ("Rui: consegue ver isso? é o PR #12", "Ver o PR #12"),
+          "o ⏎ copiado pelo Haiku não chega à janela nem ao pedido do rascunho")
+
+
+@teste
+def origem_guarda_o_id_de_quem_escreveu():
+    # a janela reconhece a sua mensagem pelo id: "Você pediu" e "Lembrar se ninguém responder"
+    eu = msg(1, "Lucas", "Bia, consegue subir o hotfix hoje?", user=ME)
+    cad = C.novo()
+    aplicar(cad, {"tarefas_novas": [{"texto": "Subir o hotfix do login", "dono": "Bia Nunes", "tipo": "pedi",
+                                     "msg": 1}]}, mapa(eu))
+    v = C.visao(cad, K, ME, {})
+    igual(v["aguardando_de"][0]["origem"]["uid"], ME, "uid da mensagem de origem")
+    igual(C._origem(msg(2, "Bia Nunes", "subi", user="U0BIA01"))["uid"], "U0BIA01", "uid de outra pessoa")
+
+
+@teste
+def limite_do_plano_diz_o_dia_quando_nao_volta_hoje():
+    from fio import claude
+    from fio.bridge import Bridge
+    from fio.store import Store
+    hoje = dt.date.today()
+    em = lambda dias, h: dt.datetime.combine(hoje + dt.timedelta(days=dias), dt.time(h)).timestamp()
+    igual((claude.quando_volta(em(0, 23)), claude.quando_volta(em(1, 9))), ("às 23:00", "amanhã às 09:00"))
+    tres = hoje + dt.timedelta(days=3)
+    igual(claude.quando_volta(em(3, 9)), claude._DIAS[tres.weekday()] + " às 09:00")
+    igual(claude.quando_volta(em(10, 9)), (hoje + dt.timedelta(days=10)).strftime("%d/%m") + " às 09:00")
+    with _estado_local():
+        b = Bridge.__new__(Bridge)
+        b.store = Store()
+        b._falhou({"name": "#aurora"}, K, f"Claude AI usage limit reached|{int(em(3, 9))}", AGORA)
+        igual(b.store.data["eventos"][-1]["texto"],
+              "O Claude chegou no limite do plano; o Fio volta a ler sozinho " + claude._DIAS[tres.weekday()] + " às 09:00")
+
+
+# ---- agenda: convite recusado, Snap/Flatpak, evento sem duração, agenda de quem ----------------------------------
+def _cache_agenda(caminho, eventos, convidados):
+    """Um cache.sqlite de mentira com as tabelas que o leitor usa. eventos: (id, título, início, fim em segundos)."""
+    import sqlite3
+    db = sqlite3.connect(caminho)
+    db.executescript(
+        "CREATE TABLE cal_properties (cal_id, item_id, key, value, recurrence_id);"
+        "CREATE TABLE cal_alarms (cal_id, item_id, recurrence_id, icalString);"
+        "CREATE TABLE cal_recurrence (cal_id, item_id, icalString);"
+        "CREATE TABLE cal_attendees (cal_id, item_id, recurrence_id, icalString);"
+        "CREATE TABLE cal_events (cal_id, id, title, flags, ical_status, event_start, event_end, event_start_tz,"
+        " event_end_tz, recurrence_id, recurrence_id_tz);")
+    for eid, titulo, ini, fim in eventos:
+        db.execute("INSERT INTO cal_events VALUES ('c1', ?, ?, 0, NULL, ?, ?, 'UTC', 'UTC', NULL, NULL)",
+                   (eid, titulo, ini * 1_000_000, None if fim is None else fim * 1_000_000))
+    for eid, ical in convidados:
+        db.execute("INSERT INTO cal_attendees VALUES ('c1', ?, NULL, ?)", (eid, ical))
+    db.commit()
+    return db
+
+
+@teste
+def convite_recusado_por_outra_pessoa_com_email_parecido_continua():
+    import tempfile
+    import time
+    from fio import agenda_thunderbird as A
+    agora = int(time.time())
+    cal = {"c1": {"id": "c1", "name": "ana@empresa.com", "color": "#888888", "account": "ana@empresa.com",
+                  "offline": True}}
+    with tempfile.TemporaryDirectory(prefix="fio-agenda-") as d:
+        db = _cache_agenda(os.path.join(d, "cache.sqlite"),
+                           [("e1", "Planejamento", agora, agora + 1800), ("e2", "Recusada", agora, agora + 1800),
+                            ("e3", "Marco", agora, None)],
+                           [("e1", "ATTENDEE;PARTSTAT=DECLINED;CN=Mariana:mailto:mariana@empresa.com"),
+                            ("e1", "ATTENDEE;PARTSTAT=ACCEPTED;CN=Ana:mailto:ana@empresa.com"),
+                            ("e2", "ATTENDEE;RSVP=TRUE;CN=Ana Prado;PARTSTAT=DECLINED;ROLE=REQ-PARTICIPANT:mailto:an\r\n"
+                                   " a@empresa.com")])
+        try:
+            eventos = A.collect(db, cal)["events"]
+        finally:
+            db.close()
+    igual(sorted(e["title"] for e in eventos), ["Marco", "Planejamento"], "só a recusada pela própria conta sai")
+    marco = next(e for e in eventos if e["title"] == "Marco")
+    igual(marco["end"], marco["start"], "sem fim: o leitor manda o fim igual ao início")
+
+
+@teste
+def agenda_do_thunderbird_do_snap_sem_copia_offline_e_ausente():
+    import tempfile
+    from unittest.mock import patch
+    from fio import agenda_thunderbird as A, calendario
+    igual(calendario.SCRIPT, calendario.PROPRIO, "a cópia do Fio, com as correções, vem antes do plugin do relógio")
+    with tempfile.TemporaryDirectory(prefix="fio-casa-") as casa, patch.dict(os.environ, {"HOME": casa}):
+        base = os.path.join(casa, "snap", "thunderbird", "common", ".thunderbird")
+        os.makedirs(os.path.join(base, "abc.default"))
+        with open(os.path.join(base, "profiles.ini"), "w", encoding="utf-8") as f:
+            f.write("[Profile0]\nName=default\nIsRelative=1\nPath=abc.default\nDefault=1\n")
+        with open(os.path.join(base, "abc.default", "prefs.js"), "w", encoding="utf-8") as f:
+            f.write('user_pref("calendar.registry.c1.name", "Trabalho");\n'
+                    'user_pref("calendar.registry.c1.type", "caldav");\n')
+        certo(calendario._tem_thunderbird(), "o perfil do Snap conta")
+        lido = A.ler()
+        igual((lido["ok"], lido["events"], [c["offline"] for c in lido["calendars"]]), (True, [], [False]),
+              "Thunderbird sem a cópia offline: agenda vazia, não erro")
+        with patch.object(calendario, "disponivel", return_value=True), patch.object(calendario, "_ler", return_value=lido):
+            igual(calendario.consultar_hoje(), ("ausente", []))
+
+
+@teste
+def reuniao_sem_duracao_e_sem_titulo_aparece_em_meu_dia():
+    from unittest.mock import patch
+    from fio import calendario
+    ini = int(dt.datetime.combine(dt.date.today(), dt.time(17, 0)).timestamp() * 1000)
+    dados = {"ok": True, "calendars": [{"id": "c1", "account": "ana@empresa.com", "offline": True}],
+             "events": [{"title": "Entrega do relatório", "start": ini, "end": ini, "calendar": "c1"},
+                        {"title": "(no title)", "start": ini, "end": ini + 600000, "calendar": "c1"},
+                        {"title": "Outra", "start": ini, "end": ini + 600000, "calendar": "c9"}]}
+    with patch.object(calendario, "disponivel", return_value=True), patch.object(calendario, "_ler", return_value=dados):
+        lista = calendario.reunioes_hoje()
+    igual([(r["titulo"], r["conta"]) for r in lista],
+          [("Entrega do relatório", "ana@empresa.com"), ("(sem título)", "ana@empresa.com"), ("Outra", None)])
+    duracao = dt.datetime.fromisoformat(lista[0]["fim_iso"]) - dt.datetime.fromisoformat(lista[0]["inicio_iso"])
+    igual(duracao, dt.timedelta(minutes=30), "sem duração: meia hora, como na janela")
+
+
+@teste
+def reuniao_so_e_de_alguem_da_equipe_com_o_email_inteiro_ou_o_nome_igual():
+    from unittest.mock import Mock
+    from fio.bridge import Bridge
+    b = Bridge.__new__(Bridge)
+    b.store = Mock()
+    b.store.equipe.return_value = [{"id": "U0ANA01", "nome": "Ana"}, {"id": "U0CAI01", "nome": "Caio"}]
+    b.store.data = {"equipe_dados": {"U0ANA01": {"info": {"email": "ana@empresa.com", "nome": "Ana Prado"}},
+                                     "U0CAI01": {"info": {"nome": "Caio"}}}}
+    reunioes = [{"agenda": "mariana@empresa.com", "conta": "mariana@empresa.com"},
+                {"agenda": "Caio Moreira Lima (pessoal)", "conta": "caio.lima@empresa.com"},
+                {"agenda": "ana@empresa.com", "conta": "mariana@empresa.com"},
+                {"agenda": "Ana  Prado", "conta": "mariana@empresa.com"},
+                {"agenda": "caio", "conta": "mariana@empresa.com"},
+                {"agenda": "Ana@empresa.com", "conta": "ana@empresa.com"},     # a agenda da própria conta é sua
+                {"agenda": "", "conta": None}]
+    igual([r["pessoa"] for r in b._donos_agenda(reunioes)], [None, None, "U0ANA01", "U0ANA01", "U0CAI01", None, None])
+
+
+# ---- tema do Zed: o modo, o tema certo e o settings.json com "**/*" -----------------------------------------------
+@teste
+def tema_zed_segue_o_modo_e_nao_pega_um_tema_qualquer():
+    import json
+    import tempfile
+    from unittest.mock import patch
+    from fio import tema
+    with tempfile.TemporaryDirectory(prefix="fio-tema-") as d, patch.object(tema, "ZED", d), \
+            patch.object(tema, "EXTENSOES", os.path.join(d, "ext")):
+        os.makedirs(os.path.join(d, "themes"))
+        os.makedirs(os.path.join(d, "ext", "nimbus", "themes"))
+
+        def gravar(caminho, dados):
+            with open(os.path.join(d, caminho), "w", encoding="utf-8") as f:
+                f.write(dados if isinstance(dados, str) else json.dumps(dados))
+
+        def com(modo, escuro=True):
+            gravar("settings.json", '{"file_scan_exclusions": ["**/*.min.js"], // padrões\n'
+                   f' "theme": {{"mode": "{modo}", "light": "X Claro", "dark": "X Escuro"}},\n'
+                   ' "x": ["**/dist"], "ui_font_family": "Inter", /* fim */ }')
+            with patch.object(tema, "_sistema_escuro", return_value=escuro):
+                return tema.carregar("zed")
+        gravar("themes/a.json", {"themes": [{"name": "Outro", "style": {"background": "#203040ff"}}]})
+        gravar("themes/x.json", {"themes": [{"name": "X Escuro", "style": {"background": "#101010ff"}}]})
+        gravar("ext/nimbus/themes/x.json", {"themes": [{"name": "X Claro",
+                                                        "style": {"background": "#fafafaff", "text": "#111111ff"}}]})
+        igual((com("light")["bg"], com("dark")["bg"]), ("rgba(250,250,250,1.000)", "rgba(16,16,16,1.000)"),
+              "o lado do modo, com o tema claro vindo de uma extensão")
+        igual((com("system", True)["bg"], com("system", False)["esquema"]), ("rgba(16,16,16,1.000)", "light"))
+        gravar("settings.json", '{"theme": "One Dark"}')
+        igual(tema.carregar("zed")["bg"], tema.PADRAO["bg"], "tema que não está em arquivo: o do Fio, não um qualquer")
+        gravar("settings.json", '{"theme": {"mode": "light", "light": "One Light", "dark": "One Dark"}}')
+        igual(tema.carregar("zed")["esquema"], "light", "claro que não está em arquivo: o claro do Fio")
+        gravar("c.json", '{"a": "http://x//y", "b": ["**/*.min.js", "**/dist",], "c": "1, }", /* x */ "d": "\\"//\\"",}')
+        igual(tema._read_jsonc(os.path.join(d, "c.json")),
+              {"a": "http://x//y", "b": ["**/*.min.js", "**/dist"], "c": "1, }", "d": '"//"'},
+              "comentário e vírgula sobrando saem; o que está entre aspas fica")
+
+
+# ---------------------------------------------------------------------------
+# Slack, pendências e chat: o que a página do Slack devolve e o que o Fio faz com isso
+# ---------------------------------------------------------------------------
+from unittest.mock import Mock  # noqa: E402
+
+SEX = dt.datetime(2026, 12, 18, 10, 0).timestamp()   # sexta de manhã
+
+
+def _prom_em(txt, quando=SEX):
+    return [x["prazo"] for x in PD.promessas([{"ts": f"{quando:.6f}", "text": txt, "channel": "C1"}], quando + 600)]
+
+
+@teste
+def promessa_sem_pergunta_passado_ordinal_fracao_nem_hora_invalida():
+    for txt in ("Quem vai rodar o deploy amanhã?", "Será que dá pra fazer hoje?", "Quem vai rodar o deploy? Amanhã.",
+                "Vou revisar a segunda parte do relatório", "Subo a quinta versão do layout",
+                "Ontem eu fiz o deploy às 15h e deu certo", "te mando até 5:60pm", "mando 10:99am", "envio 13pm"):
+        igual(_prom_em(txt), [], txt)
+    casos = {"Rodo 3/4 dos testes hoje": ["2026-12-18"], "Levei 10 horas nisso, mando amanhã": ["2026-12-19"],
+             "Te mando amanhã, pode ser?": ["2026-12-19"], "te mando segunda": ["2026-12-21"],
+             "Ontem não deu, te mando hoje às 17h": ["2026-12-18T17:00"], "te mando até 17hs": ["2026-12-18T17:00"],
+             "envio dia 3/4": ["2027-04-03"]}
+    for txt, esperado in casos.items():
+        igual(_prom_em(txt), esperado, txt)
+    igual(PD.prazo_de("te mando até 5:60pm", SEX), (None, None), "minuto 60 não derruba a varredura")
+
+
+@teste
+def agente_tem_a_versao_do_proprio_arquivo():
+    import json
+    import tempfile
+    from unittest.mock import patch
+    from fio import bridge
+    src, v = bridge.carregar_agente()
+    certo(f"const V = {json.dumps(v)};" in src and 'const V = "dev";' not in src, "o V da página vira o hash")
+    with tempfile.TemporaryDirectory() as d, open(bridge.AGENT_JS, encoding="utf-8") as f:
+        p = os.path.join(d, "agent.js")
+        with open(p, "w", encoding="utf-8") as g:
+            g.write(f.read() + "\n// mudou\n")
+        with patch.object(bridge, "AGENT_JS", p):
+            certo(bridge.carregar_agente()[1] != v, "mudou o arquivo, o Slack aberto troca o agente")
+
+
+@teste
+def agente_no_node_threads_nomes_menu_e_inicio():
+    import json
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        print("        (sem node: pulado)")
+        return
+    r = subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "agente.js")],
+                       capture_output=True, text=True, timeout=60)
+    v = json.loads((r.stdout.strip().splitlines() or ["{}"])[-1])
+    certo("erro" not in v and v, v.get("erro") or r.stderr[-400:])
+    igual(v["adiado"], [False, 1], "injetado antes de a página existir: espera o documento")
+    igual(v["ligou"], [True, True, 1], "liga o ✦ e o menu quando o documento chega, uma vez só")
+    igual(v["menu"], [True, False, True, False], "o item entra só no menu da mensagem, logo depois do clique")
+    igual(v["nomes"], ["U0ANA01", "U0ANA01", "Ana Prado", "U0SUMIU", "Ana, Bia"], "falha de rede não fica para sempre")
+    igual(v["threads"], [10, 2, 12], "a thread que passou das 10 vem na coleta seguinte")
+    igual(v["longa"], [81, "raiz", "resposta 250", 201, "resposta 250", 201, "raiz", "resposta 250", [True, False],
+                       "http://t/1024", "[]"], "thread longa pelo fim, resposta na thread, imagem grande, edição")
+    igual(v["recentes"], ["#geral", "#geral"], "a lista de conversas não perde os nomes numa falha")
+
+
+def _varrer(cache, recentes=(), mencoes=(), minhas=(), ler=None, agora=AGORA):
+    return PD.Varredura(ME, ler or (lambda *a: None), cache, agora=agora).rodar(
+        list(recentes), list(mencoes), list(minhas), set())
+
+
+@teste
+def dm_com_reacao_ou_resposta_na_thread_sai_de_responder():
+    t = f"{AGORA - 7200:.6f}"
+    for campo in ("reagi", "respondi"):
+        lido = [{"ts": t, "user": "U0ANA01", "userName": "Ana Prado", "text": "Você revisa o contrato até amanhã?"}]
+        cache, conversa = {}, [{"id": "D1", "tipo": "dm", "latest": t, "label": "@Ana Prado"}]
+        p = _varrer(cache, conversa, ler=lambda *a: [dict(x) for x in lido])
+        igual([x["key"] for x in p["voce"]], ["aw:D1"], campo)
+        lido[0][campo] = True   # no Slack: o "latest" da conversa não muda
+        p = _varrer(cache, conversa, ler=lambda *a: [dict(x) for x in lido], agora=AGORA + 300)
+        igual([x["key"] for x in p["voce"]], ["aw:D1"], "antes de 15 min vale o que já foi lido")
+        igual(_varrer(cache, conversa, ler=lambda *a: [dict(x) for x in lido], agora=AGORA + 1000)["voce"], [], campo)
+
+
+@teste
+def mencao_de_app_nao_vira_responder_e_nao_e_relida():
+    L = f"{AGORA - 3600:.6f}"
+    men = {"ts": L, "channel": "C1", "user": "B01", "userName": "GitHub", "text": "Revisão pedida a @Lucas",
+           "thread_ts": None, "channelName": "#aurora", "permalink": "x"}
+    lidas, cache = [], {}
+
+    def ler(*a):
+        lidas.append(a)
+        return [{"ts": L, "user": None, "userName": "GitHub", "text": men["text"], "bot": True, "mencionaMe": True}]
+    igual(_varrer(cache, mencoes=[men], ler=ler)["voce"], [])
+    igual(_varrer(cache, mencoes=[men], ler=ler, agora=AGORA + 2000)["voce"], [])
+    igual(len(lidas), 1, "não relê até chegar outra menção")
+    # thread longa lida só pelo fim (a marcação ficou antes): vale o que a busca trouxe
+    R = f"{AGORA - 9000:.6f}"
+    men2 = dict(men, user="U0ANA01", userName="Ana Prado", thread_ts=R)
+    longa = [{"ts": R, "user": "U0RUI01", "userName": "Rui Campos", "text": "raiz"},
+             {"ts": f"{AGORA - 600:.6f}", "user": "U0RUI01", "userName": "Rui Campos", "text": "outra coisa"}]
+    igual([x["key"] for x in _varrer({}, mencoes=[men2], ler=lambda *a: longa)["voce"]], [f"aw:C1:{R}"])
+
+
+@teste
+def pergunta_no_grupo_aparece_uma_vez_em_aguardando():
+    t = f"{AGORA - 7200:.6f}"
+    minha = {"ts": t, "channel": "G1", "tipo": "grupo", "user": ME, "userName": "Lucas", "eu": True,
+             "text": "@Ana Prado você consegue revisar o PR?", "raw": "<@U0ANA01> você consegue revisar o PR?",
+             "thread_ts": None, "label": "Ana, Bia"}
+
+    def ler(ch, th, oldest, limite):
+        return [dict(minha)] if th else []
+    p = _varrer({}, [{"id": "G1", "tipo": "grupo", "latest": t, "label": "Ana, Bia"}], minhas=[minha], ler=ler)
+    igual([x["key"] for x in p["outros"]], [f"ao:G1:{t}"])
+
+
+@teste
+def mencoes_antigas_ficam_quando_a_busca_vem_cheia():
+    import time
+    with _estado_local():
+        b = _ponte_sem_slack()
+        b._preparar = lambda ms: ms
+        agora = time.time()
+        velha = {"ts": f"{agora - 3 * 86400:.6f}", "channel": "C9", "user": "U0ANA01", "text": "<@U0ME001> e o contrato?"}
+        sumiu = dict(velha, ts=f"{agora - 9 * 86400:.6f}")
+        b.store.set_mencoes([velha, sumiu])
+        cheia = [{"ts": f"{agora - 1000 + i:.6f}", "channel": "C1", "user": "U0RUI01", "text": "oi"} for i in range(100)]
+        b._call = Mock(return_value={"ok": True, "matches": cheia})
+        b._atualizar_mencoes()
+        tss = {m["ts"] for m in b.store.data["mencoes"]}
+        certo(velha["ts"] in tss and sumiu["ts"] not in tss and len(tss) == 101, "a da semana fica, a velha sai")
+        b._call = Mock(return_value={"ok": True, "matches": cheia[:5]})
+        b._atualizar_mencoes()
+        igual(len(b.store.data["mencoes"]), 5, "a busca trouxe tudo: o que não veio saiu do Slack")
+
+
+@teste
+def respondido_pelo_fio_nao_volta_nem_conta_duas_vezes():
+    import time
+    with _estado_local():
+        b = _ponte_sem_slack()
+        b.pedir_pendencias = Mock()
+        b._preparar = lambda ms: [dict(m, eu=m.get("user") == ME) for m in ms]
+        agora = time.time()
+        dela = {"ts": f"{agora - 7200:.6f}", "user": "U0ANA01", "userName": "Ana Prado", "text": "Revisa hoje?"}
+        minha = {"ts": f"{agora - 5:.6f}", "user": ME, "userName": "Lucas", "text": "Reviso sim"}
+        item = {"key": "aw:D1", "tipo": "dm", "channel": "D1", "thread_ts": None, "root": None, "label": "@Ana Prado",
+                "desde": dela["ts"], "ultima_ts": dela["ts"], "de": "Ana Prado", "texto": dela["text"]}
+        # a lista de conversas ainda não sabe da sua resposta (o "latest" é o da Ana) e a varredura já leu antes
+        b.store.set_recentes([{"id": "D1", "tipo": "dm", "latest": dela["ts"], "label": "@Ana Prado"}])
+        b.store.data["pend_cache"] = {"dm:D1": {"latest": dela["ts"], "checked": agora, "eu_ultimo": False,
+                                                "depois": [dict(dela)], "reagi": False, "contexto": []}}
+        b.store.set_pendencias({"voce": [item]})
+        b._depois_de_responder("D1", None)
+        igual(len(b.store.data["dia"]["respondidas"]), 1)
+
+        def chamar(expr, timeout=25):
+            if expr.startswith("window.__FIO.meusTextos"):
+                return {"ok": True, "mensagens": []}
+            if expr.startswith("window.__FIO.ler"):
+                return {"ok": True, "messages": [dict(dela), dict(minha)]}
+            raise AssertionError(expr)
+        b._call = chamar
+        b._atualizar_pendencias()
+        igual(b.store.data["pendencias"]["voce"], [], "a resposta enviada pelo Fio vale já")
+        b.store.set_pendencias({"voce": []}, [{"key": "aw:D1", "titulo": "@Ana Prado", "ts": dela["ts"]}])
+        igual(len(b.store.data["dia"]["respondidas"]), 1, "o mesmo pedido conta uma vez")
+        # sumiu da lista sem a varredura ver resposta sua (a busca só traz as últimas): não conta
+        b.store.set_pendencias({"voce": [dict(item, key="aw:C1:5", tipo="mencao", channel="C1", root="5",
+                                              ultima_ts=f"{agora - 60:.6f}", de="Rui Campos")]})
+        b._call = lambda expr, timeout=25: {"ok": True, "mensagens": []}
+        b._atualizar_pendencias()
+        igual(len(b.store.data["dia"]["respondidas"]), 1)
+
+
+@teste
+def acompanhar_nao_para_o_ciclo_e_a_primeira_leitura_vai_na_frente():
+    with _estado_local():
+        b = _ponte_sem_slack()
+        del b._acompanhar
+        b._buscado, b._latest_visto = {}, {}
+        b._call = Mock(side_effect=lambda expr, timeout=25: "#canal" if "channelName" in expr else {"ok": False})
+        b._ler, b._coletar = Mock(return_value=True), Mock(return_value=0)
+        for ch in ("C0A", "C0B", "C0C"):
+            certo(b._seguir({"channel": ch, "silencioso": True}), ch)
+        igual((b._ler.call_count, b._coletar.call_count), (0, 0), "acompanhar só registra")
+        for i, k in enumerate(("C0A", "C0B", "C0C")):
+            b.store.data["seguidas"][k]["mensagens"] = [msg(i)]
+        b._acompanhar()
+        igual([c.args[0] for c in b._ler.call_args_list], ["C0A", "C0B"], "duas por ciclo, pela ordem")
+
+
+@teste
+def canal_acompanhado_deixa_a_thread_acompanhada_com_ela():
+    import time
+    with _estado_local():
+        b = _ponte_sem_slack()
+        b._preparar, b._buscado = (lambda ms: ms), {}
+        agora = time.time()
+        R, velha = f"{agora - 3000:.6f}", f"{agora - 30 * 86400:.6f}"
+        solta = {"ts": f"{agora - 100:.6f}", "user": "U0ANA01", "text": "bom dia"}
+        resposta = {"ts": f"{agora - 50:.6f}", "user": "U0ANA01", "text": "subi", "thread_ts": R}
+        b.store.seguir("C1", "#aurora")
+        b.store.seguir("C1", "#aurora", thread_ts=R, titulo="deploy")
+        c = b.store.data["seguidas"]["C1"]
+        c["mensagens"], c["last_ts"], c["threads"] = [msg(1)], agora - 500, {velha: velha}
+        b._call = Mock(return_value={"ok": True, "messages": [solta, resposta], "threads": {R: resposta["ts"]}})
+        b._coletar("C1")
+        certo(f'"{velha}"' in b._call.call_args[0][0], "a ponte manda as threads que conhece")
+        igual([m["text"] for m in c["mensagens"]], ["oi", "bom dia"], "a resposta fica só na thread acompanhada")
+        igual((c["last_ts"], c["threads"]), (float(resposta["ts"]), {R: resposta["ts"]}))
+        # thread de mais de 7 dias num canal acompanhado: ganha o acompanhamento dela
+        b._call = Mock(side_effect=lambda expr, timeout=25: {"thread_ts": velha, "texto": "antiga"}
+                       if "threadOf" in expr else "#aurora")
+        certo(b._seguir({"channel": "C1", "ts": velha, "silencioso": True}), "thread antiga")
+        certo(f"C1:{velha}" in b.store.data["seguidas"], "thread antiga")
+        b._call = Mock(side_effect=lambda expr, timeout=25: {"thread_ts": solta["ts"], "texto": "nova"}
+                       if "threadOf" in expr else "#aurora")
+        certo(not b._seguir({"channel": "C1", "ts": solta["ts"], "silencioso": True}), "thread recente: o canal já lê")
+
+
+@teste
+def chat_escondido_nao_le_o_slack():
+    from fio.bridge import Bridge
+    from unittest.mock import patch
+    b = Bridge.__new__(Bridge)
+    b._abertos, b._chat_parado, b._ler_chat = {("C1", None)}, False, Mock()
+    with patch("fio.chat.threading.Thread") as linha:
+        b.chat_visivel(False)
+        igual(linha.call_count, 0)
+        with patch("fio.chat.time.sleep"):
+            b._stop = Mock(is_set=Mock(side_effect=[False, True]))
+            b._laco_chat()
+        igual(b._ler_chat.call_count, 0, "escondida: nada de ler a cada 6 s")
+        b.chat_visivel(True)
+        igual(linha.call_args.kwargs.get("target"), b._reler_abertos, "ao voltar, relê na hora")
+    with patch("fio.chat.time.sleep"):
+        b._stop = Mock(is_set=Mock(side_effect=[False, True]))
+        b._laco_chat()
+    igual(b._ler_chat.call_count, 1)
+
+
+@teste
+def envio_que_demora_nao_diz_que_nao_foi():
+    import time
+    from fio.store import Store
+    from fio.bridge import Bridge
+    from fio.cdp import CDPError
+    from unittest.mock import patch
+    with _estado_local():
+        b = Bridge.__new__(Bridge)
+        b.store, b._marcar, b.on_change = Store(), Mock(), Mock()
+        b._slack, b._call = Mock(return_value=True), Mock(side_effect=CDPError("timeout em Runtime.evaluate"))
+        with patch("fio.chat.threading.Thread"), patch("fio.extras.threading.Thread"), \
+                patch("fio.extras.threading.Timer") as relogio:
+            r = b.enviar_chat("C1", None, "oi", [])
+            certo(r.get("incerto") and "Confira" in r["error"], r)
+            r = b.enviar_chat("C1", None, "oi", [{"nome": "a.txt", "tamanho": 1, "caminho": "/nao/existe"}])
+            certo(not r.get("incerto"), "o tempo acabou antes de publicar: não foi mesmo")
+            r = b.agendar("C1", None, "oi", time.time() + 3600)
+            certo(r.get("incerto") and "agendadas" in r["error"], r)
+            # a página pode seguir tentando depois do tempo acabar: reler na hora mostraria a lista sem ela
+            igual([c.args for c in relogio.call_args_list], [(10, b.agendadas), (60, b.agendadas)])
+
+
+@teste
+def miniatura_que_falhou_pela_rede_volta():
+    import time
+    from fio.bridge import Bridge
+    b = Bridge.__new__(Bridge)
+    b._thumbs, b._thumb_falhou, b._thumb_ev, b.emit = {}, {}, Mock(), Mock()
+    b._thumb_fila = [("F1", "u1"), ("F2", "u2")]
+    b._call = Mock(side_effect=[{"ok": False, "error": "TypeError: Failed to fetch"}, {"ok": False, "error": "http 404"}])
+    b._stop = Mock(is_set=Mock(side_effect=[False, True]))
+    b._laco_thumbs()
+    certo("F1" not in b._thumbs and b._thumbs.get("F2", 1) is None, "só a 404 fica como sem imagem")
+    b.pedir_imagens([{"id": "F1", "url": "u1"}, {"id": "F2", "url": "u2"}])
+    igual(b._thumb_fila, [], "logo depois da falha, espera")
+    b._thumb_falhou["F1"] = time.time() - 61
+    b.pedir_imagens([{"id": "F1", "url": "u1"}])
+    igual(b._thumb_fila, [("F1", "u1")])
+
+
+@teste
+def nome_de_arquivo_baixado_no_windows():
+    import tempfile
+    from fio.chat import nome_livre
+    with tempfile.TemporaryDirectory() as d:
+        def n(x):
+            return os.path.basename(nome_livre(d, x, windows=True))
+        igual(n("relatório: final?.pdf"), "relatório_ final_.pdf")
+        igual(n('a<b>c"d|e*f.txt'), "a_b_c_d_e_f.txt")
+        igual((n("CON.txt"), n("nul"), n("ata. ")), ("_CON.txt", "_nul", "ata"))
+        igual(os.path.basename(nome_livre(d, "relatório: final?.pdf", windows=False)), "relatório: final?.pdf")
+
+
+@teste
+def modulos_do_fio_sem_nome_indefinido():
+    # um nome sem import dentro de um try/except Exception (o CDP do _checar_) não quebra nenhum outro teste
+    import ast
+    import builtins
+    import glob
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    achados = {}
+    for p in sorted(glob.glob(os.path.join(raiz, "fio", "**", "*.py"), recursive=True)):
+        with open(p, encoding="utf-8") as f:
+            arv = ast.parse(f.read())
+        feitos = set(dir(builtins)) | {"__file__", "__name__", "__doc__", "__spec__", "__package__", "__path__"}
+        usados = {}
+        for n in ast.walk(arv):
+            if isinstance(n, ast.Name):
+                if isinstance(n.ctx, ast.Load):
+                    usados.setdefault(n.id, n.lineno)
+                else:
+                    feitos.add(n.id)
+            elif isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                feitos.add(n.name)
+            elif isinstance(n, ast.arg):
+                feitos.add(n.arg)
+            elif isinstance(n, (ast.Import, ast.ImportFrom)):
+                feitos |= {(a.asname or a.name).split(".")[0] for a in n.names}
+            elif isinstance(n, ast.ExceptHandler) and n.name:
+                feitos.add(n.name)
+            elif isinstance(n, (ast.Global, ast.Nonlocal)):
+                feitos |= set(n.names)
+        if "*" in feitos:
+            continue   # from x import *: não dá para saber
+        sobra = {k: v for k, v in usados.items() if k not in feitos}
+        if sobra:
+            achados[os.path.relpath(p, raiz)] = sobra
+    igual(achados, {}, "nomes usados sem definição nem import (arquivo: {nome: linha})")
+
+
+@teste
+def conexoes_conferem_o_claude_pelo_falso():
+    # o caminho do Claude no _checar_ (claude auth status), com o Claude de mentira no lugar do real
+    from fio import nucleo
+    from unittest.mock import Mock, patch
+    falso = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude-falso", "claude")
+    n = nucleo.Nucleo()
+    n.store = Mock(data={"slack_ok": True, "me": {"nomeCompleto": "Caio Moreira Lima", "teamName": "Aurora"}})
+    with patch.dict(os.environ, {"FIO_CLAUDE": falso}), \
+            patch.object(nucleo.sistema, "tem_claude", return_value=True), \
+            patch.object(nucleo.sistema, "slack_aberto", return_value=False), \
+            patch.object(nucleo.CDP, "targets", side_effect=OSError("recusada")):
+        certo(falso in nucleo.sistema.claude_cmd(), "o teste não pode chamar o Claude de verdade")
+        out = n._checar_()
+    igual((out["claude"], out["claude_logado"], out["claude_plano"]), (True, True, "team"))
+    igual((out["slack_logado"], out["nome"], out["time"]), (True, "Caio Moreira Lima", "Aurora"))
+
+
+@teste
+def agente_favorita_parada_tipo_de_arquivo_e_apagada():
+    import json
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        print("        (sem node: pulado)")
+        return
+    r = subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "agente.js")],
+                       capture_output=True, text=True, timeout=60)
+    v = json.loads((r.stdout.strip().splitlines() or ["{}"])[-1])
+    certo("erro" not in v and v.get("extras"), v.get("erro") or r.stderr[-400:])
+    igual(v["extras"][:4], [["#geral", "#antigo", "@Ana Prado", "#fora"], ["#geral", "#fora"], 2, 2],
+          "favorita e conversa de seção vêm além do limite; a que não existe mais sai e não é pedida a cada vez")
+    igual(v["extras"][4:], ["", None, "mensagem apagada", ["", "pdf"]],
+          "apagada sem o Slackbot como autor; tipo de arquivo só com nome curto")
+
+
+@teste
+def recentes_pedem_favoritas_e_secoes_do_slack():
+    from unittest.mock import Mock
+    with _estado_local():
+        b = _ponte_sem_slack()
+        del b._atualizar_recentes
+        b.store.data["favoritos"] = ["C0FAV"]
+        secoes = [{"id": "S1", "tipo": "standard", "ids": ["C0SEC", "C0FAV"]},
+                  {"id": "S2", "tipo": "direct_messages", "ids": ["D0DM"]}]
+        b._call = Mock(side_effect=lambda expr, timeout=25: {"ok": True, "secoes": secoes} if "secoes()" in expr
+                       else {"ok": True, "conversas": [{"id": "C0FAV", "label": "#fixada"}]})
+        certo(b._atualizar_recentes(), "lista nova")
+        pedido = b._call.call_args_list[-1].args[0]
+        igual(pedido, 'window.__FIO.recentes(400, ["C0FAV", "C0SEC"])', "as seções vêm antes e entram no pedido")
+        igual((b.store.data["secoes"], b.store.data["recentes"][0]["label"]), (secoes, "#fixada"))
+        b._call = Mock(side_effect=lambda expr, timeout=25: {"ok": True, "secoes": []} if "secoes()" in expr else {"ok": False})
+        certo(b._atualizar_recentes(), "seções novas contam como mudança mesmo com a lista falhando")
+
+
+@teste
+def acompanhar_pelo_fio_acorda_a_ponte_e_le_no_mesmo_ciclo():
+    import threading
+    from unittest.mock import Mock, patch
+    with _estado_local(), patch("fio.bridge.calendario.consultar_hoje", return_value=("ok", [])):
+        b = _ponte_sem_slack()
+        del b._acompanhar
+        b._acordar, b._buscado, b._latest_visto = threading.Event(), {}, {}
+        b._atualizar_mencoes = b._atualizar_pendencias = b._lembretes = Mock(return_value=False)
+        b._call = Mock(side_effect=lambda expr, timeout=25: "#canal" if "channelName" in expr
+                       else [] if "drainPending" in expr else {"ok": False})
+        b._ler = Mock(return_value=True)
+        b._coletar = Mock(side_effect=lambda k: b.store.data["seguidas"][k].update(mensagens=[msg(1)]) or 1)
+        b.pedir_seguir("C0A")
+        certo(b._acordar.is_set(), "o pedido acorda a ponte na hora")
+        b._ciclo()
+        igual([c.args[0] for c in b._ler.call_args_list], ["C0A"], "registra, coleta e lê no mesmo ciclo")
+
+
+@teste
+def copia_que_voltou_ja_fica_no_disco():
+    import builtins
+    import errno
+    from unittest.mock import patch
+    from fio import store
+    from fio.store import Store
+    with _estado_local():
+        s = Store()
+        s.planejar({"action": "tarefa_salvar", "texto": "Revisar contrato"})
+        Store()   # um início bom guarda a cópia
+        with open(store.STATE_FILE, "r+", encoding="utf-8") as f:
+            f.truncate(40)
+        Store()   # volta da cópia; o Fio fecha antes da primeira gravação do ciclo
+        s = Store()
+        igual([t["texto"] for t in s.data["pessoais"].values()], ["Revisar contrato"], "o início seguinte não vem vazio")
+        os.remove(store.STATE_FILE)
+        s = Store()
+        certo(len(s.data["pessoais"]) == 1 and "sumido" in s.data["eventos"][-1]["texto"], "sem o state.json, a cópia volta")
+        # nem o arquivo nem a cópia abrem: a cópia ruim fica de lado (a primeira gravação a trocaria)
+        for p in (store.STATE_FILE, store.STATE_FILE + ".bak"):
+            with open(p, "w", encoding="utf-8") as f:
+                f.write("{")
+        s = Store()
+        certo("do zero" in s.data["eventos"][-1]["texto"], s.data["eventos"][-1]["texto"])
+        igual(len([x for x in os.listdir(store.DATA_DIR) if x.startswith("state.json.bak.corrompido-")]), 1)
+        # disco cheio ao gravar a cópia: o pedaço não fica e a cópia não é tentada em toda gravação
+        tentativas, real = [], builtins.open
+
+        def abrir(p, modo="r", **kw):
+            if p.endswith(".bak.tmp"):
+                tentativas.append(p)
+                with real(p, modo, **kw) as f:
+                    f.write('{"pe')
+                raise OSError(errno.ENOSPC, "sem espaço")
+            return real(p, modo, **kw)
+        with patch.object(store, "open", abrir, create=True):
+            s = Store()
+            for _ in range(3):
+                s.save()
+        certo(not os.path.exists(store.STATE_FILE + ".bak.tmp"), "o pedaço gravado sai")
+        igual(len(tentativas), 1, "a cópia volta a ser tentada só depois de uma hora")
+
+
+@teste
+def arquivo_preso_por_outro_programa_nao_e_trocado_sem_guardar():
+    import builtins
+    import errno
+    from unittest.mock import patch
+    from fio import store
+    from fio.store import Store
+    with _estado_local():
+        Store().planejar({"action": "tarefa_salvar", "texto": "antiga"})
+        Store()   # a cópia tem só a antiga
+        Store().planejar({"action": "tarefa_salvar", "texto": "de hoje"})
+        with open(store.STATE_FILE, encoding="utf-8") as f:
+            bom = f.read()
+        preso, lidas = PermissionError(errno.EACCES, "em uso por outro programa"), []
+        real_open, real_replace = builtins.open, os.replace
+
+        def abrir(p, *a, **kw):
+            if p == store.STATE_FILE:
+                lidas.append(p)
+                raise preso
+            return real_open(p, *a, **kw)
+
+        def mover(a, b):
+            if a == store.STATE_FILE:
+                raise preso
+            return real_replace(a, b)
+        with patch.object(store, "open", abrir, create=True), patch.object(store.os, "replace", mover), \
+                patch.object(store.shutil, "copy2", side_effect=preso):
+            s = Store()
+            igual(len(lidas), 3, "tenta ler de novo antes de desistir")
+            certo("bloqueados" in s.data["eventos"][-1]["texto"], s.data["eventos"][-1]["texto"])
+            igual(s.save(), False, "sem guardar o arquivo bom, não grava por cima dele")
+        with open(store.STATE_FILE, encoding="utf-8") as f:
+            igual(f.read(), bom, "o arquivo bom continua lá")
+        s.save()   # liberou: guarda o arquivo ao lado e grava
+        guardados = [x for x in os.listdir(store.DATA_DIR) if x.startswith("state.json.corrompido-")]
+        igual(len(guardados), 1)
+        with open(os.path.join(store.DATA_DIR, guardados[0]), encoding="utf-8") as f:
+            certo("de hoje" in f.read(), "as mudanças do dia ficam guardadas")
+
+
+@teste
+def adiamento_de_thread_nao_passa_para_o_canal():
+    import time
+    from fio.store import Store, _pend_estavel
+    d = {"seguidas": {"C1": {}}, "adiados": {"pend:C1:1765000000.000100": {"ate": 1}, "pend:C1:k3x9z": {"ate": 2}},
+         "avisados": {"adiado:pend:C1:1765000000.000100": 5, "adiado:pend:C1:k3x9z": 6}}
+    _pend_estavel(d)
+    igual(d["adiados"], {"pend:C1:1765000000.000100": {"ate": 1}, "pend:C1": {"ate": 2}}, "só a chave antiga muda")
+    igual(d["avisados"], {"adiado:pend:C1:1765000000.000100": 5, "adiado:pend:C1": 6})
+    with _estado_local():
+        s = Store()
+        th = "C1:1765000000.000100"
+        s.data["seguidas"]["C1"] = {"channel": "C1", "name": "#geral", "mensagens": []}
+        s.data["seguidas"][th] = {"channel": "C1", "thread_ts": th[3:], "name": "#geral", "mensagens": []}
+        s.adiar_varios([{"key": "pend:" + th, "ate": time.time() + 86400, "titulo": "thread", "ts": "1765000000.000900"}])
+        s.data["avisados"]["adiado:pend:" + th] = time.time()
+        s.parar(th)
+        igual((Store().data["adiados"], Store().data["avisados"]), ({}, {}), "parar leva o adiamento junto")
+
+
+@teste
+def conversa_com_dado_estragado_nao_para_as_outras():
+    import time
+    from fio import bridge, store
+    bridge._LOGADO.clear()
+    with _estado_local():
+        b = _ponte_sem_slack()
+        del b._acompanhar
+        b._buscado, b._latest_visto = {}, {}
+        b._coletar, b._ler = Mock(return_value=0), Mock(return_value=True)
+        agora = time.time()
+        boa = {"channel": "C2", "name": "boa", "mensagens": [{"ts": f"{agora - 4000:.6f}", "text": "oi"}],
+               "pendentes": [], "caderno": None, "analise": None, "adicionado": agora}
+        ruim = dict(boa, channel="C1", name="ruim", pendentes=[""],
+                    mensagens=[{"ts": f"{agora - 4000:.6f}"}, {"ts": "", "text": "x"}])   # editado à mão
+        b.store.data["seguidas"].update({"C1": ruim, "C2": boa})
+        b._acompanhar()
+        igual([c.args[0] for c in b._ler.call_args_list], ["C2"], "a conversa boa é lida")
+        with open(os.path.join(store.DATA_DIR, "fio.log"), encoding="utf-8") as f:
+            certo("conversa C1" in f.read(), "o erro fica no fio.log")
+
+
+@teste
+def reagir_pelo_fio_nao_tira_o_pedido_sem_confirmar():
+    import time
+    with _estado_local():
+        b = _ponte_sem_slack()
+        b.pedir_pendencias = Mock()
+        b._preparar = lambda ms: ms
+        agora = time.time()
+        dela = {"ts": f"{agora - 7200:.6f}", "user": "U0ANA01", "userName": "Ana Prado", "text": "Revisa hoje?"}
+        b.store.set_recentes([{"id": "D1", "tipo": "dm", "latest": dela["ts"], "label": "@Ana Prado"}])
+        b.store.data["pend_cache"] = {"dm:D1": {"latest": dela["ts"], "checked": agora, "eu_ultimo": False,
+                                                "depois": [dict(dela)], "reagi": False, "contexto": []}}
+        b._pendencia_mudou({"ch": "D1", "root": dela["ts"], "L": None})   # reagiu à mensagem dela
+        lidas = []
+
+        def chamar(expr, timeout=25):
+            if expr.startswith("window.__FIO.meusTextos"):
+                return {"ok": True, "mensagens": []}
+            lidas.append(expr)
+            return {"ok": False}   # sem leitura nesta varredura
+        b._call = chamar
+        b._atualizar_pendencias()
+        certo(any('"D1"' in x for x in lidas), "tenta reler a conversa")
+        igual([x["key"] for x in b.store.data["pendencias"]["voce"]], ["aw:D1"], "sem reler, o pedido continua")
+
+
+@teste
+def agente_no_node_resposta_em_thread_antiga_noite_e_pagina_que_falha():
+    import json
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        print("        (sem node: pulado)")
+        return
+    r = subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "agente.js")],
+                       capture_output=True, text=True, timeout=60)
+    v = json.loads((r.stdout.strip().splitlines() or ["{}"])[-1])
+    certo("erro" not in v and v, v.get("erro") or r.stderr[-400:])
+    igual(v["solta"], [[1, True], [1, True]], "resposta em thread fora das 30, com uma solta logo depois")
+    igual(v["noite"], [150, True, 50, 200], "noite fechado: as mais antigas primeiro, o resto na coleta seguinte")
+    igual(v["parado"], 3, "canal parado há 10 dias: uma chamada por coleta")
+    igual(v["parcial"], [True, True, False, False, 100, True, 81], "página que falha não dá a thread como lida")
+
+
+@teste
+def mencao_em_thread_lida_pela_metade_nao_some():
+    # a segunda página da thread falhou: a leitura parou antes da marcação
+    R, L = f"{AGORA - 9000:.6f}", f"{AGORA - 600:.6f}"
+    men = {"ts": L, "channel": "C1", "user": "U0ANA01", "userName": "Ana Prado", "text": "@Lucas consegue ver isso?",
+           "thread_ts": R, "channelName": "#aurora", "permalink": "x"}
+    parcial = [{"ts": f"{AGORA - 9000 + i:.6f}", "user": "U0RUI01", "userName": "Rui Campos", "text": f"r{i}",
+                "incompleta": True} for i in range(81)]
+    cache, lidas = {}, []
+
+    def ler(*a):
+        lidas.append(a)
+        return [dict(x) for x in parcial]
+    p = _varrer(cache, mencoes=[men], ler=ler)
+    igual([(x["key"], x["texto"]) for x in p["voce"]], [(f"aw:C1:{R}", men["text"])], "vale o que a busca trouxe")
+    p = _varrer(cache, mencoes=[men], ler=ler, agora=AGORA + 1000)
+    igual(len(lidas), 2, "relê depois de 15 min")
+    igual([x["key"] for x in p["voce"]], [f"aw:C1:{R}"], "continua em Responder")
+    # a leitura inteira chega à marcação e nela não há pedido (menção apagada): aí sim sai
+    inteira = [{k: v for k, v in x.items() if k != "incompleta"} for x in parcial] + [
+        {"ts": L, "user": "U0ANA01", "userName": "Ana Prado", "text": "consegue ver isso?"}]
+    igual(_varrer(cache, mencoes=[men], ler=lambda *a: inteira, agora=AGORA + 2000)["voce"], [])
+
+
+@teste
+def promessa_com_hora_por_extenso_e_confirmacao_no_fim():
+    casos = {"Te mando hoje às 17 horas": ["2026-12-18T17:00"], "Entrego até as 15 horas de amanhã": ["2026-12-19T15:00"],
+             "Mando pelas 15 horas": ["2026-12-18T15:00"], "Mando o relatório até sexta, tá bom?": ["2026-12-25"],
+             "Te entrego amanhã, fechou?": ["2026-12-19"], "Consigo mandar até as 17h, serve?": ["2026-12-18T17:00"],
+             "Will have it ready tomorrow, is that fine?": ["2026-12-19"],
+             "Mando hoje às 16h, ok pra você?": ["2026-12-18T16:00"], "Entrego 2/3": ["2027-03-02"],
+             "Levei 10 horas nisso, mando amanhã": ["2026-12-19"], "Rodo 3/4 dos testes hoje": ["2026-12-18"]}
+    for txt, esperado in casos.items():
+        igual(_prom_em(txt), esperado, txt)
+    for txt in ("Pode mandar amanhã, ok?", "Consegue mandar amanhã, pode ser?", "Quem vai rodar o deploy amanhã?"):
+        igual(_prom_em(txt), [], txt)
+
+
+@teste
+def dm_que_ja_nao_pede_resposta_nao_gasta_leitura():
+    t = f"{AGORA - 7200:.6f}"
+    conversas = [{"id": f"D{i}", "tipo": "dm", "latest": t, "label": f"@Pessoa {i}"} for i in range(25)]
+    conversas.append({"id": "D99", "tipo": "dm", "latest": t, "label": "@Ana Prado"})
+    lidas = []
+
+    def ler(ch, th, oldest, limite):
+        lidas.append(ch)
+        if ch.startswith("D"):
+            return [{"ts": t, "user": "U0ANA01", "userName": "Ana Prado", "text": "Revisa hoje?" if ch == "D99" else "valeu!"}]
+        return [{"ts": th, "user": ME, "userName": ME_NOME, "text": "Alguém revisa?", "eu": True}]
+    cache = {}
+    PD.Varredura(ME, ler, cache, agora=AGORA, orcamento=30).rodar(conversas, [], [], set())
+    igual(len(lidas), 26)
+    lidas.clear()
+    root = f"{AGORA - 9000:.6f}"
+    minha = {"ts": f"{AGORA - 5000:.6f}", "channel": "C1", "tipo": "canal", "user": ME, "text": "Alguém revisa?",
+             "raw": "Alguém revisa?", "thread_ts": root, "label": "#aurora"}
+    p = _varrer(cache, conversas, minhas=[minha], ler=ler, agora=AGORA + 901)
+    igual(sorted(lidas), ["C1", "D99"], "relê só quem ainda espera resposta; sobra leitura para a sua pergunta")
+    igual([x["key"] for x in p["outros"]], [f"ao:C1:{root}"])
+    igual([x["key"] for x in p["voce"]], ["aw:D99"])
+
+
+@teste
+def lote_grande_nao_apaga_o_que_o_claude_ainda_nao_leu():
+    # depois de uma noite fechado, um canal acompanhado chega em lotes: o segundo lote não pode
+    # empurrar para fora as mensagens do primeiro que o Claude ainda não leu
+    from fio import store as ST
+    with _estado_local():
+        s = ST.Store()
+        k = s.seguir(K, "#aurora")
+        lote = lambda a, b: [{"ts": f"{AGORA + i:.6f}", "user": "U0RUI01", "text": f"m{i}"} for i in range(a, b)]
+        um = s.juntar_mensagens(k, lote(0, 150))
+        s.coletou(k, AGORA + 149, um)
+        dois = s.juntar_mensagens(k, lote(150, 300))
+        s.coletou(k, AGORA + 299, dois)
+        c = s.data["seguidas"][k]
+        igual(len(c["mensagens"]), 300, "as 150 do primeiro lote continuam guardadas")
+        igual(len(c["pendentes"]), 300, "e continuam esperando a leitura")
+        c["pendentes"] = []   # o Claude leu
+        s.juntar_mensagens(k, lote(300, 301))
+        igual(len(c["mensagens"]), ST.MAX_MSGS, "depois de lidas, o corte normal volta")
+
+
+@teste
+def link_codigo_e_citacao_nao_viram_pergunta_nem_promessa():
+    t = f"{AGORA - 7200:.6f}"
+    doc = "segue o doc atualizado https://docs.google.com/document/d/1AbC/edit?usp=sharing"
+    # a sua mensagem com link numa thread não fica em Aguardando; uma pergunta de verdade com link fica
+    # o '?' colado no fim do link (o Slack manda '<url>?') é a pergunta, não parte do link
+    pr = "@Ana Prado consegue revisar https://github.com/org/repo/pull/12?"
+    for txt, esperado in ((doc, []), ("você revisa https://x.com/a?b=1 até amanhã?", [f"ao:C1:{t}"]),
+                          (pr, [f"ao:C1:{t}"])):
+        minha = {"ts": t, "channel": "C1", "tipo": "canal", "user": ME, "text": txt, "raw": txt, "thread_ts": t,
+                 "label": "#aurora"}
+        p = _varrer({}, minhas=[minha], ler=lambda *a: [dict(minha, eu=True)])
+        igual([x["key"] for x in p["outros"]], esperado, txt)
+    # link da gravação (ou uma citação com '?') no grupo não vai para Responder; a pergunta que termina no link vai
+    for txt, esperado in (("segue a gravação https://zoom.us/rec/share/abc?pwd=XYZ", []), ("> dá até sexta?\nanotado aqui", []),
+                          ("alguém consegue aprovar https://github.com/org/repo/pull/12?", ["aw:G1"])):
+        lido = [{"ts": t, "user": "U0ANA01", "userName": "Ana Prado", "text": txt}]
+        p = _varrer({}, [{"id": "G1", "tipo": "grupo", "latest": t, "label": "Ana, Bia"}], ler=lambda *a: lido)
+        igual([x["key"] for x in p["voce"]], esperado, txt)
+    # o link da call foi a sua última mensagem na DM: não é pergunta esperando resposta; 'aprova <link>?' é
+    for txt, esperado in (("aqui o link https://meet.google.com/abc?authuser=0", []),
+                          ("consegue aprovar https://docs.google.com/x/edit?", ["ao:D1"])):
+        minha = {"ts": t, "channel": "D1", "tipo": "dm", "user": ME, "text": txt, "thread_ts": None}
+        p = _varrer({}, [{"id": "D1", "tipo": "dm", "latest": t, "label": "@Ana"}], minhas=[minha])
+        igual([x["key"] for x in p["outros"]], esperado, txt)
+    certo(PD._fechamento("valeu! https://x.com/a?b=1"), "valeu com link encerra")
+    certo(not PD._fechamento("https://docs.google.com/x"), "só um link não encerra")
+    certo(not PD._fechamento("```\nERRO 500\n```"), "só um log não encerra")
+    # log ou código colado não é promessa sua; a frase de verdade, com link junto, continua sendo
+    for txt in ("olha o erro que deu:\n```\n2026-12-18 14:02:11 ERROR deploy failed\nwill retry deploy in 10 min\n```",
+                "```\n# envio o relatório amanhã às 9h pelo cron\n```",
+                "a mensagem do bot é `vou te mandar o resumo amanhã às 9h`, tá estranha"):
+        igual(_prom_em(txt), [], txt)
+    igual(_prom_em("te mando o doc amanhã https://docs.google.com/x?usp=sharing"), ["2026-12-19"])
+
+
+@teste
+def mencao_de_webhook_e_resposta_na_thread_de_mensagem_tambem_enviada():
+    # alerta de plantão (webhook) que marca você: não vira Responder de "?" nem gasta leitura
+    L = f"{AGORA - 3600:.6f}"
+    men = {"ts": L, "channel": "C1", "user": None, "userName": "Plantão", "text": "@Lucas você está de plantão hoje",
+           "thread_ts": None, "channelName": "#geral", "permalink": "x", "bot": True}
+    lidas = []
+    p = _varrer({}, mencoes=[men], ler=lambda *a: lidas.append(a))
+    igual((p["voce"], len(lidas)), ([], 0))
+    # a pessoa respondeu na thread marcando "também enviar para a conversa"; você respondeu na thread
+    t0, t1, t2 = (f"{AGORA - s:.6f}" for s in (7200, 5000, 3000))
+    for tipo, ch in (("dm", "D1"), ("grupo", "G1")):
+        lido = [{"ts": t0, "user": ME, "userName": ME_NOME, "text": "segue o orçamento", "eu": True},
+                {"ts": t1, "user": "U0ANA01", "userName": "Ana Prado", "thread_ts": t0, "mencionaMe": True,
+                 "text": "@Lucas faltou o item 3, consegue mandar hoje?"}]
+        minhas = [{"ts": t0, "channel": ch, "tipo": tipo, "user": ME, "text": "segue o orçamento", "thread_ts": None},
+                  {"ts": t2, "channel": ch, "tipo": tipo, "user": ME, "text": "mandei agora, confere", "thread_ts": t0}]
+        conversa = [{"id": ch, "tipo": tipo, "latest": t1, "label": "Ana"}]
+        cache = {}
+        igual([x["key"] for x in _varrer(cache, conversa, minhas=minhas[:1], ler=lambda *a: lido)["voce"]], [f"aw:{ch}"])
+        igual(_varrer(cache, conversa, minhas=minhas, ler=lambda *a: lido)["voce"], [], tipo)
+        # a ponte (viu_resposta) conta como respondida em "Fechar o dia" pelo respondi no cache
+        certo(any(d.get("respondi") for d in cache[f"dm:{ch}"]["depois"]), f"{tipo}: resposta na thread marcada")
+
+
+@teste
+def caderno_manda_o_fim_da_mensagem_nova_longa():
+    passos = "*Próximos passos* • @Lucas sobe o hotfix do checkout até sexta • @Rui revisa o PR #42 amanhã"
+    longa = {"ts": f"{AGORA:.6f}", "userName": "Ana Prado", "text": "Resumo da reunião. " + "detalhes do escopo " * 70 + passos}
+    enorme = dict(longa, ts=f"{AGORA + 1:.6f}", text="começo " + "x" * 6000 + " fim da ata")
+    velha = dict(longa, ts=f"{AGORA - 60:.6f}")
+    ctx, novas, _ = C.numerar([velha], [longa, enorme])
+    certo(len(longa["text"]) > C.MAX_TEXTO and passos in novas, "a mensagem nova inteira, com os próximos passos")
+    certo("começo" in novas and "fim da ata" in novas and "(meio cortado)" in novas, "a enorme: o começo e o fim")
+    certo(passos not in ctx and "(cortado)" in ctx, "a de contexto continua cortada em MAX_TEXTO")
+    muitas = [dict(longa, ts=f"{AGORA + i:.6f}", text="y" * 3000 + " fim") for i in range(150)]
+    _, novas, _ = C.numerar([], muitas)
+    certo(len(novas) < 150 * C.MAX_TEXTO + C.MAX_FOLGA + 150 * 80 and novas.count(" fim") == 150,
+          "com muitas, o total tem teto e cada uma mantém o fim")
+
+
+@teste
+def agente_no_node_threads_de_app_blocos_canais_sistema_e_versoes():
+    import json
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        print("        (sem node: pulado)")
+        return
+    r = subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "agente.js")],
+                       capture_output=True, text=True, timeout=60)
+    v = json.loads((r.stdout.strip().splitlines() or ["{}"])[-1])
+    certo("erro" not in v and v.get("raizes") and v.get("conteudo"), v.get("erro") or r.stderr[-400:])
+    textos = ["mensagem normal", "<@U0ME001> pega esse até amanhã 17h?", "da call: <@U0ME001> sobe o hotfix hoje",
+              "<@U0ME001> revisa esse PR?"]
+    igual(v["raizes"], [textos, [True, True, True], 4, True, [[True, True]]],
+          "thread de raiz de app, huddle e apagada é lida; menção de webhook chega ao ler() como app")
+    c = v["conteudo"]
+    igual(c[:4], ["Pedido de acesso\n*Quem:* <@U0RUI01|Ana Prado>\n*Sistema:* Jira",
+                  "Deploy de produção terminou com erro\nResponsável: <@U0ME001|Ana Prado>", "Build 42 falhou",
+                  "prévia do site"], "blocos, pré-texto e campos do app no chat, sem o texto de reserva")
+    igual(c[4:6], ["postei em <#C0SALES|sales-system> e em <#C0NOVO|novo>", 1], "canal sem nome ganha o nome (uma consulta)")
+    igual(c[6:9], ["mudou o tema para “Sprint 12 & entrega @Ana Prado”", ["fez uma chamada", 2, True],
+                   "tornou o canal privado"], "aviso do sistema com o valor novo; a chamada com a thread")
+    igual(c[9], ["Pedido de acesso\n*Quem:* <@U0RUI01>\n*Sistema:* Jira",
+                 "olha isso\n[December 10th, 2026 6:08 PM] rui: o deploy caiu", "veja https://x.com",
+                 "postei em <#C0SALES|sales-system> e em <#C0NOVO|novo>", True],
+          "o caderno vê os blocos e a mensagem compartilhada (a prévia de link não); app marcado")
+    igual(c[10], [["<@U0ME001> preciso do relatório até quinta", f"{1797600000 - 5:.6f}", True]],
+          "mensagem editada volta à parte (e diz se marca você)")
+    igual(c[11:14], ["olha isso", [[False, "Ana Prado"], [True, "Plantão"]], [139, False]],
+          "jeito de escrever só com o que a pessoa escreveu; menção de app; tema sem emoji partido")
+    igual(c[14], ["cc <!subteam^S0DEV|@devs> e <!subteam^S0SUMIU|> até 18 de dez"] * 2 + [1],
+          "grupo de pessoas citado sem nome ganha o @ dele (a lista dos grupos uma vez só); a data vira o texto dela")
+    igual(c[15], ["valeu! <https://github.com/org/repo/pull/12>", False],
+          "a prévia que um app faz do link (título com '?', TODO com menção) não entra no texto nem marca você")
+    igual(c[16], "Pedido de acesso\n*Quem:* <@U0RUI01>\n*Sistema:* Jira",
+          "thread acompanhada de raiz de app tem o título dos blocos, não o texto de reserva")
+    igual(v["versoes"], [1, 1, 1, 1, "v2", True], "a versão nova solta os ouvintes da anterior")
+
+
+@teste
+def agente_no_node_sessao_recusada_e_ultima_resposta():
+    import json
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        print("        (sem node: pulado)")
+        return
+    r = subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "agente.js")],
+                       capture_output=True, text=True, timeout=60)
+    v = json.loads((r.stdout.strip().splitlines() or ["{}"])[-1])
+    certo("erro" not in v and v, v.get("erro") or r.stderr[-400:])
+    igual(v["sessao"], [[True, None, None, False], [True, None, 0, False], [True, "invalid_auth", 0, False],
+                        [True, None, 0, False], [True, "invalid_auth", 0, False], [True, None, 62000, False],
+                        [False, None, 62000, False]],
+          "hora da última resposta boa; token recusado; entrou de novo sem recarregar; confere o mesmo token "
+          "uma vez por minuto; saiu da conta (o token nunca sai da página)")
+    igual(v["espacos"], [["T1", "U0ME001", None]] + [["T1", "U0ME001", "invalid_auth"]] * 2
+          + [["T1", "U0ME001", None], ["T2", "U0ME002", None]],
+          "token recusado com outro espaço aberto no Slack: relê o mesmo espaço (não troca calado); "
+          "só cai no espaço aberto quando o seguido sumiu")
+    igual(v["usuarios"], [["Ana", "Rui"], "fatal_error", ["Ana", "Rui"]],
+          "uma página do users.list que falha na releitura avisa (a lista boa fica), sem lista cortada")
+
+
+def _ponte_com_pagina(respostas):
+    """Uma ponte com uma página de mentira: respostas[i] é o window.__FIO.me() de cada conferência."""
+    from fio.bridge import Bridge
+    from unittest.mock import Mock
+    b = Bridge.__new__(Bridge)
+    b.store, b._me, b.sem_login, b._versao_agente = Mock(), {}, False, "v"
+    b._con_lock = __import__("threading").RLock()
+    fila = list(respostas)
+    b.cdp = Mock(_alive=True)
+    b.cdp.evaluate = Mock(side_effect=lambda expr, **kw: fila.pop(0) if "me()" in expr else True)
+    b._call = Mock(return_value={"U0ME001": {"nome": "Lucas Lomiento"}})
+    return b
+
+
+@teste
+def sessao_do_slack_recusada_nao_fica_verde():
+    eu = {"userId": "U0ME001", "teamId": "T1", "hasToken": True}
+    b = _ponte_com_pagina([eu, {"hasToken": False}, {**eu, "erroLogin": "invalid_auth"}, eu])
+    certo(b._garantir_agente() and b._me["hasToken"] and not b.sem_login, "logado")
+    certo(not b._garantir_agente() and not b._me["hasToken"] and b.sem_login, "saiu da conta: sem a sessão velha")
+    certo(not b._garantir_agente() and b.sem_login, "o Slack recusou o token")
+    certo(b._garantir_agente() and b._me["hasToken"] and b._me.get("nomeCompleto") == "Lucas Lomiento"
+          and not b.sem_login, "entrou de novo com a mesma conta")
+    # o chat também não passa a sessão velha adiante
+    b2 = _ponte_com_pagina([{"hasToken": False}])
+    b2._me = {"userId": "U0ME001", "hasToken": False}
+    certo(not b2._slack(), "chat sem sessão")
+
+
+@teste
+def queda_do_claude_nao_desliga_a_leitura_e_login_pausa_sem_contar():
+    from fio import bridge
+    from unittest.mock import Mock
+    with _estado_local():
+        b = _ponte_sem_slack()
+        b.store.save = Mock()
+        a, c = {"name": "#a", "falhas": 0}, {"name": "#c", "falhas": 0}
+        b.store.data["seguidas"] = {"A": a, "C": c}
+        for i in range(5):   # bem mais que FALHAS_MAX, todas de rede/tempo esgotado
+            b._falhou(a, "A", ["tempo esgotado", "API Error: 529 overloaded", "fetch failed"][i % 3], T0 + i)
+        certo(a["erro_passageiro"] and not b._parou(a), "queda passageira: espera mais, mas não desiste")
+        igual(b._ritmo({**a, "channel": "C1", "mensagens": [_m(T0)], "pendentes": [_m(T0)["ts"]]}, T0 + 10)["motivo"],
+              "falhou", "espera (até 2 h), não para")
+        certo(b._pode_tentar(a, T0 + 4 + 7200 * bridge.RITMO_ESCALA), "tenta de novo depois de 2 h")
+        # sem login: a leitura automática pausa, a conversa não soma falha, e o aviso sai uma vez só
+        for _ in range(3):
+            b._falhou(c, "C", "Invalid API key · Please run /login", T0)
+        igual((c["falhas"], (b.store.data["claude_pausa"] or {}).get("conta")), (0, True), "não é falha da conversa")
+        igual(sum("conta do Claude" in e["texto"] for e in b.store.data["eventos"]), 1, "um aviso")
+        certo(not any("Invalid" in e["texto"] or "529" in e["texto"] for e in b.store.data["eventos"]),
+              "o texto técnico fica no fio.log")
+        # erro de formato, sempre igual: aí sim para depois de 3
+        for i in range(3):
+            b._falhou(c, "C", "Error: something went wrong", T0 + i)
+        certo(b._parou(c) and c["analise_pendente"], "falha de verdade: só pelo clique")
+
+
+@teste
+def ciclo_sem_novidade_nao_regrava_o_estado():
+    from fio.store import Store
+    from unittest.mock import patch
+    with _estado_local():
+        s = Store()
+        men = [{"ts": "1.0", "text": "oi", "channel": "C1"}]
+        p = {"voce": [{"key": "aw:D1", "ultima_ts": "1.0"}], "outros": [], "promessas": [], "atualizado": 1, "lidas": 3}
+        s.set_mencoes([dict(m) for m in men]); s.set_recentes([{"id": "C1"}]); s.set_secoes([{"id": "S1"}])
+        s.set_pendencias(copy.deepcopy(p))
+        with patch.object(s, "save", wraps=s.save) as gravou:
+            mudou = [s.set_mencoes([dict(m) for m in men]), s.set_recentes([{"id": "C1"}]), s.set_secoes([{"id": "S1"}]),
+                     s.set_pendencias({**copy.deepcopy(p), "atualizado": 2, "lidas": 5})]
+            igual((mudou, gravou.call_count), ([False] * 4, 0), "nada mudou: nada gravado")
+            igual(s.data["pendencias"]["atualizado"], 2, "a hora da varredura fica na memória")
+            s._pend_gravado -= 601
+            certo(not s.set_pendencias(copy.deepcopy(p)) and gravou.call_count == 1, "o cache vai para o disco a cada 10 min")
+            certo(s.set_recentes([{"id": "C2"}]) and gravou.call_count == 2, "mudou: grava")
+
+
+@teste
+def tema_com_emoji_cortado_nao_impede_de_gravar():
+    from fio import store as ST
+    from unittest.mock import patch
+    with _estado_local():
+        with patch.object(ST, "ESTILO_FILE", os.path.join(ST.DATA_DIR, "estilo.json")):
+            tema = "x" * 139 + "\ud83d"   # a página cortou o emoji ao meio
+            s = ST.Store()
+            s.set_recentes([{"id": "C1", "tema": tema}])
+            s.set_config({"avisos": False})
+            s.set_estilo({"guia": "curto " + tema})
+            igual(ST.Store().data["recentes"][0]["tema"], tema, "volta igual do disco")
+            igual(s.get_estilo()["guia"], "curto " + tema)
+
+
+@teste
+def trocar_arquivo_espera_o_antivirus_no_windows():
+    from fio import sistema as S
+    from unittest.mock import patch
+    falhas = [PermissionError(32, "em uso")] * 2
+    feitos = []
+
+    def troca(a, b):
+        if falhas:
+            raise falhas.pop()
+        feitos.append((a, b))
+    with patch.object(S, "WINDOWS", True), patch.object(S.os, "replace", troca), patch.object(S.time, "sleep"):
+        S.trocar_arquivo("a.tmp", "a")
+    igual(feitos, [("a.tmp", "a")], "tentou de novo")
+    with patch.object(S, "WINDOWS", False), patch.object(S.os, "replace", side_effect=PermissionError(13, "x")):
+        try:
+            S.trocar_arquivo("a.tmp", "a")
+            certo(False, "no Linux não insiste")
+        except PermissionError:
+            pass
+
+
+@teste
+def porta_do_slack_nao_passa_pelo_proxy():
+    import http.server
+    import json
+    import threading
+    from unittest.mock import patch
+    from fio.cdp import CDP
+
+    class Pagina(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            corpo = json.dumps([{"type": "page", "url": "http://127.0.0.1/", "webSocketDebuggerUrl": "ws://x"}]).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(corpo)))
+            self.end_headers()
+            self.wfile.write(corpo)
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Pagina)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        env = {k: v for k, v in os.environ.items() if k.lower() not in ("no_proxy", "http_proxy")}
+        with patch.dict(os.environ, {**env, "http_proxy": "http://127.0.0.1:9"}, clear=True):
+            igual(CDP.pick_slack(srv.server_address[1]), "ws://x", "com proxy no sistema")
+    finally:
+        srv.shutdown()
+
+
+@teste
+def claude_erros_viram_frase_simples_e_ambiente_mantem_o_git_bash():
+    from fio import claude as CL
+    from unittest.mock import patch
+    certo(CL.sem_conta("Invalid API key · Please run /login") and not CL.passageiro("Invalid API key"), "login")
+    certo(all(CL.passageiro(e) for e in ("tempo esgotado", "API Error: 529 {\"type\":\"overloaded_error\"}",
+                                         "API Error: 500 Internal server error", "Connection error.")), "rede")
+    certo(not CL.sem_conta("Error: something went wrong") and not CL.passageiro("Error: something went wrong"),
+          "falha comum")
+    igual(CL.explicar("tempo esgotado"), "sem conexão com o Claude agora")
+    with patch.object(CL.sistema, "claude_cmd", return_value=["/caminho/que/nao/existe/claude-fio-teste"]):
+        r = CL._run("s", "p", None)
+    certo(CL.sem_conta(r["_erro"]), "sem o Claude instalado: pede a instalação, não conta falha")
+    with patch.dict(os.environ, {"CLAUDE_CODE_GIT_BASH_PATH": "C:\\Git\\bin\\bash.exe", "CLAUDE_CODE_ENTRYPOINT": "cli",
+                                 "CLAUDECODE": "1"}):
+        env = CL._env()
+    igual(("CLAUDE_CODE_GIT_BASH_PATH" in env, "CLAUDE_CODE_ENTRYPOINT" in env, "CLAUDECODE" in env), (True, False, False))
+
+
+@teste
+def chat_guarda_so_as_conversas_recentes_na_memoria():
+    from fio.bridge import Bridge
+    from fio import chat as CH
+    from unittest.mock import Mock
+    b = Bridge.__new__(Bridge)
+    b._abertos, b._chat_cache, b.emit = {("C0", None)}, {}, Mock()
+    b._slack = Mock(return_value=True)
+    b._call = Mock(side_effect=lambda expr, timeout=0: {"ok": True, "mensagens": [{"ts": "1.0", "text": expr}]})
+    for i in range(CH.CACHE_CONVERSAS + 15):
+        b._ler_chat(f"C{i}", None)
+    igual(len(b._chat_cache), CH.CACHE_CONVERSAS + 1, "as 20 últimas e a aberta na janela")
+    certo(("C0", None) in b._chat_cache and (f"C{CH.CACHE_CONVERSAS + 14}", None) in b._chat_cache, "ficam a aberta e a última")
+
+
+@teste
+def conexoes_conectando_ou_sem_login_e_claude_que_voltou():
+    from fio import nucleo
+    from unittest.mock import Mock, patch
+    falso = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude-falso", "claude")
+    n = nucleo.Nucleo()
+    n.store = Mock(data={"slack_ok": False, "me": {}, "claude_pausa": {"ate": 9e12, "t": 1, "conta": True}})
+    n.bridge = Mock(sem_login=False)
+    with patch.dict(os.environ, {"FIO_CLAUDE": falso}), \
+            patch.object(nucleo.sistema, "tem_claude", return_value=True), \
+            patch.object(nucleo.sistema, "slack_aberto", return_value=True), \
+            patch.object(nucleo.CDP, "targets", return_value=[{"type": "page"}]):
+        certo(falso in nucleo.sistema.claude_cmd(), "o teste não pode chamar o Claude de verdade")
+        out = n._checar_()
+        igual((out["slack_porta"], out["slack_sem_login"]), (True, False), "porta aberta, a ponte ainda não leu")
+        certo(n.bridge.acordar.called, "a porta abriu: a ponte conecta já")
+        igual(n.store.data["claude_pausa"], None, "entrou no Claude: a leitura automática volta")
+        n.bridge.sem_login = True
+        certo(n._checar_()["slack_sem_login"], "a ponte leu a página e não achou a sessão")
+
+
+@teste
+def abrir_slack_com_o_slack_normal_aberto_avisa_a_janela():
+    # o lançador só traria o Slack normal para a frente: a janela precisa oferecer "Fechar e reabrir"
+    import subprocess
+    from unittest.mock import patch
+    from fio import nucleo as N
+    n = N.Nucleo.__new__(N.Nucleo)
+    avisos = []
+    n._na_ui = lambda fn, r: avisos.append(r)
+    for porta, aberto, perfil_do_fio, esperado in ((False, True, False, True), (False, True, True, False),
+                                                   (False, False, False, False), (True, True, False, False)):
+        avisos.clear()
+        pgrep = subprocess.CompletedProcess([], 0 if perfil_do_fio else 1)
+        with patch.object(N.sistema, "WINDOWS", False), patch.object(N, "_bg", lambda fn, *a: fn(*a)), \
+                patch.object(N.CDP, "targets", **({"return_value": [{"type": "page"}]} if porta else {"side_effect": OSError})), \
+                patch.object(N.sistema, "slack_aberto", return_value=aberto), \
+                patch("subprocess.run", return_value=pgrep), patch("subprocess.Popen") as executar:
+            n._abrir_slack()
+        igual(executar.call_args.args[0], [N.LANCADOR_SLACK], "o Slack abre (ou vem para a frente) de todo jeito")
+        igual(avisos, [{"acao": "abrir_slack", "aberto_sem_porta": True}] if esperado else [],
+              f"porta={porta} aberto={aberto} perfil do Fio={perfil_do_fio}")
+
+
+@teste
+def ponte_decodifica_o_amp_por_ultimo():
+    from fio.bridge import _expand
+    igual(_expand("&amp;lt;b&amp;gt; e a &lt; b &amp;&amp; c", {}), "&lt;b&gt; e a < b && c", "o &lt; escrito pela pessoa fica")
+
+
+# ---- instalar.sh, bin/fio e o Windows (simulado) -------------------------------------------------
+def _clone_falso(d: str) -> str:
+    """Um clone (o .git) com o mínimo que o instalar.sh usa, e o instalar.sh de verdade."""
+    import shutil
+    app = os.path.join(d, "meu clone")
+    for nome in ("bin/fio", "bin/fio-slack", "ui/fio.svg", "ui/fio-symbolic.svg", ".git"):
+        os.makedirs(os.path.dirname(os.path.join(app, nome)), exist_ok=True)
+        open(os.path.join(app, nome), "w").close()
+    shutil.copy(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "instalar.sh"), app)
+    return app
+
+
+def _instalar(app: str, home: str, caminho: str, *args, script="instalar.sh"):
+    import subprocess
+    env = {"HOME": home, "XDG_DATA_HOME": os.path.join(home, "dados"), "XDG_CONFIG_HOME": os.path.join(home, ".config"),
+           "PATH": caminho}
+    return subprocess.run(["bash", os.path.join(app, script), *args], env=env, capture_output=True, text=True,
+                          timeout=120)
+
+
+@teste
+def instalar_troca_o_slack_ao_entrar_e_o_remover_devolve():
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="fio-instalar-") as d:
+        app, home, falsos = _clone_falso(d), os.path.join(d, "home"), os.path.join(d, "falsos")
+        os.makedirs(falsos)
+        with open(os.path.join(falsos, "slack"), "w") as f:   # um Slack no PATH (o instalar.sh só confere se existe)
+            f.write("#!/bin/sh\n")
+        os.chmod(os.path.join(falsos, "slack"), 0o755)
+        caminho = falsos + ":/usr/bin:/bin"
+        # o "Launch on Login" do Slack do pacote: um link para o atalho do sistema, que abre sem a porta
+        auto = os.path.join(home, ".config", "autostart", "slack.desktop")
+        os.makedirs(os.path.dirname(auto))
+        os.symlink("/usr/share/applications/slack.desktop", auto)
+        r = _instalar(app, home, caminho)
+        if "faltam o GTK" in r.stdout:
+            print("        (sem o GTK 4 e o WebKit 6 neste Python: pulado)")
+            return
+        igual(r.returncode, 0, r.stdout + r.stderr)
+        with open(auto) as f:
+            atalho = f.read()
+        certo(not os.path.islink(auto) and "/.local/bin/fio-slack" in atalho, "o Slack ao entrar abre pelo Fio")
+        igual(os.readlink(auto + ".fio-bak"), "/usr/share/applications/slack.desktop", "o original fica guardado")
+        _instalar(app, home, caminho)
+        igual(os.readlink(auto + ".fio-bak"), "/usr/share/applications/slack.desktop", "rodar de novo não troca a cópia")
+        r = _instalar(app, home, caminho, "--remover")
+        igual(r.returncode, 0, r.stdout + r.stderr)
+        igual(os.readlink(auto), "/usr/share/applications/slack.desktop", "o --remover devolve o link do Slack")
+        certo(not os.path.lexists(auto + ".fio-bak"), "sem sobra")
+        # desligado no Slack depois de instalar (ele apaga o arquivo): o --remover não religa
+        _instalar(app, home, caminho)
+        os.remove(auto)
+        _instalar(app, home, caminho, "--remover")
+        certo(not os.path.lexists(auto) and not os.path.lexists(auto + ".fio-bak"), "a opção continua desligada")
+        # sem o Slack instalado, nenhum atalho "Slack" que não abre nada
+        with open(os.path.join(app, "instalar.sh")) as f:
+            texto = f.read()
+        achar = 'if [ -x /usr/bin/slack ] || [ -x /snap/bin/slack ] || tem slack || [ "$SLACK_ID" = "com.slack.Slack.desktop" ]; then'
+        certo(achar in texto, "a conferência do Slack mudou: ajuste o teste")
+        with open(os.path.join(app, "sem-slack.sh"), "w") as f:
+            f.write(texto.replace(achar, "if false; then"))
+        outra = os.path.join(d, "outra")
+        r = _instalar(app, outra, caminho, script="sem-slack.sh")
+        igual(r.returncode, 0, r.stdout + r.stderr)
+        certo("rode ./instalar.sh de novo" in r.stdout, r.stdout)
+        apps = os.listdir(os.path.join(outra, "dados", "applications"))
+        certo("fio.desktop" in apps and not [a for a in apps if "lack" in a], f"só o atalho do Fio: {apps}")
+
+
+@teste
+def instalar_e_bin_fio_usam_o_python_com_gtk_mesmo_com_venv_no_path():
+    import shutil
+    import subprocess
+    import tempfile
+    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with tempfile.TemporaryDirectory(prefix="fio-python-") as d:
+        venv = os.path.join(d, "venv")
+        if subprocess.run([sys.executable, "-m", "venv", "--without-pip", venv], capture_output=True).returncode:
+            print("        (sem o módulo venv: pulado)")
+            return
+        app, home = _clone_falso(d), os.path.join(d, "home")
+        caminho = os.path.join(venv, "bin") + ":/usr/bin:/bin"   # o venv (sem o gi) na frente, como o conda
+        r = _instalar(app, home, caminho)
+        if "faltam o GTK" in r.stdout:
+            certo(os.path.join(venv, "bin", "python3") in r.stdout, "a mensagem diz qual Python foi testado")
+            print("        (sem o GTK 4 e o WebKit 6 no Python do sistema: pulado)")
+            return
+        linha = next(x for x in r.stdout.splitlines() if "GTK 4 e WebKitGTK 6.0" in x)
+        certo(venv not in linha, f"o instalador escolhe o Python com o GTK: {linha}")
+        # o bin/fio também: um fio/__main__.py de mentira mostra com que Python ele abriu
+        shutil.copy(os.path.join(raiz, "bin", "fio"), os.path.join(app, "bin", "fio"))
+        os.makedirs(os.path.join(app, "fio"))
+        open(os.path.join(app, "fio", "__init__.py"), "w").close()
+        with open(os.path.join(app, "fio", "__main__.py"), "w") as f:
+            f.write("import sys\nprint(sys.executable)\n")
+        r = subprocess.run(["bash", os.path.join(app, "bin", "fio")], env={"HOME": home, "PATH": caminho},
+                           capture_output=True, text=True, timeout=60)
+        certo(r.returncode == 0 and r.stdout.strip() and venv not in r.stdout, r.stdout + r.stderr)
+
+
+@teste
+def entrar_no_claude_no_windows_mantem_o_caminho_com_espaco_e_arroba():
+    import re as _re
+    from unittest.mock import patch
+    from fio import sistema as S
+    npm = r"C:\Users\João Silva\AppData\Roaming\npm\node_modules\@anthropic-ai\claude-code"
+    for cmd in ([npm + r"\bin\claude.exe"], [r"C:\Program Files\nodejs\node.exe", npm + r"\cli.js"]):
+        with patch.object(S, "WINDOWS", True), patch.object(S, "claude_cmd", return_value=cmd), \
+                patch("subprocess.Popen") as abrir:
+            S.abrir_terminal_claude()
+        linha = abrir.call_args.args[0]
+        igual(abrir.call_args.kwargs.get("creationflags"), 0x10, "console novo")
+        certo(isinstance(linha, str) and linha.startswith("cmd.exe /s /k "), linha)
+        # o cmd /s tira só a primeira e a última aspa do que vem depois do /k; o resto vira o comando
+        resto = linha.split(" /k ", 1)[1]
+        ultima = resto.rindex('"')
+        resto = resto[resto.index('"') + 1:ultima] + resto[ultima + 1:]
+        igual([a or b for a, b in _re.findall(r'"([^"]*)"|(\S+)', resto)], cmd, "cada caminho chega inteiro")
+
+
+def _ps_entre_aspas(script: str, inicio: int) -> str:
+    """O texto entre '…' a partir de inicio, como o PowerShell lê: ' ‘ ’ ‚ ‛ fecham; duas seguidas valem uma."""
+    aspas, i, saida = "'\u2018\u2019\u201a\u201b", inicio, []
+    while script[i] not in aspas or script[i + 1:i + 2] and script[i + 1] in aspas:
+        saida.append(script[i + 1] if script[i] in aspas else script[i])
+        i += 2 if script[i] in aspas else 1
+    return "".join(saida)
+
+
+@teste
+def atualizador_do_windows_aceita_aspa_tipografica_no_caminho():
+    import hashlib
+    import tempfile
+    from unittest.mock import patch
+    from fio import atualizacao as A
+    from fio import sistema as S
+    with tempfile.TemporaryDirectory(prefix="Ana D\u2019Ávila d'água \u2018x\u201a ") as d:
+        setup = os.path.join(d, "Fio-9.9.9-setup.exe")
+        with open(setup, "wb") as f:
+            f.write(b"x")
+        with patch("subprocess.Popen") as abrir:
+            A.instalar_quando_fechar(setup, hashlib.sha256(b"x").hexdigest())
+        ps = abrir.call_args.args[0][-1]
+        igual(_ps_entre_aspas(ps, ps.index("$arquivo = '") + 12), setup, "o PowerShell lê o caminho inteiro")
+        with patch.object(S, "WINDOWS", True), patch("subprocess.run") as rodar:
+            rodar.return_value.stdout = ""
+            A.escolher_pasta(d)
+        ps = rodar.call_args.args[0][-1]
+        igual(_ps_entre_aspas(ps, ps.index("if ('") + 5), d, "a pasta inicial também")
+
+
+class _WinFalso:
+    """O user32 e o dwmapi do Windows, de mentira: janelas (hwnd, título, classe, pid) e o que a barra recebeu."""
+
+    def __init__(self, janelas):
+        self.janelas, self.atributos, self.mostrar, self.minimizada = janelas, {}, [], False
+        fio_win = self
+
+        class _Funcao:
+            def __init__(s, fn):
+                s.fn = fn
+
+            def __call__(s, *a):
+                return s.fn(*a)
+
+        def achar(_pai, depois, _classe, titulo):
+            hs = [j[0] for j in fio_win.janelas if j[1] == titulo]
+            depois = depois.value if hasattr(depois, "value") else depois
+            hs = hs[hs.index(depois) + 1:] if depois in hs else hs
+            return hs[0] if hs else None
+
+        def janela(h):
+            return next(j for j in fio_win.janelas if j[0] == (h.value if hasattr(h, "value") else h))
+
+        def classe(h, buf, _n):
+            buf.value = janela(h)[2]
+            return len(buf.value)
+
+        def pid(h, ref):
+            ref._obj.value = janela(h)[3]
+            return 1
+
+        def atributo(h, a, ref, _tam):
+            fio_win.atributos[(h.value, a)] = ref._obj.value
+            return 0
+
+        self.user32 = type("U", (), {})()
+        self.user32.FindWindowExW = _Funcao(achar)
+        self.user32.GetClassNameW = classe
+        self.user32.GetWindowThreadProcessId = pid
+        self.user32.IsIconic = lambda h: fio_win.minimizada
+        self.user32.ShowWindow = lambda h, n: fio_win.mostrar.append((h.value, n))
+        self.user32.SetForegroundWindow = lambda h: True
+        self.dwmapi = type("D", (), {"DwmSetWindowAttribute": staticmethod(atributo)})()
+
+
+@teste
+def janela_do_windows_pinta_a_barra_pelo_tema_e_acha_a_propria_janela():
+    import ctypes
+    from unittest.mock import patch
+    from fio import janela_win as W
+    from fio import tema as T
+    win = _WinFalso([(10, "Fio", "CabinetWClass", 999), (20, "Fio", "WindowsForms10.Window.8.app.0.1", 999),
+                     (30, "Fio", "WindowsForms10.Window.8.app.0.1", os.getpid())])
+    erros = []
+    with patch.object(ctypes, "windll", win, create=True), patch.object(W, "_log", erros.append):
+        igual(W._hwnd(), 20, "o Explorador numa pasta Fio não conta")
+        igual(W._hwnd(proprio=True), 30, "a barra é a da janela deste Fio")
+        W._pintar_barra(T.CLARO)
+        igual((win.atributos[(30, 20)], win.atributos[(30, 35)], win.atributos[(30, 36)], win.atributos[(30, 34)]),
+              (0, 0xfafdfc, 0x26281e, 0xFFFFFFFF), "no Claro, sem modo escuro e com o texto escuro")
+        W._pintar_barra(T.GRAFITE)
+        igual((win.atributos[(30, 20)], win.atributos[(30, 35)]), (1, 0x22201b), "no Grafite, escuro")
+        W._pintar_barra({"esquema": "dark", "bg": "rgba(30,31,32,1.000)", "fg": "#ffffffcc"})
+        igual((win.atributos[(30, 35)], win.atributos[(30, 36)]), (0x201f1e, 0xffffff), "o rgba() do Zed também")
+        W._trazer_para_frente()
+        win.minimizada = True
+        W._trazer_para_frente()
+        igual(win.mostrar, [(20, 5), (20, 9)], "maximizada continua maximizada; minimizada volta")
+    igual(erros, [])
+    igual(W._cor_hex("rgba(252,253,250,1.000)"), "#fcfdfa")
+
+
+@teste
+def janela_do_windows_menu_de_editar_pausa_o_chat_e_avisa_que_fecha():
+    import json
+    import tempfile
+    import types
+    from unittest.mock import Mock, patch
+    from fio import janela_win as W
+
+    class Itens(list):
+        Count = property(len)
+
+        def RemoveAt(self, i):
+            del self[i]
+
+    nomes = ["back", "reload", "cut", "copy", "paste", "selectAll", "saveAs", "print", "inspectElement",
+             "copyImage", "copyLinkLocation"]
+    args = types.SimpleNamespace(MenuItems=Itens(types.SimpleNamespace(Name=n) for n in nomes), Handled=False)
+    W._menu_de_editar(None, args)
+    igual(([i.Name for i in args.MenuItems], args.Handled),
+          (["cut", "copy", "paste", "selectAll", "copyImage", "copyLinkLocation"], False))
+    args = types.SimpleNamespace(MenuItems=Itens([types.SimpleNamespace(Name="reload")]), Handled=False)
+    W._menu_de_editar(None, args)
+    certo(args.Handled and not args.MenuItems, "sem item de editar, nenhum menu")
+
+    class Evento(list):
+        def __iadd__(self, fn):
+            self.append(fn)
+            return self
+
+    eventos = types.SimpleNamespace(**{n: Evento() for n in ("shown", "loaded", "minimized", "restored",
+                                                             "maximized", "closed")})
+    core = types.SimpleNamespace(ContextMenuRequested=Evento(),
+                                 Settings=types.SimpleNamespace(AreDefaultContextMenusEnabled=False))
+    form = types.SimpleNamespace(Controls=[types.SimpleNamespace(CoreWebView2=None),
+                                           types.SimpleNamespace(CoreWebView2=core)], BeginInvoke=lambda fn: fn())
+    janela = types.SimpleNamespace(events=eventos, native=form)
+    no_start = []   # a variável quando o WebView2 abre
+    webview = types.SimpleNamespace(create_window=lambda *a, **k: janela, start=lambda *a, **k: no_start.append(
+        os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")))
+    erros = []
+    with _estado_local(), tempfile.TemporaryDirectory() as d, \
+            patch.dict(os.environ, {"XDG_DATA_HOME": d, "FIO_DEBUG": "",
+                                    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=9283"}), \
+            patch.dict(sys.modules, {"webview": webview, "System": types.SimpleNamespace(Action=lambda fn: fn)}), \
+            patch.object(W, "_log", erros.append):
+        app = W.FioWin()
+        app._na_ui = lambda fn, *a: fn(*a)
+        app.bridge = Mock()
+        gravou = []
+        app.store.save = lambda: gravou.append(list(no_start))
+        app.rodar()
+        igual(len(gravou) == 1 and len(gravou[0]) == 1, True, "a janela fechada (fim do webview.start) grava o estado")
+        igual(os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"], "--remote-debugging-port=9283 --lang=pt-BR --disable-features=ElasticOverscroll",
+              "datas em pt-BR, sem perder a porta do teste")
+        for fn in eventos.loaded * 2:   # a página pode carregar de novo: o menu liga uma vez
+            fn()
+        igual((list(core.ContextMenuRequested), core.Settings.AreDefaultContextMenusEnabled),
+              ([W._menu_de_editar], True))
+        igual((no_start, os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"]),
+              (["--remote-debugging-port=9283 --lang=pt-BR --disable-features=ElasticOverscroll"], "--remote-debugging-port=9283"),
+              "o WebView2 abre com o --lang; com a página carregada, o Slack e o Claude não o herdam")
+        for nome, visivel in (("minimized", False), ("restored", True), ("minimized", False), ("maximized", True)):
+            for fn in getattr(eventos, nome):
+                fn()
+            igual(app.bridge.chat_visivel.call_args.args, (visivel,), nome)
+        app.bridge, app._pronto, enviados = None, True, []
+        app._rodar_js = enviados.append
+        app._push()
+        igual(json.loads(json.loads(enviados[-1][len("window.__render("):-1]))["bandeja"], False,
+              "sem bandeja no Windows: os Ajustes dizem que fechar encerra o Fio")
+        with patch.object(W.sistema, "WINDOWS", True):
+            app._push()
+        igual(json.loads(json.loads(enviados[-1][len("window.__render("):-1]))["sistema"], "windows",
+              "a página sabe que é o Windows (o texto do fechar é o dele)")
+        del os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"]
+        eventos.loaded.clear()
+        app.rodar()
+        for fn in eventos.loaded:
+            fn()
+        igual((no_start[-1], os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS")), ("--lang=pt-BR --disable-features=ElasticOverscroll", None),
+              "sem a variável antes, ela some depois de carregar")
+    igual([e for e in erros if "menu" in e], [])
+
+
+@teste
+def electron_minimizada_avisa_o_chat_sem_mexer_na_bandeja():
+    import io
+    from fio import janela_electron as J
+    janela = J.Janela.__new__(J.Janela)
+    janela._fila = __import__("queue").SimpleQueue()
+    janela.processo = type("P", (), {"stdout": io.StringIO("janela:minimizada\nfio:{}\njanela:restaurada\n"
+                                                           "janela:oculta\n"), "wait": lambda s: 0})()
+    vis, mini, msgs = [], [], []
+    janela._ler(msgs.append, lambda st: None, vis.append, mini.append)
+    igual((mini, vis, msgs), ([True, False], [True], ["{}\n"]))
+
+
+@teste
+def ponte_e_chat_tiram_a_marcacao_de_grupo_data_e_canal():
+    from fio.bridge import _expand
+    from fio.chat import texto_plano
+    t = ("cc <!subteam^S0DEV|@devs> e <!subteam^S0SUMIU|> até <!date^1797600000^{date_short}|18 de dez> "
+         "em <#C0NOVO> <!here|here>")
+    esperado = "cc @devs e @grupo até 18 de dez em #canal @here"
+    igual(_expand(t, {}), esperado, "o Claude e as Pendências leem o texto, sem a marcação do Slack")
+    igual(texto_plano(t), esperado, "o mesmo texto no chat")
+
+
+@teste
+def ritmo_mensagem_de_app_so_chama_o_claude_se_te_marca():
+    app = dict(_m(T0), bot=True)
+    r = _ritmo([app], [0], T0 + 5000)
+    igual((r["ler"], r["n"]), (False, 0), "aviso de app sozinho não chama o Claude")
+    r = _ritmo([dict(_m(T0, men=True), bot=True)], [0], T0 + 70, lido=T0 - 200)
+    igual((r["ler"], r["motivo"]), (True, "urgente"), "alerta que te marca continua urgente")
+    r = _ritmo([app, _m(T0 + 10)], [0, 1], T0 + 200)
+    igual((r["ler"], r["n"]), (True, 1), "com alguém escrevendo, o app vai junto na leitura")
+
+
+@teste
+def mensagem_editada_depois_de_lida_volta_para_o_claude_com_o_texto_novo():
+    import time
+    from unittest.mock import Mock
+    with _estado_local():
+        b = _ponte_sem_slack()
+        b._buscado = {}
+        agora = time.time()
+        b.store.seguir("C1", "#aurora")
+        c = b.store.data["seguidas"]["C1"]
+        lida = {"ts": f"{agora - 5000:.6f}", "user": "U0ANA01", "userName": "Ana Prado",
+                "text": "@Lucas o relatório até sexta", "eu": False, "mencionaMe": True}
+        pendente = {"ts": f"{agora - 100:.6f}", "user": "U0RUI01", "userName": "Rui Campos", "text": "eu reviso",
+                    "eu": False, "mencionaMe": False}
+        c["mensagens"], c["last_ts"], c["pendentes"] = [dict(lida), dict(pendente)], agora - 100, [pendente["ts"]]
+        editada = dict(lida, text="<@U0ME001> o relatório até quinta", editada=f"{agora - 30:.6f}")
+        h = {"ok": True, "messages": [], "threads": {},
+             "editadas": [editada, dict(pendente, text="eu reviso hoje", editada=f"{agora - 20:.6f}"),
+                          dict(editada, ts=f"{agora - 9000:.6f}")]}
+        b._call = Mock(side_effect=lambda expr, timeout=25: h if "history(" in expr else {"U0ME001": "Lucas"})
+        igual(b._coletar("C1"), 2, "duas trocadas: o estado é gravado")
+        igual([m["text"] for m in c["mensagens"]], ["@Lucas o relatório até quinta", "eu reviso hoje"],
+              "o texto novo, com o nome; a de antes de acompanhar fica de fora")
+        igual((c["pendentes"], c["novas"]), ([pendente["ts"], lida["ts"]], 2), "a lida volta para a fila")
+        igual([m.get("editada") for m in c["mensagens"]], [editada["editada"], None],
+              "só a que o Claude já leu ganha a marca de editada")
+        certo("Ana Prado: (editada) @Lucas o relatório até quinta" in C.numerar([], c["mensagens"])[1],
+              "o Claude vê que é uma correção")
+        r = b._ritmo(c, agora)
+        igual((r["ler"], r["urgente"], round(r["ate"] - agora)), (False, True, 30),
+              "a edição de agora conta como mensagem nova: espera 1 min de calma, não o teto")
+        igual((b._coletar("C1"), c["pendentes"]), (0, [pendente["ts"], lida["ts"]]),
+              "a mesma edição de novo não muda nada")
+
+
+@teste
+def agenda_roda_com_o_python_do_fio():
+    import sys
+    from unittest.mock import Mock, patch
+    from fio import calendario
+    rodar = Mock(return_value=Mock(stdout='{"ok": true, "events": []}'))
+    with patch.dict(os.environ, {"FIO_AGENDA_FALSA": "0"}), patch.object(calendario, "_leitor_interno", return_value=False), \
+            patch.object(calendario.subprocess, "run", rodar):
+        igual(calendario._ler(), {"ok": True, "events": []})
+    igual(rodar.call_args.args[0], [sys.executable, calendario.SCRIPT], "não o python3 do PATH (conda, pyenv)")
+
+
+@teste
+def fechar_o_slack_no_windows_poupa_o_do_fio_e_no_teste_o_de_verdade():
+    from unittest.mock import Mock, patch
+    from fio import sistema as S
+    perfil = r"C:\Users\ana\AppData\Roaming\Slack-fio"
+    abertos = [(11, r'"C:\Users\ana\AppData\Local\slack\app-4.53.0\slack.exe"'),
+               (12, r'"C:\Users\ana\AppData\Local\slack\app-4.53.0\slack.exe" --type=renderer'),
+               (13, r'"C:\Users\ana\AppData\Local\slack\app-4.53.0\slack.exe" --user-data-dir=' + perfil),
+               (14, r'"C:\Temp\fio-teste-x\slack-falso.cmd"')]
+
+    def mortos(amb):
+        rodar = Mock()
+        with patch.dict(os.environ, amb), patch.object(S, "processos_slack", return_value=abertos), \
+                patch.object(S, "slack_aberto", return_value=False), patch.object(S.subprocess, "run", rodar):
+            S.fechar_slack_normal_windows(perfil)
+        return [c.args[0][2] for c in rodar.call_args_list if c.args[0][0] == "taskkill"]
+
+    igual(mortos({"FIO_SLACK_BIN": ""}), ["11", "14"], "o Slack normal fecha; os filhos e o do Fio ficam")
+    igual(mortos({"FIO_SLACK_BIN": r"C:\Temp\fio-teste-x\slack-falso.cmd"}), ["14"],
+          "no teste/rodar_windows.py, o Slack de verdade de quem testa não fecha")
+
+
+@teste
+def slack_recem_conectado_nao_mostra_sem_resposta():
+    # ao abrir o Fio e ao reconectar, a barra não usa a hora de antes; a leitura do Claude não conta como o Slack parado
+    import time
+    from fio.store import Store
+    from unittest.mock import Mock, patch
+    with _estado_local(), patch("fio.bridge.calendario.consultar_hoje", return_value=("ok", [])):
+        s = Store()
+        s.data["slack_ok"], s.data["ultimo_ciclo"] = True, time.time() - 600
+        s.save()
+        igual((Store().data["slack_ok"], Store().data["ultimo_ciclo"]), (False, 0), "ao abrir: sem a hora da última vez")
+        b = _ponte_sem_slack()
+        b.store.data["ultimo_ciclo"] = time.time() - 600   # antes da queda
+        b._lembretes = Mock(return_value=False)
+        b._atualizar_mencoes, b._atualizar_pendencias = Mock(return_value=False), Mock(return_value=False)
+        b._call = Mock(side_effect=lambda expr, timeout=25: 1765000000000 if "ultimoOk" in expr else [])
+        visto = []
+        b.on_change = lambda: visto.append((b.store.data["slack_ok"], b.store.data["ultimo_ciclo"]))
+        b._ciclo()
+        igual(visto[0], (True, 0), "acabou de conectar: a janela mostra Slack conectado")
+        igual(visto[-1], (True, 1765000000.0), "no fim do ciclo, a última resposta boa")
+        # a hora do Slack vai antes de cada leitura do Claude (que segura o ciclo)
+        del b._acompanhar
+        b._buscado, b._latest_visto, b._coletar = {}, {}, Mock(return_value=0)
+        b.store.data["ultimo_ciclo"] = 0
+        b.store.data["seguidas"]["C1"] = {"channel": "C1", "name": "#a", "mensagens": [_m(T0)], "pendentes": [],
+                                          "caderno": None, "analise": None, "adicionado": T0}
+        horas = []
+        b._ler = Mock(side_effect=lambda k, modo: horas.append(b.store.data["ultimo_ciclo"]) or True)
+        b._call = Mock(side_effect=lambda expr, timeout=25: 1765000000000 if "ultimoOk" in expr
+                       else {"ok": True, "ultimas": {}})
+        b._acompanhar()
+        igual(horas, [1765000000.0], "a hora vai antes da leitura")
+        # o Slack respondeu neste ciclo: vale a hora de agora (duas leituras de 2 min não viram "sem resposta")
+        b._inicio_ciclo = time.time() - 300
+        b._call = Mock(return_value=(time.time() - 240) * 1000)
+        b._ver_lido()
+        certo(b.store.data["ultimo_ciclo"] >= time.time() - 1, "respondeu neste ciclo")
+        b._inicio_ciclo = time.time()
+        b._ver_lido()
+        certo(b.store.data["ultimo_ciclo"] < time.time() - 200, "sem resposta neste ciclo: a hora para")
+
+
+@teste
+def ciclo_grava_a_atividade_nova():
+    from unittest.mock import Mock, patch
+    with _estado_local(), patch("fio.bridge.calendario.consultar_hoje", return_value=("ok", [])):
+        b = _ponte_sem_slack()
+        b._lembretes = Mock(return_value=False)
+        b._atualizar_mencoes, b._atualizar_pendencias = Mock(return_value=False), Mock(return_value=False)
+        b._ciclo()
+        with patch.object(b.store, "save") as gravou:
+            b._ciclo()
+            igual(gravou.call_count, 0, "nada novo: nada gravado")
+            b.store.evento("Você mandou uma mensagem em #aurora")
+            b._ciclo()
+            igual(gravou.call_count, 1, "evento novo: gravado no fim do ciclo")
+
+
+@teste
+def tempo_esgotado_tem_fim_e_nao_some_com_a_leitura_de_outra():
+    from fio import bridge
+    from fio import claude as CL
+    from unittest.mock import patch
+    with _estado_local():
+        b = _ponte_sem_slack()
+        g = {"name": "#grande", "falhas": 0}
+        b.store.data["seguidas"]["G"] = g
+        for i in range(bridge.FALHAS_MAX_QUEDA - 1):
+            b._falhou(g, "G", "tempo esgotado", T0 + i)
+        certo(g["erro_passageiro"] == "tempo" and not b._parou(g), "insiste mais que 3 vezes")
+        b._falhou(g, "G", "tempo esgotado", T0 + 99)
+        certo(b._parou(g) and g["analise_pendente"], "tem um fim: depois só pelo clique")
+        textos = [e["texto"] for e in b.store.data["eventos"]]
+        igual((sum("tenta de novo sozinho" in t for t in textos), sum("parou de tentar" in t for t in textos)), (1, 1),
+              "um aviso por série")
+        # login e falta do Claude Code: pausa, sem marcar a falha da conversa (volta já depois do login)
+        c = {"name": "#c", "falhas": 0}
+        b._falhou(c, "C", CL.SEM_CLAUDE, T0)
+        p = b.store.data["claude_pausa"]
+        certo(p["conta"] and p["instalar"] and not c.get("falhou_em") and not c["falhas"], "sem o Claude Code")
+        igual(b.store.data["eventos"][-1]["texto"], "Instale o Claude Code para o Fio ler as conversas")
+        igual(CL.explicar(CL.SEM_CLAUDE), "instale o Claude Code (Ajustes, Conexões)")
+        # uma leitura boa de outra conversa zera a queda de rede, não o tempo esgotado; os alertas vão só os últimos
+        b.store.data["claude_pausa"], b._usuarios = None, []
+        g.update({"falhas": 3, "falhou_em": T0, "erro_passageiro": "tempo", "analise_pendente": False})
+        r = {"name": "#r", "falhas": 2, "falhou_em": T0, "erro_passageiro": "rede"}
+        b.store.data["seguidas"]["R"] = r
+        cad = C.novo()
+        cad["regras"] = C.REGRAS
+        alertas = [{**msg(i, de="Sentry", texto=f"erro {i}"), "bot": True} for i in range(300)]
+        pessoa = msg(301, texto="Lucas, viu isso?")
+        b.store.data["seguidas"][K] = {"channel": K, "name": "#alertas", "mensagens": alertas + [pessoa],
+                                       "pendentes": [m["ts"] for m in alertas + [pessoa]], "caderno": cad}
+        with patch("fio.bridge.claude.ler_conversa", return_value={"titulo": "Alertas", "resumo": "erros"}), \
+                patch("fio.bridge.caderno.numerar", wraps=C.numerar) as numerar:
+            certo(b._ler(K, "novas"), "leu")
+        lidas = numerar.call_args.args[1]
+        igual((len(lidas), lidas[-1]["ts"]), (21, pessoa["ts"]), "a pessoa e os 20 alertas mais novos")
+        igual(b.store.data["seguidas"][K]["pendentes"], [], "os alertas antigos saem da fila como lidos")
+        igual((g["falhas"], r["falhas"]), (3, 0), "o tempo esgotado continua; a queda de rede passou")
+
+
+@teste
+def alertas_de_app_nao_seguram_o_corte_das_mensagens():
+    from fio.store import Store, MAX_MSGS
+    with _estado_local():
+        s = Store()
+        k = s.seguir("C9ALERT", "#alertas")
+        pessoa = {"ts": f"{T0:.6f}", "text": "subiu?", "user": "U0RUI01"}
+        lote = [pessoa] + [{"ts": f"{T0 + i:.6f}", "text": "alerta", "bot": True} for i in range(1, 200)]
+        s.coletou(k, T0 + 99, s.juntar_mensagens(k, lote[:100]))
+        s.coletou(k, T0 + 199, s.juntar_mensagens(k, lote[100:]))
+        c = s.data["seguidas"][k]
+        guardadas = {m["ts"] for m in c["mensagens"]}
+        igual(len(c["mensagens"]), MAX_MSGS + 1, "o teto normal, mais a mensagem da pessoa que esperava")
+        certo(pessoa["ts"] in guardadas and set(c["pendentes"]) <= guardadas, "a da pessoa fica; a fila só com as guardadas")
+
+
+@teste
+def estilo_que_falha_nao_mostra_erro_tecnico_e_pausa_vencida_nao_conta():
+    import time
+    from fio import claude as CL
+    from fio.cdp import CDPError
+    from unittest.mock import Mock, patch
+    with _estado_local():
+        b = _ponte_sem_slack()
+        b.cdp = Mock()
+        b.store.data["claude_pausa"] = {"ate": time.time() - 1, "t": time.time() - 700, "conta": True}
+        b._call = Mock(side_effect=CDPError("timeout em Runtime.evaluate"))
+        b.aprender_estilo()
+        igual(b.store.data["eventos"][-1]["texto"], "Não consegui criar o guia de escrita agora. Tente de novo daqui a pouco.")
+        certo(not any("Runtime" in e["texto"] or "Entre na sua conta" in e["texto"] for e in b.store.data["eventos"]),
+              "sem texto técnico; a pausa vencida não pede login")
+    with patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": "token-falso", "CLAUDE_CODE_SESSION_ID": "s1"}):
+        env = CL._env()
+    igual(("CLAUDE_CODE_OAUTH_TOKEN" in env, "CLAUDE_CODE_SESSION_ID" in env), (True, False), "o login por token passa")
+
+
+@teste
+def conexoes_nao_contam_o_slack_do_fio_subindo():
+    # "aberto sem a conexão do Fio" é o mesmo teste do abrir_slack: o Slack do Fio ainda sem a porta não conta
+    import json
+    import subprocess
+    from fio import nucleo as N
+    from unittest.mock import Mock, patch
+    n = N.Nucleo.__new__(N.Nucleo)
+    n.store = Mock(data={"slack_ok": False, "me": {}, "claude_pausa": None})
+    n.bridge = Mock(sem_login=False)
+    for perfil_do_fio, esperado in ((True, False), (False, True)):
+        pgrep = subprocess.CompletedProcess([], 0 if perfil_do_fio else 1)
+        with patch.object(N.sistema, "WINDOWS", False), patch.object(N.sistema, "tem_claude", return_value=False), \
+                patch.object(N.sistema, "slack_aberto", return_value=True), \
+                patch.object(N.CDP, "targets", side_effect=OSError), patch("subprocess.run", return_value=pgrep):
+            igual(n._checar_()["slack_sem_porta"], esperado, f"perfil do Fio={perfil_do_fio}")
+    # depois de "Fechar e reabrir", a tela confere de novo (o retrato antigo não fica valendo)
+    n._reabrir_slack, n._checar = Mock(), Mock(return_value={"slack_sem_porta": False})
+    avisos = []
+    n._na_ui = lambda fn, r: avisos.append(r)
+    with patch.object(N, "_bg", lambda fn, *a: fn(*a)), patch.object(N.time, "sleep"):
+        n._mensagem(json.dumps({"action": "reabrir_slack"}))
+    igual(avisos, [{"acao": "checar", "slack_sem_porta": False}], "confere depois de reabrir")
 
 
 def main() -> int:

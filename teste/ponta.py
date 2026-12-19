@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Teste de ponta a ponta da ponte (sem a janela): ritmo, caderno e modo líder.
+"""Teste de ponta a ponta da ponte (sem a janela): ritmo, caderno, modo líder e chat.
 
 Sobe o Slack de mentira + Chromium sem tela (via teste/fotos.sh, em portas próprias), usa o
 Claude de mentira (não gasta o plano) e roda os ciclos da ponte de verdade, com os tempos do
@@ -10,8 +10,10 @@ guardado.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,10 +29,17 @@ DIR = tempfile.mkdtemp(prefix="fio-ponta-")
 LOG = os.path.join(DIR, "claude.log")
 ESCALA = 0.02   # calma 3,6 s · espaço 12 s · teto 24 s · urgente 1,2 s
 
+BIN_LOG = os.path.join(DIR, "bin-falso.log")
+os.makedirs(os.path.join(DIR, "slack-perfil"))
 os.environ.update({
-    "PATH": os.path.join(AQUI, "teste", "claude-falso") + os.pathsep + os.environ["PATH"],
+    # lembrete e app do Slack de mentira (teste/bin-falso): "Lembrar" e "Abrir no Slack" só ficam no BIN_LOG
+    "PATH": os.pathsep.join([os.path.join(AQUI, "teste", "bin-falso"), os.path.join(AQUI, "teste", "claude-falso"),
+                             os.environ["PATH"]]),
     "FIO_SEM_AVISO": "1", "FIO_AGENDA_FALSA": "1", "FIO_SLACK_PORT": str(PORT), "XDG_DATA_HOME": os.path.join(DIR, "data"),
     "FIO_RITMO_ESCALA": str(ESCALA), "FAKE_CLAUDE_LOG": LOG, "FIO_CADENCIA": "2",
+    "FAKE_BIN_LOG": BIN_LOG, "FIO_SLACK_BIN": os.path.join(AQUI, "teste", "bin-falso", "slack"),
+    "FIO_SLACK_PERFIL": os.path.join(DIR, "slack-perfil"), "XDG_STATE_HOME": os.path.join(DIR, "state"),
+    "FIO_MOLDURA": "0",   # qualquer janela aberta daqui sai igual em todo desktop
 })
 sys.path.insert(0, AQUI)
 
@@ -51,6 +60,20 @@ def chamadas() -> list[dict]:
             return [json.loads(x) for x in f if x.strip()]
     except OSError:
         return []
+
+
+def bin_falso() -> list[dict]:
+    try:
+        with open(BIN_LOG, encoding="utf-8") as f:
+            return [json.loads(x) for x in f if x.strip()]
+    except OSError:
+        return []
+
+
+def enviadas() -> list[dict]:
+    """O que o Fio mandou ao Slack falso (mensagens, arquivos, reações, edições, apagadas)."""
+    with urllib.request.urlopen(f"http://127.0.0.1:{FAKE}/_enviadas", timeout=5) as r:
+        return json.loads(r.read())
 
 
 def injetar(channel: str, user: str, text: str, thread_ts: str | None = None) -> str:
@@ -323,6 +346,58 @@ def rodar() -> int:
 
     r = b.abrir_dm("U0RUI01")
     ok("abrir a DM com alguém da equipe", r.get("ok") and r.get("channel") == "D0RUI01", str(r))
+
+    # 11) chat pelo Fio: texto, arquivo, resposta na thread, reação, edição e apagar chegam ao Slack
+    r = b.enviar_chat("C0GERAL", None, "mensagem do teste pelo chat", [])
+    raiz = r.get("ts")
+    ok("chat: enviar texto", bool(r.get("ok")) and any(e.get("text") == "mensagem do teste pelo chat"
+                                                       and not e.get("thread_ts") for e in enviadas()), str(r))
+    arq = os.path.join(DIR, "nota-teste.txt")
+    with open(arq, "w", encoding="utf-8") as f:
+        f.write("anotação do teste do Fio\n")
+    tam = os.path.getsize(arq)
+    r = b.enviar_chat("C0GERAL", None, "Segue o arquivo",
+                      [{"nome": "nota-teste.txt", "tamanho": tam, "caminho": arq, "mime": "text/plain"}])
+    ok("chat: enviar arquivo", bool(r.get("ok")) and any(e.get("text") == "Segue o arquivo"
+                                                         and e.get("arquivos") == [["nota-teste.txt", tam]]
+                                                         for e in enviadas()), str(r))
+    ok("chat: a cópia do arquivo é apagada depois do envio", not os.path.exists(arq))
+    r = b.enviar_chat("C0GERAL", raiz, "resposta na thread pelo chat", [])
+    resp = r.get("ts")
+    ok("chat: responder na thread", bool(r.get("ok")) and any(e.get("thread_ts") == raiz
+                                                              and e.get("text") == "resposta na thread pelo chat"
+                                                              for e in enviadas()), str(r))
+    r = b.reagir("C0GERAL", resp, "eyes", False, th=raiz)
+    ok("chat: reagir", bool(r.get("ok")) and {"reacao": "eyes", "tirar": False, "ts": resp} in enviadas(), str(r))
+    r = b.editar_msg("C0GERAL", resp, "resposta editada", th=raiz)
+    ok("chat: editar", bool(r.get("ok")) and {"editada": resp, "text": "resposta editada"} in enviadas(), str(r))
+    r = b.apagar_msg("C0GERAL", raiz)
+    ok("chat: apagar", bool(r.get("ok")) and {"apagada": raiz} in enviadas(), str(r))
+    # a raiz apagada de uma thread com resposta: o Slack deixa um "tombstone" e a thread continua abrindo
+    r = b._ler_chat("C0GERAL", raiz, forcar=True) or {}
+    msgs = r.get("mensagens") or []
+    ok("chat: thread com a raiz apagada ainda abre", bool(r.get("ok")) and len(msgs) == 2
+       and msgs[0].get("sistema") == "mensagem apagada" and msgs[1].get("text") == "resposta editada", str(r)[:300])
+
+    # 12) o que sai do Fio fica no teste: "Lembrar" e "Abrir no Slack" vão para teste/bin-falso
+    from fio.nucleo import Nucleo
+    falso = os.path.join(AQUI, "teste", "bin-falso", "lembrete")
+    ok("o lembrete do teste é o de mentira", shutil.which("lembrete") == falso, str(shutil.which("lembrete")))
+    if shutil.which("lembrete") == falso:
+        n = Nucleo()
+        n.store = store
+        quando = (dt.datetime.now() + dt.timedelta(days=1)).replace(hour=8, minute=30)
+        r = n._lembrar("Conferir o importador", quando.strftime("%Y-%m-%dT%H:%M"))
+        ok("lembrar: chama o lembrete com dia, hora e texto", bool(r.get("ok")) and {
+            "cmd": "lembrete", "args": ["add", quando.strftime("%Y-%m-%d"), "08:30", "Conferir o importador"]}
+           in bin_falso(), str(r))
+        n._abrir_conversa("C0GERAL", resp, raiz)
+        fim = time.time() + 15
+        while time.time() < fim and not any(x["cmd"] == "slack" for x in bin_falso()):
+            time.sleep(0.3)
+        abriu = [x["args"] for x in bin_falso() if x["cmd"] == "slack"]
+        ok("abrir no Slack: vai para o Slack de mentira, com o link da conversa",
+           any(a and a[-1].startswith("slack://channel?") and "id=C0GERAL" in a[-1] for a in abriu), str(abriu))
 
     print(f"\n{len(falhas)} falha(s)" if falhas else "\ntudo certo")
     return 1 if falhas else 0

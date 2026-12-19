@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# pgrep de mentira para os testes: o Slack desta conta nunca aparece aberto, para o "Fechar e reabrir o Slack"
+# do Fio de teste não fechar o Slack de verdade. O resto vai para o pgrep do sistema.
+for a in "$@"; do [ "$a" = slack ] && exit 1; done
+for p in /usr/bin/pgrep /bin/pgrep; do [ -x "$p" ] && exec "$p" "$@"; done
+exit 2

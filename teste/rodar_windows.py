@@ -30,6 +30,7 @@ import urllib.request
 
 AQUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, AQUI)
+from fio.bridge import carregar_agente  # noqa: E402
 from fio.cdp import CDP  # noqa: E402
 
 FAKE = 8781
@@ -90,7 +91,9 @@ def main() -> int:
         procs.append(subprocess.Popen([sys.executable, os.path.join(AQUI, "teste", "fake-slack", "server.py"),
                                        str(FAKE)], stdout=open(os.path.join(sb, "fake.log"), "w"),
                                       stderr=subprocess.STDOUT))
-        if not esperar(lambda: urllib.request.urlopen(f"http://127.0.0.1:{FAKE}/", timeout=2).status == 200, 10):
+        # sem o proxy do sistema: com proxy configurado no Windows, até o 127.0.0.1 iria por ele
+        sem_proxy = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        if not esperar(lambda: sem_proxy.open(f"http://127.0.0.1:{FAKE}/", timeout=2).status == 200, 10):
             print("o Slack de mentira não subiu")
             return 1
         nav = navegador()
@@ -110,8 +113,8 @@ def main() -> int:
         c.call("Runtime.enable")
         esperar(lambda: c.evaluate("""[['C0SALES','fase 8'],['D0ANA01','orçamento']].every(([ch, txt]) =>
           [...document.querySelectorAll('[data-msg-channel-id='+ch+']')].some(e=>e.textContent.includes(txt)))"""), 20)
-        with open(os.path.join(AQUI, "fio", "pagejs", "agent.js"), encoding="utf-8") as f:
-            c.evaluate(f.read(), await_promise=False)
+        # a mesma versão que a ponte põe: ela não troca o agente (e a fila de acompanhar) depois
+        c.evaluate(carregar_agente()[0], await_promise=False)
         esperar(lambda: c.evaluate("document.querySelectorAll('.fio-follow-btn').length > 1"), 10)
         c.evaluate("window.__FIO._enqueue('C0AURO1',null,'teste')")
         c.evaluate("""for (const [ch, txt] of [['C0SALES','fase 8'],['D0ANA01','orçamento']])
@@ -124,6 +127,13 @@ def main() -> int:
                    XDG_DATA_HOME=os.path.join(sb, "data"), FIO_APP_ID="io.writechoice.fio.teste",
                    FIO_DOWNLOADS=os.path.join(sb, "downloads"), PYTHONUTF8="1",
                    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORTA_JANELA}")
+        # o Slack que o Fio abriria (Abrir no Slack, links slack://, Abrir o Slack pelo Fio): um .cmd que só anota
+        # a chamada, com o perfil dentro da pasta do teste. Nem o Slack nem o %APPDATA%\Slack-fio de verdade abrem, e
+        # com o FIO_SLACK_BIN o "Fechar e reabrir o Slack" não fecha o seu Slack (sistema.fechar_slack_normal_windows).
+        slack_falso = os.path.join(sb, "slack-falso.cmd")
+        with open(slack_falso, "w", encoding="ascii") as f:
+            f.write('@echo chamado>>"%~dp0slack-falso.log"\n')
+        amb.update(FIO_SLACK_BIN=slack_falso, FIO_SLACK_PERFIL=os.path.join(sb, "slack-fio"))
         if os.environ.get("CLAUDE_REAL") != "1":
             amb["FIO_CLAUDE"] = os.path.join(AQUI, "teste", "claude-falso", "claude")
         amb.setdefault("FIO_SIZE", "1440x900")
@@ -183,8 +193,12 @@ def main() -> int:
         for p in reversed(procs):
             if p.poll() is None:
                 subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
-        time.sleep(1)
-        shutil.rmtree(sb, ignore_errors=True)
+        # o WebView2 e o Edge ainda podem estar soltando os arquivos: tenta mais umas vezes antes de deixar a pasta
+        for _ in range(5):
+            time.sleep(1)
+            shutil.rmtree(sb, ignore_errors=True)
+            if not os.path.exists(sb):
+                break
 
 
 if __name__ == "__main__":

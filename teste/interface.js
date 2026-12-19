@@ -104,6 +104,40 @@
   inicioLocal.feitos={'local:teste':agora()};
   render(inicioLocal);
   ok($('#rbody [data-sel="dia"]')?.textContent.includes('1 tarefa concluída hoje'),'o resumo dá acesso ao trabalho já concluído');
+  // Slack aberto do jeito normal, sem a porta do Fio: o aviso e os passos oferecem fechar e reabrir
+  ok(mensagens.some(m=>m.action==='checar'),'sem o Slack a janela confere se ele está aberto sem a porta');
+  // o Slack do Fio ainda subindo (porta fechada) não é "aberto sem a conexão": o núcleo decide
+  window.__resultado({acao:'checar',slack:true,slack_aberto:true,slack_porta:false,slack_sem_porta:false,claude:true,claude_logado:true});
+  ok(!$('#main [data-act="reabrir-slack"]') && conexoesHTML().includes('Conectando ao Slack'),'o Slack do Fio subindo: conectando, sem reabrir');
+  window.__resultado({acao:'checar',slack:true,slack_aberto:true,slack_porta:false,slack_sem_porta:true,claude:true,claude_logado:true});
+  ok($('#main .aviso [data-act="reabrir-slack"]') && !$('#main .aviso [data-act="slack"]') && $('.passos [data-act="reabrir-slack"]') &&
+    $('#main .aviso').textContent.includes('aberto sem a conexão'),'Slack aberto sem a porta troca o botão por fechar e reabrir');
+  window.__resultado({acao:'abrir_slack',aberto_sem_porta:true});
+  clicar('#toast [data-ti]');
+  ok(mensagens.at(-1).action==='reabrir_slack','o aviso depois do clique oferece fechar e reabrir');
+  // boas-vindas em Conexões: nada de conferir com a janela escondida nem com tudo conectado
+  const intervalo=window.setInterval; let tique=null;
+  window.setInterval=fn=>{ tique=fn; return 0; };
+  abrirBoasVindas(); irBV(1);
+  window.setInterval=intervalo;
+  const conferencias=()=>mensagens.filter(m=>m.action==='checar').length;
+  let conferidas=conferencias(); tique();
+  ok(conferencias()===conferidas+1,'boas-vindas conferem as conexões');
+  Object.defineProperty(document,'hidden',{get:()=>true,configurable:true});
+  conferidas=conferencias(); tique(); delete document.hidden;
+  ok(conferencias()===conferidas,'boas-vindas não conferem com a janela escondida');
+  inicioLocal.slack_ok=true; tique();
+  ok(conferencias()===conferidas+1,'Slack conectado e ainda fora da tela: confere de novo');
+  pintarBV(false); conferidas=conferencias(); for(let j=0;j<10;j++) tique();
+  ok(conferencias()===conferidas,'com o Slack e o Claude conectados as boas-vindas param de conferir');
+  inicioLocal.slack_ok=false; fecharBoasVindas();
+  CHK=null; render(inicioLocal);
+  ok($('#main .aviso [data-act="slack"]'),'sem a conferência o aviso volta a abrir pelo Fio');
+  // guia apagado de propósito: sem o alerta em "Seu jeito"
+  ok($('#btn-estilo .dot.warn'),'guia ainda não criado tem o alerta');
+  inicioLocal.estilo={desligado:true}; render(inicioLocal);
+  ok(!$('#btn-estilo .dot'),'guia apagado não deixa alerta em Seu jeito');
+  delete inicioLocal.estilo; render(inicioLocal);
   clicar('[data-act="esconder-passos"]');
   ok(!$('.passos') && UI.passosEscondidos,'esconder os primeiros passos remove o guia');
   UI.agendaLista=false;
@@ -197,6 +231,14 @@
   const painelDoDia=$('#rbody .rs');
   clicar('.filtros [data-sel="lista:outros"]');
   ok($('.sem-itens') && painelDoDia && painelDoDia.isConnected && paineisParados(),'filtros vazios mantêm o painel Hoje no lugar');
+  const caixaLista=document.createElement('div');
+  caixaLista.className='home';
+  caixaLista.style.cssText='position:fixed;left:0;top:0;width:300px;height:200px;flex:none;visibility:hidden';
+  document.body.append(caixaLista);
+  const largLista=caixaLista.clientWidth;
+  caixaLista.innerHTML='<div style="height:900px"></div>';
+  ok(caixaLista.clientWidth===largLista,'lista que rola e que não rola têm a mesma largura: o cabeçalho não pula');
+  caixaLista.remove();
   clicar('[data-act="limpar-fila"]');
   ok(UI.sel==='lista:outros' && !UI.buscaFila && $$('.item-fila').length===1 && document.activeElement.id==='busca-fila','limpar a busca mantém a aba e o foco');
   clicar('.filtros [data-sel="lista:precisa"]');
@@ -215,14 +257,15 @@
     'a tarefa em Tarefas e em Tudo usa o mesmo painel');
   clicar('#rbody [data-lembrar]');
   ok(dialogoRetorno.open && !mensagens.some(m=>m.action==='lembrar') && pintarRetorno()>agora(),'o sino sugere um horário futuro quando o prazo venceu');
+  ok(document.activeElement.id==='retorno-data','o diálogo de horário abre com o foco no dia, não no ×');
   filtrar('#retorno-hora','11:00');
   ok($('#confirmar-retorno').disabled,'o sino não permite marcar um lembrete no passado');
   filtrar('#retorno-hora','12:45');
   clicar('#confirmar-retorno');
   ok(mensagens.at(-1).action==='lembrar' && mensagens.at(-1).prazo===hora('12:45') && !$('#toast').textContent.includes('Lembrete criado'),
     'lembrete só por confirmação, sem alterar o prazo nem anunciar sucesso antecipado');
-  window.__resultado({acao:'lembrar',ok:false,error:'Não foi possível confirmar o lembrete.'});
-  ok($('#toast').textContent.includes('Não foi possível'),'o sino informa a falha');
+  window.__resultado({acao:'lembrar',ok:false,error:'Não consegui confirmar o lembrete.'});
+  ok($('#toast').textContent.includes('Não consegui confirmar'),'o sino informa a falha');
   window.__resultado({acao:'lembrar',ok:true});
   ok($('#toast').textContent.includes('Lembrete criado'),'confirma quando o sino responde');
   clicar('#rbody [data-it="adiar"]'); clicar('#menu button');
@@ -243,6 +286,7 @@
   filtrar('#retorno-hora','14:25');
   clicar('#confirmar-retorno');
   ok(!dialogoRetorno.open && hhmm(adiadosTodos()[0].retorno)==='14:25','retorno personalizado');
+  ok($('#main .adiados h3.rotulo-fio')?.textContent==='Amanhã','o grupo de amanhã em Adiados diz Amanhã');
   clicar('#toast [data-ti]');
   ok(adiadosTodos()[0].retorno===voltaAntiga,'desfazer mudança de horário');
   clicar('[data-desadiar]');
@@ -314,6 +358,64 @@
   clicar('[data-sel="pessoas"]');
   clicar('[data-sel="p:U1"]');
   ok($('#rbody').textContent.includes('Terminou?') && $('#rbody').textContent.includes('Aprovar a revisão'),'pendências nos dois sentidos');
+  const pedi=detalheFila(itemFila('outros',{kind:'ag',chave:'C1',key:'ag:teste',quem:'Ana Prado',texto:'Aprovar',desde:agora(),
+    origem:{ts:origem.ts,de:'Lucas',texto:'Ana, pode aprovar?'},alvo:{channel:'C1',thread:null,msg:origem.ts}}));
+  ok(pedi.includes('data-it="conferir"') && pedi.includes('<b>Você</b>'),'pedido seu no caderno aparece como Você e aceita lembrete');
+  ok(/class="av sm">L<|data-falha-ini="L"/.test(pedi) && !/class="av sm">V<|data-falha-ini="V"/.test(pedi),'o avatar da sua mensagem usa as suas iniciais, não o V de Você');
+  const pendAntes=D.pendencias;
+  D.pendencias={...pendAntes,outros:[{key:'ao:C9:1',tipo:'canal',channel:'C9',ts:origem.ts,texto:'Alguém revisa?',quem:null,label:'#nimbus'}]};
+  const solta=itemFila('outros',outrosTodos().find(i=>i.key==='ao:C9:1'));
+  ok(!solta.quem && tituloItem({tipo:'outro',item:solta})==='Esperando resposta em #nimbus','pergunta no canal sem pessoa marcada');
+  D.pendencias=pendAntes;
+  const diaAntes=D.dia, lemb={channel:'C9',ts:'1783509000.5',ate:agora()+3600,texto:'Alguém revisa?',onde:'#nimbus'};
+  D.dia={data:diaLocal(),resolvidas:[{key:'ok:teste',titulo:'Esperando Ana',t:agora(),lembrete:lemb}]};
+  desfazer('ok:teste');
+  ok(mensagens.some(m=>m.action==='cobrar' && m.ts===lemb.ts) && cobrancas()['C9:'+lemb.ts] && !D.dia.resolvidas.length,
+    'desfazer no fechamento devolve o lembrete');
+  delete D.cobrar['C9:'+lemb.ts];
+  const bloco=document.createElement('div');
+  bloco.className='rs';
+  bloco.innerHTML='<p class="ask">Pode revisar?</p><button data-pend="pend:teste">Já resolvi</button>';
+  document.body.append(bloco);
+  bloco.querySelector('button').click();
+  bloco.remove();
+  ok(D.dia.resolvidas.some(r=>r.key==='pend:teste' && r.titulo==='Pode revisar?') && feito('pend:teste') &&
+    $('#toast [data-ti="0"]')?.textContent==='Desfazer','Já resolvi no painel entra no fechamento e pode ser desfeito');
+  desfazer('pend:teste');
+  // "Já resolvi" num pedido de conversa acompanhada vale até outra menção, mesmo com a pergunta reescrita pelo Claude
+  const [feitosAntes,seguidasAntes]=[D.feitos,D.seguidas];
+  const lumen={name:'#lumen',channel:'C7',analise:{pendente_resposta:true,pergunta:'Pode revisar o texto?'},
+    mensagens:[{ts:'1783509100.000100',user:'U1',userName:'Ana Prado',text:'<@U0> pode revisar?',mencionaMe:true}]};
+  D.seguidas={...seguidasAntes,C7:lumen};
+  const pedLumen=()=>({...lumen,k:'C7'}), naFilaLumen=()=>precisaTodos().some(i=>i.key==='pend:C7');
+  ok(pendente(pedLumen()) && naFilaLumen(),'pedido de conversa acompanhada entra na fila');
+  bloco.innerHTML=`<p class="ask">Pode revisar o texto?</p><button data-pend="${okPend(pedLumen())}">Já resolvi</button>`;
+  document.body.append(bloco);
+  bloco.querySelector('button').click();
+  bloco.remove();
+  ok(!pendente(pedLumen()) && !naFilaLumen() && D.dia.resolvidas.some(r=>r.key===okPend(pedLumen()) && r.titulo==='Ana Prado · #lumen'),
+    'Já resolvi tira o pedido da fila com o título de quem pediu');
+  lumen.analise.pergunta='Revisar o texto da página de preços';
+  lumen.mensagens.push({ts:'1783509200.000100',user:'U2',userName:'Bia Nunes',text:'Vou olhar também'});
+  ok(!pendente(pedLumen()) && !naFilaLumen(),'pergunta reescrita e mensagem sem menção não reabrem o pedido');
+  lumen.mensagens.push({ts:'1783509210.000100',user:'U0',userName:'Você',text:'olhando',eu:true});
+  ok(!pendente(pedLumen()),'a sua resposta depois do Já resolvi não reabre o pedido');
+  lumen.mensagens.push({ts:'1783509220.000100',user:'U3',userName:'Rui Campos',text:'valeu'});
+  ok(!pendente(pedLumen()) && !naFilaLumen(),'resolvi, respondi e outra pessoa escreveu sem menção: o pedido continua fechado');
+  lumen.mensagens.push({ts:'1783509300.000100',user:'U1',userName:'Ana Prado',text:'<@U0> e agora?',mencionaMe:true});
+  ok(pendente(pedLumen()) && naFilaLumen(),'menção nova reabre o pedido');
+  D.feitos={['pend:C7:'+hash(lumen.analise.pergunta)]:agora()};
+  ok(!pendente(pedLumen()),'a marcação antiga pela pergunta ainda vale');
+  Object.assign(D,{feitos:feitosAntes,seguidas:seguidasAntes});
+  D.dia=diaAntes;
+  render(D);
+  const favAntes=D.favoritos;
+  D.favoritos=['C1','C404'];
+  render(D);
+  const favoritas=$('[data-sec="favoritas"]').nextElementSibling;
+  ok(favoritas.querySelector('[data-abrir="C1"]') && !favoritas.querySelector('[data-abrir="C404"]'),'favorita fora das recentes continua na lateral');
+  D.favoritos=favAntes;
+  render(D);
   ok(!$('[data-resumo-pessoa]'),'sem ação de líder fora do modo líder');
   abrirChat('C1',{thread:origem.ts});
   ok($('#tmsgs') && UI.rtab==='thread','thread prioritária');
@@ -337,6 +439,13 @@
     link:'https://github.com/LucasLomiento/fio/releases/tag/v0.2.1',mudar_pasta:true};
   D.versao='0.2.0';
   D.atualizacao=oferta;
+  const checagens=()=>mensagens.filter(m=>m.action==='checar').length;
+  const [selAntes,checadas]=[UI.sel,checagens()];
+  UI.sel='ajustes';
+  renderMain(true);
+  renderMain(true);
+  ok(CHK===null && checagens()===checadas+1,'Ajustes aberto ao iniciar confere as conexões uma vez');
+  UI.sel=selAntes;
   selecionar('ajustes');
   const pedidosAtualizacao=()=>mensagens.filter(m=>m.action==='atualizacao_instalar');
   ok($('#main [data-act="atu-instalar"]')&&!$('[data-act="atu-pasta"]'),'atualizações no Linux sem a pasta do Windows');
@@ -552,6 +661,40 @@
   ok($$('.hora-dia').length===25 && $('.dois-fusos') && $$('.hora-dia').at(-1).textContent.startsWith('24:00'),'linha do dia local completo com dois fusos');
   D.config.expediente=[22,6];
   ok(limitesDia().intervalos.length===2 && new Date(agendaDoDia().abre*1000).getHours()===22,'intervalo da noite atravessa a meia-noite');
+  // De madrugada o turno ainda é o que começou ontem. O retorno é o turno desta noite.
+  const [agendaAntes,reunioesAntes]=[D.agenda,D.reunioes];
+  const noDia=(ts,h)=>new Date(ts*1000).getDate()===8 && new Date(ts*1000).getHours()===h;
+  data.setHours(5,30);
+  D.agenda={estado:'ok',atualizada:agora()};
+  ok(noDia(proximoRetorno(),22) && noDia(loteDoDia(filaAgora()).ate,22) && retornosRapidos()[0].t==='Hoje às 22:00' &&
+    opcoesAdiar({}).every(o=>o.t!=='Hoje às 14:00'),'fechar o turno de madrugada volta na mesma noite');
+  ok(opcoesCobrar().map(o=>o.t).join('|')==='Daqui a 1 hora|Daqui a 3 horas|Hoje às 22:00|Amanhã às 22:00',
+    'lembrar se ninguém responder também oferece o turno desta noite');
+  ok(agendaDoDia().livres.reduce((s,[a,b])=>s+b-a,0)===1800,'tempo livre só do turno atual');
+  data.setHours(5,57);
+  ok(sugestaoDia(agendaDoDia()).motivo==='Confira o que fica para mais tarde.','fim do turno da madrugada');
+  data.setHours(6,30);
+  D.agenda.atualizada=agora();
+  ok(sugestaoDia(agendaDoDia()).rotulo==='Fim do intervalo' && noDia(proximoRetorno(),22),'depois do turno sugere fechar o dia');
+  data.setHours(23,57);
+  D.agenda.atualizada=agora();
+  D.reunioes=[];
+  const turno=agendaDoDia();
+  ok(turno.fecha===limitesDia().virada && sugestaoDia(turno).titulo!=='Fechar o dia' && new Date(proximoRetorno()*1000).getDate()===9,
+    'turno da noite segue depois da meia-noite');
+  ok(!opcoesCobrar().some(o=>o.t.startsWith('Hoje')),'já no turno, o lembrete não oferece um "Hoje" que é amanhã');
+  data.setHours(21,0,0);
+  const maisTarde=opcoesMaisTarde();
+  ok(maisTarde.filter(o=>noDia(o.quando,22)).length===1 && maisTarde.some(o=>o.t==='Daqui a 1 hora'),'enviar mais tarde não repete o mesmo horário');
+  data.setHours(21,59,30);
+  ok(!opcoesMaisTarde().some(o=>o.t.startsWith('Hoje') || o.quando-agora()<120),'enviar mais tarde não oferece um horário a segundos de agora');
+  data.setSeconds(0);
+  D.config.expediente=null;
+  data.setHours(0,40);
+  ok(noDia(proximoRetorno(),9) && retornosRapidos()[0].t==='Hoje às 09:00','fechar o dia de madrugada volta na mesma manhã');
+  data.setHours(21,5);
+  Object.assign(D,{agenda:agendaAntes,reunioes:reunioesAntes});
+  D.config.expediente=[22,6];
   D.config.fuso_extra='Cidade/Invalida';
   ok(!segundoFuso(),'fuso indisponível preserva o horário local');
   D.config.fuso_extra='';
@@ -605,7 +748,7 @@
     clicar('#cancelar-tarefa');
     data.setDate(dia-1);
     D.config.expediente=[salto,18];
-    ok(opcoesMaisTarde()[1].t.endsWith(horaCheia(salto+1)) && opcoesCobrar().at(-1).ate===retornoEm(),'opções rápidas mostram o horário real');
+    ok(opcoesMaisTarde().find(o=>o.t.startsWith('Amanhã')).t.endsWith(horaCheia(salto+1)) && opcoesCobrar().at(-1).ate===retornoEm(),'opções rápidas mostram o horário real');
     D.config.expediente=null;
     data.setFullYear(2026,mesFim,diaFim);
     limites=limitesDia();
@@ -636,7 +779,14 @@
   ok(editorTarefa.open && $('#erro-tarefa').textContent && !mensagens.some(m=>m.action==='tarefa_salvar'),'tarefa sem título não salva');
   filtrar('#tarefa-texto','Revisar proposta <teste>');
   filtrar('#tarefa-passo','Ligar para a Lúcia');
+  const wk=document.documentElement.classList.contains('webkitgtk');
+  ok(wk===!!window.webkit?.messageHandlers?.fio && dataTarefa.classList.contains('vazio')===wk && horaTarefa.classList.contains('vazio')===wk,
+    'sem prazo esconde a data falsa do campo só no WebKitGTK');
+  dataTarefa.classList.toggle('vazio',!wk);
+  dataTarefa.dispatchEvent(new FocusEvent('focusout'));
+  ok(dataTarefa.classList.contains('vazio')===wk,'sair do campo de data refaz a marca (data pela metade não dispara input)');
   clicar('#editor-tarefa [data-dia="1"]');
+  ok(!dataTarefa.classList.contains('vazio'),'a data escolhida aparece no campo');
   const amanha=dataTarefa.value;
   horaTarefa.value='13:25';
   clicar('#tarefa-foco');
@@ -761,6 +911,287 @@
   ok(threadC.erroSalvar && $('#resp-thread').value.includes('Reunião adiada'),'falha ao salvar conserva texto em memória');
   clicar('#toast [data-ti]');
   ok(pedidosSimulados.at(-1).revisao===rev && pedidosSimulados.at(-1).action==='rascunho_chat','tenta salvar novamente sem enviar');
+  D.estilo={guia:'Seja breve.',atualizado:agora()-3600,n_mensagens:120};
+  selecionar('estilo');
+  const campoGuia=$('#guia');
+  filtrar('#guia','Seja breve. Use frases curtas.');
+  render(D);
+  ok($('#guia')===campoGuia && $('#meta-guia').textContent.endsWith('Editado por você'),'editar o guia mostra a marca sem refazer o campo');
+  // Texto para o Slack: & < > escapados; menções, canais e links continuam sequências do Slack.
+  ok(paraSlack('a < b & c > d @Ana Prado <https://x.com/?a=1&b=2|R&D> <#C1|geral> @here',{'Ana Prado':'U1'})===
+    'a &lt; b &amp; c &gt; d <@U1> <https://x.com/?a=1&amp;b=2|R&amp;D> <#C1|geral> <!here>','envio escapa o texto e mantém menções e links');
+  const editada=textoEditavel('List&lt;String&gt; &amp;&amp; <@U1|Ana Prado> <https://x.com|doc>');
+  ok(paraSlack(editada.texto,editada.mapa,editada.seqs)==='List&lt;String&gt; &amp;&amp; <@U1> <https://x.com|doc>','salvar uma edição devolve o que não mudou');
+  const semMudar=t=>{ const e=textoEditavel(t); return paraSlack(e.texto,e.mapa,e.seqs); };
+  ok(['veja <https://x.com/a|fluxo A -&gt; B> depois','<https://x.com|a &lt; b>','código `&lt;!here&gt;` e `&lt;@U1&gt;` no exemplo']
+    .every(t=>semMudar(t)===t),'salvar sem mudar não quebra link com > e não transforma texto citado em @here ou menção');
+  const comLink=textoEditavel('ver <https://x.com|doc>');
+  ok(paraSlack(comLink.texto.replace('|doc','|docs'),comLink.mapa,comLink.seqs)==='ver <https://x.com|docs>','mudar o rótulo de um link na edição mantém o link');
+  ok(textoCopiar('ver <https://x.com|doc> com <@U1|Ana Prado> em <#C1|geral>\n&amp;lt;b&amp;gt;')==='ver doc (https://x.com) com @Ana Prado em #geral\n&lt;b&gt;',
+    'copiar tira a marcação, mantém o endereço e decodifica uma vez');
+  const emojisAntes=ESC.emojis;
+  ESC.emojis={partyparrot:'https://x.com/p.png', shipit:'alias:rocket'};
+  ok(textoPlano('deploy às 10:30:00 :partyparrot: :shipit: :tada: :constructor: :naoexiste:')==='deploy às 10:30:00 🚀 🎉 :constructor: :naoexiste:' &&
+    textoPlano(':partyparrot:')===':partyparrot:','texto plano troca o código pelo emoji e tira o de imagem');
+  ESC.emojis=emojisAntes;
+  ok(['fotos.zip','livro.epub','config.yml','pacote.tar.gz'].every(abrivel) && !['setup.exe','desenho.svg','pagina.html','x.sh'].some(abrivel),
+    'download oferece Abrir para compactados e visualizadores, não para programas nem páginas');
+  ok(fmtSlack('&gt; *Nota:* _amanhã_')==='<span class="cit"><b>Nota:</b> <i>amanhã</i></span>','negrito e itálico dentro da citação');
+  ok(fmtSlack('*_negrito e itálico_*')==='<b><i>negrito e itálico</i></b>' && fmtSlack('_*x*_')==='<i><b>x</b></i>' &&
+    fmtSlack('~*x*~')==='<s><b>x</b></s>' && fmtSlack('meu_arquivo_de_config')==='meu_arquivo_de_config','marcas uma dentro da outra sem sobrar sublinhado');
+  ok(textoPlano('*Atenção*: revisa o `config.yml` ~ignora a de ontem~ e _obs:_ sem *_ênfase_*')==='Atenção: revisa o config.yml ignora a de ontem e obs: sem ênfase' &&
+    textoPlano('o build quebra quando count < 0 ou > 10')==='o build quebra quando count < 0 ou > 10' &&
+    textoPlano('quando count &lt; 0 ou &gt; 10')==='quando count < 0 ou > 10' &&
+    textoPlano('<!subteam^S01|@design> e <!subteam^S02> e <!channel>: <https://x.com|doc> e __init__')==='@design e @grupo e @channel: doc e __init__',
+    'texto plano tira a marcação do Slack e mantém o < e o > da pessoa');
+  ok(textoPlano('2 * 3 = 6 e 4 * 5')==='2 * 3 = 6 e 4 * 5' && textoPlano('a * b * c')==='a * b * c' && textoPlano('use _ e _ aqui')==='use _ e _ aqui' &&
+    textoPlano('x ~ y ~ z')==='x ~ y ~ z' && fmtSlack('2 * 3 = 6 e 4 * 5')==='2 * 3 = 6 e 4 * 5' && fmtSlack('*a* e _b_')==='<b>a</b> e <i>b</i>',
+    'marca solta entre espaços (uma conta) não é formatação');
+  ok(['grin','heart_hands','one','arrow_forward','brown_heart','smiling_face_with_3_hearts'].every(n=>EMOJI[n]),'emojis padrão comuns na tabela');
+  ok(erroSlack('is_archived')==='A conversa foi arquivada.' && erroSlack('o Slack não está conectado')==='O Slack não está conectado.' &&
+    erroSlack('')==='Confira a conexão.','erros do Slack em português simples');
+  // o relógio já é o de verdade aqui: hoje às 15:00 e daqui a 3 dias às 09:00
+  const pausaHoje=new Real(); pausaHoje.setHours(15,0,0,0);
+  const pausaDepois=new Real(pausaHoje); pausaDepois.setDate(pausaDepois.getDate()+3); pausaDepois.setHours(9,0,0,0);
+  const semana=['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
+  ok(frasePausa(pausaHoje/1000).endsWith('sozinho às 15:00.') &&
+    frasePausa(pausaDepois/1000).endsWith('sozinho '+semana[pausaDepois.getDay()]+' às 09:00.'),'limite do plano que volta em outro dia mostra o dia');
+  ok(!arquivosHTML({ts:'1',arquivos:[{id:'F9',nome:'x',tipo:'<img src=x>'}]}).includes('<IMG') &&
+    !anexosHTML({anexos:[{titulo:'Relatório',link:'file:///etc/passwd'}]}).includes('data-url') &&
+    anexosHTML({anexos:[{titulo:'PR',link:'https://x.com/pr/1'}]}).includes('data-url'),'tipo de arquivo escapado e link de anexo só da web');
+  const quebradas=document.createElement('div');
+  quebradas.innerHTML=avatar('data:image/png;base64,AAAA','Ana Prado')+anexosHTML({anexos:[{titulo:'Foto',imagem:'data:image/png;base64,AAAA'}]});
+  document.body.append(quebradas);
+  for(let n=0;n<50 && quebradas.querySelector('img');n++) await esperar(20);
+  ok(quebradas.querySelector('.av').textContent==='AP' && !quebradas.querySelector('img'),'foto que não carrega vira iniciais ou some, sem onerror no HTML');
+  quebradas.remove();
+  // Conversa guardada: ir a uma mensagem nova espera a leitura, e a leitura sem ligação com o guardado não deixa buraco.
+  const b9=1783600000, ms9=(a,z)=>Array.from({length:z-a},(_,j)=>({ts:(b9+a+j)+'.000100',user:'U1',userName:'Ana Prado',text:'Mensagem '+(a+j)}));
+  CH.C9={mensagens:ms9(0,50),mais:true};
+  abrirChat('C9',{msg:(b9+2010)+'.000100',foco:false});
+  ok(UI.irMsg && CH.C9.carregando,'ir a uma mensagem mais nova que a guardada espera a leitura');
+  const nova9=ms9(2000,2050);
+  nova9[5]={ts:nova9[5].ts,user:'U2',userName:'Bia Nunes',sistema:'entrou no canal',text:''};
+  window.__chat({channel:'C9',ok:true,mais:true,mensagens:nova9});
+  ok(CH.C9.mensagens.length===50 && CH.C9.mensagens[0].ts===nova9[0].ts && CH.C9.mais && !UI.irMsg && $('#msgs .msg.flash'),
+    'a leitura nova acha a mensagem sem deixar buraco no histórico');
+  const sis=$('#msgs .msg.sis'), letra=document.createRange();
+  letra.setStart(sis.firstChild,0); letra.setEnd(sis.firstChild,1);
+  ok(Math.abs(letra.getBoundingClientRect().left-$('#msgs .msg:not(.sis) > .tx').getBoundingClientRect().left)<1.5,'entrou no canal alinhado ao texto das mensagens');
+  ok($('#chead [data-seguir]').textContent==='Acompanhar com o Claude','rótulo do botão com um espaço só');
+  filtrar('#resp-main','Pode ser <amanhã>');
+  await enviar('main');
+  const envio9=pedidosSimulados.filter(m=>m.action==='enviar_chat').at(-1), ts9=(b9+2100)+'.000100';
+  ok(envio9.channel==='C9' && envio9.texto==='Pode ser &lt;amanhã&gt;','o envio escapa os sinais');
+  window.__resultado({acao:'enviar_chat',pedido:envio9.pedido,ok:true,ts:ts9});
+  ok(ENVIOS[envio9.pedido] && $('#msgs .msg.pend'),'a mensagem enviada continua à vista até a releitura');
+  window.__chat({channel:'C9',ok:true,mais:true,leve:true,mensagens:[...nova9.slice(20),{ts:ts9,user:'U0',userName:'Lucas',eu:true,text:'Pode ser &lt;amanhã&gt;'}]});
+  ok(!ENVIOS[envio9.pedido] && !$('#msgs .msg.pend') && $$('#msgs .msg').at(-1).textContent.includes('Pode ser <amanhã>'),'a releitura troca a bolha pela mensagem');
+  // Voltar a uma conversa guardada mostra o guardado na hora; a ida a uma mensagem que já está nele não espera a leitura.
+  selecionar(null);
+  abrirChat('C9',{msg:nova9[10].ts,foco:false});
+  ok(CH.C9.carregando && !$('#msgs').textContent.includes('Carregando a conversa') && $$('#msgs .msg').length>=50 &&
+    !UI.irMsg && $(`#msgs .msg.flash[data-ts="${nova9[10].ts}"]`),'conversa guardada abre na hora e já vai à mensagem');
+  window.__chat({channel:'C9',ok:true,mais:true,leve:true,mensagens:CH.C9.mensagens.slice(-30)});
+  // Soltar um link ou uma imagem fora de um campo de texto não faz nada; num campo de texto, o texto entra.
+  const soltar=(tipo,alvo)=>{
+    const ev=new MouseEvent(tipo,{bubbles:true,cancelable:true});
+    Object.defineProperty(ev,'dataTransfer',{value:{types:['text/uri-list','text/plain'],dropEffect:'copy'}});
+    alvo.dispatchEvent(ev); return ev;
+  };
+  ok(soltar('dragover',$('#msgs')).dataTransfer.dropEffect==='none' && soltar('dragover',$('#msgs')).defaultPrevented && soltar('drop',$('#msgs')).defaultPrevented &&
+    !soltar('dragover',$('#resp-main')).defaultPrevented && !soltar('drop',$('#resp-main')).defaultPrevented,
+    'link solto fora de um campo de texto não troca a página');
+  // Arquivo baixado: "Abrir" só para documento, imagem ou mídia; programa e atalho só na pasta.
+  const acoesBaixado=nome=>{ window.__resultado({acao:'baixar',ok:true,nome,caminho:'/tmp/Downloads/'+nome}); return $$('#toast [data-ti]').map(b=>b.textContent).join('|'); };
+  ok(acoesBaixado('relatorio.PDF')==='Abrir|Mostrar na pasta' && acoesBaixado('foto.jpeg')==='Abrir|Mostrar na pasta' &&
+    acoesBaixado('instalar.exe')==='Mostrar na pasta' && acoesBaixado('fatura.pdf.exe. ')==='Mostrar na pasta' &&
+    acoesBaixado('atalho.lnk')==='Mostrar na pasta' && acoesBaixado('script.sh')==='Mostrar na pasta' && acoesBaixado('LEIAME')==='Mostrar na pasta',
+    'arquivo baixado só oferece abrir quando é documento ou imagem');
+  clicar('#toast [data-ti]');
+  ok(pedidosSimulados.at(-1).action==='abrir_arquivo' && pedidosSimulados.at(-1).pasta===true,'programa baixado só aparece na pasta');
+  Object.assign(ESC,{pedido:true,carregado:false});
+  window.__escrita({ok:false});
+  const pedidosEscrita=()=>pedidosSimulados.filter(m=>m.action==='escrita').length, escritaAntes=pedidosEscrita();
+  ok(!ESC.pedido && !ESC.carregado,'sem o Slack a resposta vazia libera o pedido de pessoas e emojis');
+  render(D);
+  ok(ESC.pedido && pedidosEscrita()===escritaAntes+1,'com o Slack conectado o Fio pede de novo');
+  window.__escrita({usuarios:ESC.usuarios,emojis:ESC.emojis});
+  const escritaLida=pedidosEscrita();
+  render(D);
+  ESC.t-=3601e3;
+  render(D);
+  ok(pedidosEscrita()===escritaLida+1 && ESC.pedido,'depois de uma hora o Fio lê de novo as pessoas e os emojis do espaço');
+  window.__escrita({usuarios:ESC.usuarios,emojis:ESC.emojis});
+  const lote={};
+  for(let j=0;j<320;j++) lote['FT'+j]='data:image/gif;base64,R0lGODlhAQABAAAAACw=';
+  window.__imagens(lote);
+  ok(IMG.FT319 && !IMG.FT0 && Object.keys(IMG).length<=300+$$('.img[data-fid]').length,'guarda só as últimas 300 miniaturas');
+  // thread longa (o número é o do Slack), reação com tom de pele, imagem ampliada e envio que demorou
+  abrirChat('G1',{thread:raiz.ts,foco:false});
+  const tom={...nova,ts:'1783509950.000001',reacoes:[{nome:'+1::skin-tone-3',n:1,eu:true,quem:['Lucas']}],
+    arquivos:[{id:'FG1',nome:'tela.png',imagem:true,thumb:'http://t/480',grande:'http://t/1024',largura:480,altura:300}]};
+  thread([{...raiz,respostas:250},tom]);
+  ok($('#tmsgs .day').textContent==='250 respostas','thread longa mostra quantas respostas tem no Slack');
+  // janela escondida ou minimizada: a ponte para de reler a conversa e a thread a cada 6 s
+  const vivos=()=>pedidosSimulados.filter(m=>m.action==='chat_vivo').at(-1).abertos;
+  Object.defineProperty(document,'hidden',{get:()=>true,configurable:true});
+  document.dispatchEvent(new Event('visibilitychange'));
+  const vivosEscondida=vivos(), leiturasEscondida=pedidosSimulados.filter(m=>m.action==='abrir_chat').length;
+  delete document.hidden;
+  document.dispatchEvent(new Event('visibilitychange'));
+  ok(!vivosEscondida.length && vivos().some(a=>a.channel==='G1' && a.thread_ts===raiz.ts) &&
+    pedidosSimulados.slice(-4).some(m=>m.action==='abrir_chat' && m.thread_ts===raiz.ts) &&
+    pedidosSimulados.filter(m=>m.action==='abrir_chat').length>leiturasEscondida,'janela escondida para de reler a conversa aberta e relê ao aparecer');
+  clicar('#tmsgs [data-reacao="+1::skin-tone-3"]');
+  const reacao=pedidosSimulados.at(-1);
+  ok(reacao.action==='reagir' && reacao.nome==='+1::skin-tone-3' && reacao.tirar,'tirar a reação com tom de pele usa o nome exato');
+  // a última coisa usada (clique ou tecla) decide se o foco entra no diálogo e nos menus
+  const usarMouse=()=>document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
+  const usarTeclado=()=>tecla(document.body,'Tab');
+  usarMouse(); clicar('#tmsgs [data-ver="FG1"]');
+  ok(pedidosSimulados.some(m=>m.action==='imagens' && m.itens.some(i=>i.id==='FG1:g' && i.url==='http://t/1024')),'ampliar pede a versão grande');
+  const gif=c=>'data:image/gif;base64,R0lGODlhAQABAAAAACw'+c+'=';
+  window.__imagens({FG1:gif('A')});
+  window.__imagens({'FG1:g':gif('B')});
+  window.__imagens({FG1:gif('C')});
+  ok($('#lb .lbimg img').getAttribute('src')===gif('B'),'a grande fica no lugar da miniatura');
+  ok($('#app').inert && document.activeElement===$('#lb') && $('#lb').getAttribute('role')==='dialog' &&
+    $('#'+$('#lb').getAttribute('aria-labelledby')).textContent==='tela.png','a foto ampliada pelo mouse é um diálogo com o foco nele, sem contorno');
+  // o #lb fica no fim da página: o Tab circula pelos botões dele, sem sair da página
+  $('#toast').classList.remove('on');
+  tecla($('#lb'),'Tab');
+  const baixarLb=document.activeElement;
+  tecla(baixarLb,'Tab'); tecla(document.activeElement,'Tab'); const fecharLbBtn=document.activeElement; tecla(fecharLbBtn,'Tab');
+  ok(baixarLb===$('#lb [data-baixar]') && fecharLbBtn===$('#lb [data-fecharlb]') && document.activeElement===baixarLb,'o Tab circula pelos botões da foto');
+  tecla(baixarLb,'Tab',true);
+  ok(document.activeElement===fecharLbBtn,'Shift+Tab do primeiro vai ao último');
+  toast('Salvo em Downloads',[{t:'Abrir',fn:()=>{}}]); tecla(fecharLbBtn,'Tab');
+  ok(document.activeElement===$('#toast [data-ti="0"]'),'na foto, o Tab também passa pelo aviso que está por cima dela');
+  $('#toast').classList.remove('on');
+  fecharLb();
+  const miniatura=$('#tmsgs [data-ver="FG1"]');
+  miniatura.focus(); usarTeclado(); miniatura.click();
+  ok(document.activeElement===$('#lb [data-fecharlb]'),'aberta pelo teclado, o foco entra no Fechar');
+  fecharLb();
+  ok(!$('#app').inert && document.activeElement===miniatura,'fechar a foto devolve o foco à miniatura');
+  // depois do Esc, um clique do mouse na mesma miniatura não age como teclado
+  usarMouse(); miniatura.click();
+  ok(document.activeElement===$('#lb'),'aberta pelo mouse depois do teclado, o Fechar não ganha o foco');
+  tecla(document.activeElement,'Escape');
+  ok(!$('#lb').classList.contains('on') && document.activeElement===miniatura,'Esc fecha a foto e devolve o foco à miniatura');
+  filtrar('#resp-thread','Mando já');
+  await enviar('thread');
+  const demorou=pedidosSimulados.filter(m=>m.action==='enviar_chat').at(-1);
+  window.__resultado({acao:'enviar_chat',pedido:demorou.pedido,ok:false,incerto:true,
+    error:'O Slack demorou para responder. Confira a conversa antes de enviar de novo.'});
+  ok(!$('#toast').textContent.includes('Não foi enviada') && $('#toast').textContent.includes('Confira a conversa') &&
+    $('#resp-thread').value==='Mando já','tempo esgotado não diz que não foi e guarda o texto');
+  // erros técnicos (ligação com o Slack, rede, código entre parênteses) viram frase simples
+  ok(erroSlack('timeout em Runtime.evaluate')==='O Slack demorou para responder. Tente de novo.' &&
+    erroSlack('não conectado')==='O Slack não está conectado ao Fio.' && erroSlack('net::ERR_CONNECTION_RESET').startsWith('A conexão falhou') &&
+    erroSlack('http 403')==='O Slack não liberou este arquivo.' && erroSlack('JS: TypeError: x')==='Algo deu errado. Tente de novo.' &&
+    erroSlack('o Slack recusou foto.png (file_too_large)')==='O Slack recusou foto.png. O arquivo é grande demais para o Slack.' &&
+    erroSlack('o Slack recusou foto.png (None)')==='O Slack recusou foto.png.' && erroSlack('constructor')==='O Slack recusou o pedido.' &&
+    erroSlack('não consegui subir foto.png')==='Não consegui subir foto.png.' &&
+    erroSlack('http_502')==='O Slack não respondeu direito. Tente de novo daqui a pouco.' &&
+    erroSlack('http_429')==='O Slack pediu uma pausa. Tente de novo daqui a pouco.' && erroSlack('timed out')==='O Slack demorou para responder. Tente de novo.' &&
+    erroSlack('Expecting value: line 1 column 1 (char 0)')==='Algo deu errado. Tente de novo.','erros técnicos em português simples');
+  // pelo teclado, o menu recebe o foco e o devolve ao botão de origem (o #menu fica no fim da página)
+  const origemMenu=document.createElement('button'); origemMenu.textContent='Origem'; $('#main').append(origemMenu);
+  let escolhas=0;
+  origemMenu.focus(); usarTeclado();
+  abrirMenu(origemMenu,[{t:'Um',fn:()=>escolhas++},{t:'Dois',fn:()=>{}}],'Teste');
+  ok(document.activeElement===$('#menu [data-mi="0"]'),'menu aberto pelo teclado recebe o foco');
+  tecla(document.activeElement,'Tab'); tecla(document.activeElement,'Tab');
+  ok(document.activeElement===$('#menu [data-mi="0"]') && $('#menu').classList.contains('on'),'o Tab circula pelas opções, sem sair do menu');
+  // no WebKitGTK o Shift+Tab chega com key "Unidentified" e code "Tab"
+  document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Unidentified',code:'Tab',shiftKey:true,bubbles:true,cancelable:true}));
+  ok(document.activeElement===$('#menu [data-mi="1"]'),'Shift+Tab da primeira opção vai à última');
+  $('#menu [data-mi="0"]').click();
+  ok(escolhas===1 && !$('#menu').classList.contains('on') && document.activeElement===origemMenu,'escolher no menu devolve o foco ao botão');
+  abrirMenu(origemMenu,[{t:'Um',fn:()=>{}}],'Teste');
+  tecla(document.activeElement,'Escape');
+  ok(!$('#menu').classList.contains('on') && document.activeElement===origemMenu,'Esc fecha o menu e devolve o foco');
+  // depois do Esc o botão continua focado: o clique do mouse nele não age como teclado
+  usarMouse(); abrirMenu(origemMenu,[{t:'Um',fn:()=>{}}],'Teste');
+  ok(!$('#menu').contains(document.activeElement),'aberto pelo mouse, o menu não puxa o foco');
+  fecharPop('#menu');
+  origemMenu.blur(); usarTeclado();
+  abrirMenu(origemMenu,[{t:'Um',fn:()=>{}}],'Teste');
+  ok(!$('#menu').contains(document.activeElement),'sem foco no botão, o menu não puxa o foco');
+  fecharPop('#menu'); origemMenu.remove();
+  // o ⋯ da mensagem fica numa barra que só aparece com o mouse ou o foco na mensagem: o foco volta a ele
+  {
+    const mais=$('#tmsgs .msg [data-mact="mais"]'), barra=mais.closest('.mbar');
+    barra.classList.add('on'); mais.focus(); barra.classList.remove('on'); usarTeclado();
+    mais.click();
+    ok($('#menu').contains(document.activeElement) && getComputedStyle(barra).display==='none','o menu do ⋯ recebe o foco e a barra da mensagem some');
+    tecla(document.activeElement,'Escape');
+    ok(document.activeElement===mais && getComputedStyle(barra).display!=='none','Esc no menu do ⋯ devolve o foco ao ⋯ e a barra volta');
+    mais.click();
+    const copias=pedidosSimulados.filter(m=>m.action==='copiar').length;
+    $('#menu [data-mi="1"]').click();
+    ok(pedidosSimulados.filter(m=>m.action==='copiar').length===copias+1 && document.activeElement===mais,'Copiar o texto pelo teclado devolve o foco ao ⋯');
+  }
+  // links das mensagens e canais citados entram no Tab e abrem com Enter
+  const comLinks=document.createElement('div'); comLinks.innerHTML=fmtSlack('veja <https://exemplo.com/a|a página> em <#C9|geral>');
+  $('#main').append(comLinks);
+  const [linkUrl,linkCanal]=comLinks.querySelectorAll('[role=link]');
+  ok(linkUrl?.tabIndex===0 && linkCanal?.tabIndex===0,'links e canais citados entram no Tab');
+  linkUrl.focus(); tecla(linkUrl,'Enter');
+  ok(pedidosSimulados.at(-1).action==='abrir' && pedidosSimulados.at(-1).url==='https://exemplo.com/a','Enter abre o link');
+  comLinks.remove();
+  // o aviso longo fica mais tempo e não some com o mouse em cima
+  toast('Salvo'); const msCurto=toast._ms;
+  toast('Não foi agendada. O Slack pediu uma pausa. Tente de novo daqui a pouco. O texto continua na caixa.');
+  ok(msCurto>=2500 && toast._ms>=msCurto+3000,'aviso longo fica mais tempo na tela');
+  toast('Teste',null,60);
+  $('#toast').dispatchEvent(new MouseEvent('mouseenter'));
+  await esperar(150);
+  ok($('#toast').classList.contains('on'),'o aviso não some com o mouse em cima');
+  $('#toast').dispatchEvent(new MouseEvent('mouseleave'));
+  await esperar(150);
+  ok(!$('#toast').classList.contains('on'),'o aviso some depois que o mouse sai');
+  // Conexões: porta aberta e a ponte ainda sem ler a página é "Conectando"; só a página sem sessão pede o login
+  {
+    const chkAntes=CHK, antes={slack_ok:D.slack_ok,ultimo_ciclo:D.ultimo_ciclo,claude_pausa:D.claude_pausa};
+    CHK={slack:true,slack_aberto:true,slack_porta:true,claude:true,claude_logado:true}; D.slack_ok=false;
+    ok(conexoesHTML().includes('Conectando ao Slack') && !conexoesHTML().includes('Entre na sua conta'),'porta aberta: conectando');
+    CHK.slack_sem_login=true;
+    ok(conexoesHTML().includes('Entre na sua conta na janela do Slack'),'a página sem sessão: pede o login');
+    // a barra: Slack sem resposta há 10 min e o Claude sem login
+    D.slack_ok=true; D.ultimo_ciclo=agora()-600; D.claude_pausa={ate:agora()+600,t:agora(),conta:true}; renderStatus();
+    ok($('#status').textContent.includes('Slack sem resposta desde') && !$('#status .dot.ok'),'sem resposta do Slack: a barra avisa');
+    ok($('#status [data-act="entrar-claude"]') && !$('#status').textContent.includes('limite do plano'),'sem login no Claude: a barra oferece entrar');
+    renderTop();
+    ok($('#team .dot.warn') && $('#team').title.includes('não responde desde'),'sem resposta do Slack: o espaço no canto também fica amarelo');
+    // a barra repinta a cada leitura: o link com o foco continua com ele
+    $('#status [data-act="entrar-claude"]').focus(); renderStatus();
+    ok(document.activeElement===$('#status [data-act="entrar-claude"]'),'repintar a barra mantém o foco no link');
+    // sem o Claude Code instalado: a barra manda instalar (Ajustes), não abre um terminal que não acha o claude
+    D.claude_pausa={...D.claude_pausa,instalar:true}; renderStatus();
+    ok($('#status').textContent.includes('Instale o Claude Code') && $('#status [data-sel="ajustes"]') && !$('#status [data-act="entrar-claude"]'),
+      'sem o Claude Code: a barra leva aos Ajustes');
+    D.claude_pausa={ate:agora()+600,t:agora(),conta:true};
+    // acabou de conectar (ultimo_ciclo 0): "Slack conectado", sem o aviso de sem resposta
+    D.ultimo_ciclo=0; renderStatus();
+    ok($('#status .dot.ok') && $('#status').textContent.includes('Slack conectado') && !$('#status').textContent.includes('sem resposta'),
+      'recém-conectado: sem o aviso');
+    D.ultimo_ciclo=agora()-20; renderStatus();
+    ok($('#status .dot.ok') && $('#status').textContent.includes('Slack lido'),'leitura recente: tudo verde');
+    CHK=chkAntes; Object.assign(D,antes); renderStatus(); renderTop();
+  }
+  // Ajustes sem bandeja: no Windows o fechar é explicado sem falar de bandeja indisponível
+  {
+    const antes={bandeja:D.bandeja,sistema:D.sistema};
+    D.bandeja=false; D.sistema='windows';
+    ok(ajustesJanela({}).includes('No Windows, fechar a janela encerra o Fio e os avisos de tarefas.') &&
+      !ajustesJanela({}).includes('indisponível'),'no Windows, a nota diz que fechar encerra o Fio');
+    D.sistema='linux';
+    ok(ajustesJanela({}).includes('A bandeja do sistema está indisponível'),'no Linux sem bandeja, a nota da bandeja');
+    Object.assign(D,antes);
+  }
   ok(!erros.length,erros.join(', '));
   window.Date=Real;
   return 'OK · '+total+' verificações de interface · '+fusoLocal();

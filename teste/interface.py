@@ -11,7 +11,8 @@ fluidez = "--fluidez" in sys.argv
 script = (PASTA / ("fluidez.js" if fluidez else "interface.js")).read_text(encoding="utf-8")
 pasta = tempfile.TemporaryDirectory(prefix="fio-interface-")
 os.environ.update(XDG_DATA_HOME=pasta.name, XDG_CACHE_HOME=pasta.name, FIO_SEM_PONTE="1", FIO_SEM_BANDEJA="1",
-                  FIO_APP_ID="io.writechoice.fio.teste.p" + str(os.getpid()), FIO_SIZE="1280x820")
+                  FIO_APP_ID="io.writechoice.fio.teste.p" + str(os.getpid()), FIO_SIZE="1280x820",
+                  FIO_MOLDURA="0")   # sem moldura: o teste não muda com o desktop de quem roda
 
 from fio.app import FioApp  # noqa: E402
 
