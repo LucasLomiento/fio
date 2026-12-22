@@ -356,8 +356,8 @@ Para desinstalar, use **Configurações → Aplicativos** do Windows. Ficam `%LO
 **Linux**: do pacote (`fio-<versão>-linux.tar.gz`, na página de versões do GitHub):
 
 ```bash
-tar -xzf fio-0.3.0-linux.tar.gz
-cd fio-0.3.0-linux
+tar -xzf fio-0.4.0-linux.tar.gz
+cd fio-0.4.0-linux
 ./instalar.sh
 ```
 
