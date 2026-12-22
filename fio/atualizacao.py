@@ -145,14 +145,14 @@ def instalar_quando_fechar(setup: str, esperado: str, *, temporario: bool = Fals
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def escolher_pasta(inicial: str | None = None) -> str | None:
+def escolher_pasta(inicial: str | None = None, descricao: str | None = None) -> str | None:
     """A janela de escolher pasta do Windows (pelo PowerShell). None se cancelou."""
     if not sistema.WINDOWS:
         return None
     ini = _aspas_ps(inicial or "")
     ps = ("Add-Type -AssemblyName System.Windows.Forms; "
           "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
-          "$d.Description = 'Pasta com os instaladores do Fio (Fio-<versão>-setup.exe)'; "
+          f"$d.Description = '{_aspas_ps(descricao or 'Pasta com os instaladores do Fio (Fio-<versão>-setup.exe)')}'; "
           "$d.UseDescriptionForTitle = $true; "
           f"if ('{ini}' -and (Test-Path -LiteralPath '{ini}')) {{ $d.SelectedPath = '{ini}' }}; "
           "$f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; "

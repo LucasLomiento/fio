@@ -25,7 +25,7 @@ def executavel(taxas):
 
 
 class Janela:
-    def __init__(self, exe, titulo, fundo, ao_receber, ao_fechar, ao_mudar_visibilidade, ao_minimizar=None):
+    def __init__(self, exe, titulo, fundo, ao_receber, ao_fechar, ao_mudar_visibilidade, ao_minimizar=None, ao_escolher_pasta=None):
         self._fila = queue.SimpleQueue()
         script = Path(__file__).with_name("janela.cjs")
         perfil = Path(sistema.pasta_dados()) / "janela"
@@ -39,7 +39,7 @@ class Janela:
             [*args, script, perfil, titulo, fundo], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             text=True, encoding="utf-8", env=env)
         threading.Thread(target=self._escrever, daemon=True).start()
-        threading.Thread(target=self._ler, args=(ao_receber, ao_fechar, ao_mudar_visibilidade, ao_minimizar),
+        threading.Thread(target=self._ler, args=(ao_receber, ao_fechar, ao_mudar_visibilidade, ao_minimizar, ao_escolher_pasta),
                          daemon=True).start()
 
     def enviar(self, **dados):
@@ -55,11 +55,13 @@ class Janela:
         except BrokenPipeError:
             pass
 
-    def _ler(self, ao_receber, ao_fechar, ao_mudar_visibilidade, ao_minimizar=None):
+    def _ler(self, ao_receber, ao_fechar, ao_mudar_visibilidade, ao_minimizar=None, ao_escolher_pasta=None):
         with self.processo.stdout as saida:
             for linha in saida:
                 if linha.startswith("fio:"):
                     ao_receber(linha[4:])
+                elif linha.startswith("janela:pasta:") and ao_escolher_pasta:
+                    ao_escolher_pasta(json.loads(linha[13:]))
                 elif linha.strip() in ("janela:oculta", "janela:visivel"):
                     ao_mudar_visibilidade(linha.strip() == "janela:oculta")
                 elif linha.strip() in ("janela:minimizada", "janela:restaurada") and ao_minimizar:

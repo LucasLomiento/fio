@@ -273,12 +273,15 @@ class Nucleo:
                 chave = self.store.planejar(msg)
             except (ValueError, OSError) as e:
                 erro = str(e) if isinstance(e, ValueError) else T("Não consegui salvar no computador. Tente de novo.")
-                self._resultado({"acao": a, "ok": False, "error": erro})
+                self._resultado({"acao": a, "ok": False, "error": erro, "pedido": msg.get("pedido")})
             else:
                 self._push()
-                self._resultado({"acao": a, "ok": True, "key": chave})
+                self._resultado({"acao": a, "ok": True, "key": chave, "pedido": msg.get("pedido")})
         elif a in ("rotina_salvar", "rotina_excluir", "rotina_pausar", "rotina_vez"):
             self._rotina(a, msg)
+        elif a == "rotina_procurar_pasta":
+            self._escolher_pasta(T("Escolha a pasta do projeto"), msg.get("inicial"), lambda pasta, m=msg: self._resultado(
+                {"acao": a, "pedido": m.get("pedido"), "pasta": pasta or None}))
         elif a in ("rotina_antigas", "rotina_modelo", "rotina_conferir", "rotina_pastas"):
             if self.bridge:
                 def _ver(m=msg):
@@ -362,7 +365,7 @@ class Nucleo:
             if msg.get("channel") or msg.get("rotina"):
                 key = "r:" + str(msg["rotina"]) if msg.get("rotina") else chave_chat(msg["channel"], msg.get("thread_ts"))
                 try:
-                    self.store.set_rascunho_item(key, msg.get("texto"), revisao=msg.get("revisao"),
+                    self.store.set_rascunho_item(key, msg.get("texto"), bool(msg.get("do_claude")), revisao=msg.get("revisao"),
                                                  mencoes=msg.get("mencoes"), nome=msg.get("nome", ""))
                     ok = True
                 except OSError:
@@ -407,7 +410,16 @@ class Nucleo:
                 _bg(self.bridge.buscar, msg["q"], int(msg.get("pagina") or 1))
         elif a == "consultar":
             if self.bridge:
-                _bg(self.bridge.consultar, msg.get("id"), str(msg.get("q") or ""), msg.get("historico") or [])
+                _bg(self.bridge.consultar, msg.get("id"), str(msg.get("q") or ""), msg.get("historico") or [], msg.get("itens") or [])
+        elif a == "canal_de":       # a conversa direta com uma pessoa, sem abrir a tela dela
+            if self.bridge:
+                def _canal(m=msg):
+                    try:
+                        r = {"ok": True, "channel": self.bridge.canal_da_rotina({"uid": m.get("uid")})}
+                    except Exception as e:
+                        r = {"ok": False, "error": str(e)[:160]}
+                    self._na_ui(self._resultado, {"acao": a, "pedido": m.get("pedido"), **r})
+                _bg(_canal)
         elif a == "consulta_parar":
             if self.bridge:
                 self.bridge.parar_consulta(msg.get("id"))
@@ -576,7 +588,7 @@ class Nucleo:
                 erro = str(e) if isinstance(e, ValueError) else T("Não consegui salvar no computador. Tente de novo.")
                 r = {"acao": a, "ok": False, "id": m.get("id"), "error": erro}
             self._na_ui(self._push)
-            self._na_ui(self._resultado, r)
+            self._na_ui(self._resultado, {**r, "pedido": m.get("pedido")})
         # só abrir a conversa com alguém novo fala com o Slack: o resto é local e responde na hora
         destino = m.get("destino") or {}
         if a == "rotina_salvar" and not destino.get("channel") and destino.get("uid"):
@@ -761,6 +773,11 @@ class Nucleo:
             self._apresentar()
             self._js("__ir", {"k": str(pedido.get("k") or "")})
         return False
+
+    def _escolher_pasta(self, titulo, inicial, depois):
+        """O seletor de pastas do sistema. depois(caminho, ou None se a pessoa cancelou) roda na thread da janela.
+        No Linux, quem abre é a janela (fio/app.py)."""
+        _bg(lambda: self._na_ui(depois, atualizacao.escolher_pasta(inicial, titulo)))
 
     def _resultado(self, r):
         if self._pronto:

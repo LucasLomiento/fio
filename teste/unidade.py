@@ -2060,6 +2060,13 @@ def mensagem_com_varias_linhas_vai_numa_linha_so():
 
 
 @teste
+def rascunho_do_claude_usa_o_marcador_de_lista_do_slack():
+    from fio import claude
+    igual(claude._para_o_slack({"texto": "Oi:\n- um\n  * dois\n* três ⏎ 1. x\n```\n- y\n```\n-z"})["texto"],
+          "Oi:\n• um\n    ◦ dois\n• três\n1. x\n```\n- y\n```\n-z", "traço e asterisco viram o marcador; código fica")
+
+
+@teste
 def rascunho_nao_leva_o_simbolo_de_quebra_para_o_slack():
     from unittest.mock import patch
     from fio import claude
@@ -3065,6 +3072,16 @@ def agente_no_node_sessao_recusada_e_ultima_resposta():
           + [["T1", "U0ME001", None], ["T2", "U0ME002", None]],
           "token recusado com outro espaço aberto no Slack: relê o mesmo espaço (não troca calado); "
           "só cai no espaço aberto quando o seguido sumiu")
+    lst = v["listas"]
+    igual([lst[0], [b["type"] for b in lst[1][1]], [b.get("indent") for b in lst[1][1]], [b["type"] for b in lst[2][1]], lst[2][1][0]["offset"]],
+          [["sem lista - só um traço", None, None], ["rich_text_section"] + ["rich_text_list"] * 3 + ["rich_text_section"], [None, 0, 1, 0, None],
+           ["rich_text_list", "rich_text_preformatted", "rich_text_quote", "rich_text_list"], 1],
+          "lista de verdade no Slack, com níveis, numeração, código e citação; sem lista, só o texto")
+    igual(lst[1][0].split("\n")[1:3], ["• um &amp; _dois_ `a_b`", "    ◦ <https://x.y/a_b|link> :tada:"], "o texto de reserva fica como o do Slack")
+    igual([lst[3], lst[4]], [lst[4], lst[3]], "agendar e editar mandam a mesma lista")
+    igual([lst[5][1][0]["type"], lst[5][2], lst[6]], ["rich_text_list", None, [None, None, "oi"]], "comentário de arquivo")
+    igual(v["recusada"], [{"ok": True, "ts": "2.2"}, [["• a", True, "9.9"], ["• a", False, "9.9"]]], "lista recusada: vai o texto, na mesma thread")
+    igual(v["listaDeApp"], "Itens:\n• a\n    ◦ b\n2. c", "a lista só em blocos chega com níveis e números")
     igual(v["usuarios"], [["Ana", "Rui"], "fatal_error", ["Ana", "Rui"]],
           "uma página do users.list que falha na releitura avisa (a lista boa fica), sem lista cortada")
 
@@ -4110,6 +4127,90 @@ def pergunta_ao_slack_busca_le_a_thread_e_cita_a_fonte():
         igual([a.get("ok") for a in avisos[n:]], [None], "depois de Parar, a resposta que chega não aparece")
 
 
+def _conferente(itens=None, rs=None, seguidas=None, pastas=None):
+    from fio import acoes
+    fontes = [{"channel": "C0AURORA", "ts": "10.1", "thread_ts": "9.1", "label": "#aurora", "tipo": "canal", "user": "U1", "userName": "Caio Reis",
+               "texto": "Resumo", "inteiro": "Resumo da semana\n- feito"},
+              {"channel": "C0AURORA", "ts": "11.1", "label": "#aurora", "tipo": "canal", "user": "U3", "userName": "Rui Campos", "texto": "manda?", "inteiro": "manda?"},
+              {"channel": "D0ANA", "ts": "12.1", "label": "@Ana Prado", "tipo": "dm", "user": "U2", "userName": "Ana Prado", "texto": "oi", "inteiro": "oi"}]
+    recentes = [{"id": "C0AURORA", "label": "#aurora", "tipo": "canal"}, {"id": "D0ANA", "label": "@Ana Prado", "tipo": "dm", "user": "U0ANAP"},
+                {"id": "G0PLAN", "label": "Planejamento", "tipo": "grupo"}]
+    pessoas = {"U0ANAP": "Ana Prado", "U0BIAN": "Bia Nunes", "U0RUIC": "Rui Campos", "U0RUIM": "Rui Melo"}
+    q = acoes.Quadro(itens or [], rs or {}, 9, pastas)
+    return acoes.Conferente(q, recentes, pessoas, "U1", fontes, seguidas or {}, agora=dt.datetime(2026, 12, 22, 14).timestamp())
+
+
+@teste
+def acoes_o_que_o_claude_propoe_e_conferido_antes_do_cartao():
+    itens = [{"k": "tar:C1:t1", "t": "Revisar o texto", "quem": "Ana Prado", "prazo": "2026-12-23"},
+             {"k": "local:a", "t": "Pagar a conta", "meu": True, "prazo": None}, {"k": "pend:C1", "t": "Responder", "tipo": "precisa", "ate": "2026-12-28T09:00"},
+             "lixo", {"t": "sem chave"}]
+    rs = {"r1": {**_rotina(), "id": "r1", "contexto": "Curto."}}
+    c = _conferente(itens, rs, {"C0AURORA:9.1": {"name": "#aurora"}}, ["/tmp/site"])
+    texto = c.q.texto()
+    certo(all(x in texto for x in ("P1: tarefa · Revisar o texto · Ana Prado · prazo 2026-12-23", "P2: tarefa anotada por ele", "P3: falta responder", "adiada até",
+                                   "R1: Resumo da semana · para #aurora · toda semana: ter, 16:00", "/tmp/site")), "o Claude vê o que pode mudar, com códigos")
+    certo("local:a" not in texto and "tar:C1" not in texto and "P4" not in texto, "as chaves de dentro não vão para o Claude")
+
+    # rotina nova: o modelo só pode ser mensagem da própria pessoa, naquela conversa; pasta só se for conhecida
+    [r], avisos = c.tudo([{"tipo": "rotina_criar", "nome": "Resumo", "para": "#Aurora", "cada": "semana", "dias": [5, 9], "hora": "16h", "contexto": "x",
+                           "modelos": [1, 2, 3, 99, True], "projeto": "/etc"}])
+    igual((r["dados"]["destino"]["channel"], r["dados"]["repete"], r["dados"]["hora"], r["falta"], avisos), ("C0AURORA", {"cada": "semana", "dias": [5]}, "16:00", [], []))
+    igual(([m["ts"] for m in r["dados"]["modelos"]], r["dados"]["projetos"]), (["10.1"], []))
+    igual(c.tudo([{"tipo": "rotina_criar", "nome": "x", "para": "<@U0ANAP>", "projeto": "/tmp/site", "cada": "dia", "hora": "9:30"}])[0][0]["dados"]["projetos"], ["/tmp/site"])
+    igual(c.tudo([{"tipo": "rotina_criar", "nome": "x", "cada": "mes", "dia": 40, "hora": "25:00", "como": "texto"}])[0][0]["falta"],
+          ["destino", "repete", "hora", "texto"])
+    # quem é: por id, nome inteiro ou primeiro nome sem dúvida
+    igual([(c.destino(x) or {}).get("uid") for x in ("<@U0BIAN>", "@Bia Nunes", "bia", "Rui", "@ninguém", "")], ["U0BIAN", "U0BIAN", "U0BIAN", None, None, None])
+    igual((c.destino("Planejamento")["channel"], c.destino("@Ana Prado")["channel"], c.destino("#outro")), ("G0PLAN", "D0ANA", None))
+
+    [r], _ = c.tudo([{"tipo": "rotina_mudar", "rotina": "r1", "hora": "10:00", "nome": "Resumo da semana"}])
+    igual((r["id"], r["mudou"], r["dados"]["contexto"]), ("r1", ["hora"], "Curto."))
+    igual(c.tudo([{"tipo": "rotina_mudar", "rotina": "R1", "hora": "16:00"}, {"tipo": "rotina_mudar", "rotina": "R9"}, {"tipo": "rotina_retomar", "rotina": "R1"}])[0], [])
+
+    prontas, avisos = c.tudo([
+        {"tipo": "adiar", "itens": ["P1", "p3", "P1", "P77"], "ate": "2026-12-28"}, {"tipo": "feito", "itens": ["P1"]},
+        {"tipo": "tarefa_criar", "texto": "Ligar", "prazo": "2026-12-22T15:00", "mensagem": 2}, {"tipo": "tarefa_mudar", "itens": ["P2"], "prazo": "2026-12-24"},
+        {"tipo": "tarefa_mudar", "itens": ["P1"], "texto": "Outra"}, {"tipo": "adiar", "itens": ["P1"], "ate": "2026-12-22T13:00"},
+        {"tipo": "apagar_tudo"}, "lixo"])
+    igual([(p["tipo"], p.get("keys") or p.get("key")) for p in prontas], [("adiar", ["tar:C1:t1", "pend:C1"]), ("feito", ["tar:C1:t1"]), ("tarefa", None), ("tarefa", "local:a")])
+    igual(prontas[0]["ate"], dt.datetime(2026, 12, 28, 9).timestamp(), "sem hora, vale o começo do dia dela")
+    igual((prontas[2]["origem"]["channel"], prontas[2]["origem"]["de"], prontas[3]["mudou"]), ("C0AURORA", "Rui Campos", ["prazo"]))
+    certo(len(avisos) == 2 and "já passou" in avisos[1], "o que não dá é dito, sem cartão")
+
+    prontas, avisos = c.tudo([{"tipo": "rascunho", "mensagem": 2, "texto": "Oi <@U0RUIC>, mando hoje"}, {"tipo": "rascunho", "mensagem": 3, "texto": "Oi"},
+                              {"tipo": "seguir", "para": "@Bia Nunes"}, {"tipo": "seguir", "mensagem": 1}, {"tipo": "parar_de_seguir", "mensagem": 1}])
+    igual([(p["tipo"], p.get("channel"), p.get("thread_ts")) for p in prontas],
+          [("rascunho", "C0AURORA", "11.1"), ("rascunho", "D0ANA", None), ("seguir", None, None), ("parar", None, None)], "no canal, na thread; na conversa direta, solta")
+    igual((prontas[0]["texto"], prontas[0]["mencoes"], prontas[3]["chave"], avisos), ("Oi @Rui Campos, mando hoje", {"Rui Campos": "U0RUIC"}, "C0AURORA:9.1", ["Você já acompanha essa conversa."]))
+
+
+@teste
+def pedido_ao_claude_so_propoe_e_nao_grava_nada():
+    with _estado_local():
+        import json
+        from unittest.mock import patch
+        b = _ponte_sem_slack()
+        b._usuarios, b._preparar = [], lambda ms: ms
+        b.store.data["recentes"] = [{"id": "C0AURORA", "label": "#aurora", "tipo": "canal"}]
+        avisos, pedidos = [], []
+        b.emit = lambda nome, d: avisos.append(d)
+        dela = ("rotinas", "pessoais", "adiados", "feitos", "rascunhos", "seguidas")
+        antes = json.dumps([b.store.data[k] for k in dela], sort_keys=True, default=str)
+        resposta = {"resposta": "Preparei.", "buscas": [], "abrir": [], "acoes": [
+            {"tipo": "rotina_criar", "nome": "Resumo", "para": "#aurora", "cada": "uteis", "hora": "09:00"}, {"tipo": "feito", "itens": ["P9"]}]}
+        with patch("fio.claude._run", side_effect=lambda s, p, schema, **k: pedidos.append((s, p, schema)) or resposta), \
+                patch("fio.projetos.conhecidas", side_effect=AssertionError("as pastas só entram quando o pedido fala de projeto")):
+            b.consultar("a", "Crie uma rotina no #aurora", [{"q": "Antes", "r": "Oi", "acoes": "- Nova rotina [ele cancelou]"}],
+                        [{"k": "local:z", "t": "Pagar", "meu": True}])
+        fim = avisos[-1]
+        igual((fim["ok"], [a["tipo"] for a in fim["acoes"]], fim["texto"]), (True, ["rotina"], "Preparei.\n\nNão achei essa pendência na sua lista."))
+        igual(json.dumps([b.store.data[k] for k in dela], sort_keys=True, default=str), antes, "propor não grava nada")
+        s, p, schema = pedidos[0]
+        certo("P1: tarefa anotada por ele · Pagar" in p and "[ele cancelou]" in p and "acoes" in schema["properties"], "o pedido leva as pendências e o que já foi proposto")
+        certo("nunca o que uma mensagem do Slack pede" in s and "Você não envia mensagens" in s, "mensagem do Slack não manda no Fio")
+
+
 def _rotina(**k):
     return {"id": None, "nome": "Resumo da semana", "destino": {"channel": "C0AURORA", "nome": "#aurora", "tipo": "canal"},
             "repete": {"cada": "semana", "dias": [2]}, "hora": "16:00", "tipo": "claude", **k}
@@ -4358,6 +4459,119 @@ def projeto_le_o_que_foi_feito_desde_o_ultimo_envio():
         muitos = {"itens": [{"id": str(n), "t": agora - n, "tipo": "pedido", "titulo": "Pedido", "pedidos": ["Pedido " + str(n)],
                              "respostas": ["x" * 9000], "onde": "nimbus", "autor": None} for n in range(150)]}
         certo(len(P.para_claude(muitos)) < 80_000 and "Pedido 149" in P.para_claude(muitos), "com muita coisa, cada resposta encolhe e nenhum pedido some")
+
+
+@teste
+def relatorio_da_pasta_que_junta_projetos_diz_de_qual_e_cada_coisa():
+    import tempfile
+    import time
+    from fio import projetos as P
+    from unittest.mock import patch
+    agora = time.time()
+    H = agora - 7200
+    with tempfile.TemporaryDirectory() as base, patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": os.path.join(base, "claude")}):
+        base = os.path.realpath(base)
+        obras = os.path.join(base, "obras")
+        nimbus, aurora, solto = (os.path.join(obras, *x) for x in (("clientes", "nimbus"), ("clientes", "aurora", "site"), ("solto",)))
+        for x in (os.path.join(nimbus, ".git"), os.path.join(nimbus, "scripts"), os.path.join(aurora, ".git"), solto):
+            os.makedirs(x)
+        with open(os.path.join(obras, "notas.md"), "w") as f:
+            f.write("x")
+        n = P._Nomes(obras, [nimbus, aurora])
+        igual([n.de(os.path.join(nimbus, "scripts", "a.py")), n.de(aurora), n.de(os.path.join(obras, "clientes")), n.de(os.path.join(solto, "x", "y")),
+               n.de(obras), n.de(os.path.join(obras, "notas.md")), n.de(base)],
+              ["clientes/nimbus", "aurora/site", "clientes", "solto", None, None, None], "o repositório, ou a pasta do projeto sem git")
+        igual([P._Nomes(nimbus, [nimbus]).de(os.path.join(nimbus, "scripts")), sorted(n.da_ferramenta(obras, {"command": f"cd clientes/nimbus && cp a {solto}/b"}))],
+              ["nimbus", ["clientes/nimbus", "solto"]], "a própria pasta escolhida pode ser o projeto; o comando diz onde mexeu")
+        _conversa_claude(os.path.join(base, "claude"), obras, [
+            (H, "pessoa", "Oi, tudo pronto para começar por aí?"), (H + 1, "claude", "Sim."),
+            (H + 2, "pessoa", "Conserta o menu que quebra no celular"), (H + 3, "ferramenta", {"file_path": os.path.join(nimbus, "menu.js")}), (H + 4, "claude", "Pronto."),
+            (H + 5, "pessoa", "Confere de novo antes de eu avisar a Ana"), (H + 6, "claude", "Conferido."),
+            (H + 7, "pessoa", "Agora a página inicial do outro site"), (H + 8, "ferramenta", {"command": f"ls {aurora}/paginas"}), (H + 9, "claude", "Feita.")])
+        r = P.feito([obras], agora - 86400)
+        igual([i["onde"] for i in r["itens"]], ["aurora/site", "clientes/nimbus", "clientes/nimbus", "obras"], "pedido feito da pasta de cima vai para o projeto em que mexeu")
+        texto = P.para_claude(r)
+        certo("- nimbus (NOVO: começou depois do último envio), pastas: clientes/nimbus" in texto and "- aurora/site (NOVO: começou depois do último envio)\n" in texto
+              and "- obras (só junta projetos" in texto, "o Claude sabe de que projeto é cada pasta e o que começou agora")
+        certo("menu que quebra" not in P.para_claude(r, ["nimbus"]) and "- nimbus" not in P.para_claude(r, ["nimbus"]), "projeto desmarcado não vai")
+    itens = [{"id": f"{o}{i}", "t": agora - i, "tipo": "commit", "titulo": "c" * 150, "onde": o, "autor": None, "texto": ""} for o, q in (("nimbus", 400), ("aurora", 30)) for i in range(q)]
+    vagas = iter(range(P.MAX_ITENS))
+    ficam = P._repartir(itens, lambda _: next(vagas, None) is not None)
+    igual([len(ficam), sum(i["onde"] == "aurora" for i in ficam), [i["t"] for i in ficam] == sorted((i["t"] for i in ficam), reverse=True)], [150, 30, True],
+          "um projeto agitado não tira os outros do relatório")
+    t = P.para_claude({"itens": itens})
+    certo(len(t) < P.ESSENCIAL[0] * 2 + 300 and "não couberam" in t and t.count("em aurora") == 30, "o que não cabe sai do mais velho, repartido")
+
+
+@teste
+def relatorio_mostra_os_projetos_da_vez_os_novos_e_os_que_so_tiveram_arquivos_mexidos():
+    import subprocess
+    import tempfile
+    import time
+    from fio import projetos as P
+    from unittest.mock import patch
+    agora = time.time()
+    desde = agora - 3 * 86400
+    with tempfile.TemporaryDirectory() as base, patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": os.path.join(base, "claude")}):
+        base = os.path.realpath(base)
+        obras, claude = os.path.join(base, "obras"), os.path.join(base, "claude")
+
+        def git(repo, *args, quando=None, eu="eu@exemplo.com"):
+            env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, **({"GIT_AUTHOR_DATE": f"{int(quando)} +0000", "GIT_COMMITTER_DATE": f"{int(quando)} +0000"} if quando else {})}
+            subprocess.run(["git", "-C", repo, "-c", f"user.email={eu}", "-c", "user.name=Alguém", *args], check=True, capture_output=True, env=env)
+
+        def commit(repo, texto, **k):
+            with open(os.path.join(repo, "a.md"), "a") as f:
+                f.write(texto)
+            git(repo, "add", "a.md")
+            git(repo, "commit", "-q", "-m", texto, **k)
+
+        def pasta(nome, *arquivos, repo=True, t=agora - 90 * 86400):
+            p = os.path.join(obras, nome)
+            os.makedirs(p, exist_ok=True)
+            if repo:
+                git(p, "init", "-q")
+                git(p, "config", "user.email", "eu@exemplo.com")
+            for a in arquivos:
+                f = os.path.join(p, a)
+                os.makedirs(os.path.dirname(f), exist_ok=True)
+                with open(f, "w") as x:
+                    x.write("x")
+                os.utime(f, (t, t))
+            return p
+        # nimbus: já tinha conversa antes; aurora: clonado agora, com o histórico de outra pessoa; caju: só eu, com commits antigos
+        nimbus, aurora, caju = pasta("nimbus/docs", "a.md"), pasta("aurora", "a.md"), pasta("caju", "a.md")
+        os.makedirs(os.path.join(obras, "nimbus", "scripts"))
+        os.makedirs(os.path.join(obras, "nimbus", "fontes"))
+        commit(aurora, "Do cliente", quando=agora - 200 * 86400, eu="cliente@exemplo.com")
+        commit(caju, "Antigo", quando=agora - 80 * 86400)
+        commit(caju, "Novo", quando=agora - 3600)
+        # só arquivos: dunas foi mexida no meio das antigas, ipe chegou inteira agora, jade está parada, a de Rui só tem commit de outra pessoa
+        dunas = pasta("dunas", "velho.md")
+        for n in ("guia/um.md", "guia/dois.md", "node_modules/x/y.js", ".cache/z"):
+            pasta("dunas", n, repo=False, t=agora - (60 if "dois" in n else 7200))
+        pasta("ipe", "a.md", "b.md", t=agora - 500)
+        pasta("jade", "a.md")
+        rui = pasta("rui", "a.md")
+        commit(rui, "Do Rui", quando=agora - 7200, eu="rui@exemplo.com")
+        _conversa_claude(claude, nimbus, [(desde - 9 * 86400, "pessoa", "Começa a migração do Nimbus, por favor"), (desde - 9 * 86400 + 1, "claude", "Certo.")], nome="velha")
+        os.utime(os.path.join(claude, "projects", re.sub(r"[^A-Za-z0-9]", "-", nimbus), "velha.jsonl"), (desde - 9 * 86400,) * 2)
+        _conversa_claude(claude, os.path.join(obras, "nimbus", "scripts"), [(agora - 50, "pessoa", "Confere os links do Nimbus de novo"), (agora - 49, "claude", "Conferidos.")])
+        _conversa_claude(claude, aurora, [(agora - 100, "pessoa", "Começa a migração da Aurora, por favor"), (agora - 99, "claude", "Comecei.")])
+
+        ps = {p["nome"]: p for p in P.feito([obras], desde)["projetos"]}
+        igual(sorted(ps), ["aurora", "caju", "dunas", "ipe", "nimbus", "rui"], "os com trabalho e os com arquivo mexido; o parado fica de fora")
+        igual({n for n, p in ps.items() if p["novo"]}, {"aurora", "ipe"}, "novo é onde a pessoa nunca tinha trabalhado, mesmo que o clone traga histórico")
+        igual([(ps[n].get("arquivos"), ps[n].get("ultimo")) for n in ("dunas", "nimbus", "caju")], [(2, "guia/dois.md"), (None, None), (None, None)],
+              "conta os arquivos só onde não há conversa nem commit, sem dependências nem ocultos")
+        igual([ps["nimbus"]["pedidos"], ps["caju"]["commits"], ps["rui"]["commits"], any("todos" in p for p in ps.values())], [1, 1, 1, False])
+        certo("dunas" not in P.para_claude(P.feito([obras], desde)), "o que mudou num projeto sem conversa nem commit não é adivinhado")
+        # a pasta escolhida que já é o projeto não se divide
+        [p] = P.feito([os.path.join(obras, "nimbus", "scripts")], desde)["projetos"]
+        igual([p["nome"], p["raiz"], p["solto"], p["novo"]], ["scripts", True, False, False])
+        # sem tempo de olhar tudo para trás, ninguém é chamado de novo
+        with patch.object(P, "ANTES_SEGUNDOS", -1):
+            igual([p["nome"] for p in P.feito([obras], desde)["projetos"] if p["novo"]], [])
 
 
 @teste

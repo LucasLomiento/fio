@@ -290,6 +290,9 @@ body.arr-pessoa .zona-dica{display:flex}
 .body code{font:12.5px var(--mono);background:var(--elem);padding:1px 4px;border-radius:4px}
 .body pre{font:12.5px var(--mono);background:var(--elem);padding:8px 10px;border-radius:8px;margin:4px 0;white-space:pre-wrap}
 .body .cit{display:block;color:var(--muted);padding-left:12px;font-style:italic}
+.lst{display:block;position:relative;padding-left:26px;margin-left:calc(var(--n,0)*26px)}
+.lst .mrc{position:absolute;left:0;width:20px;text-align:center;white-space:nowrap}
+.vao{display:block;height:8px}
 .body .emo{font-size:1.15em;line-height:1}
 .body img.emo{width:20px;height:20px;vertical-align:-4px}
 .body.so-emoji .emo{font-size:2em} .body.so-emoji img.emo{width:34px;height:34px}
@@ -995,6 +998,22 @@ button.conv.busca{color:var(--fg);margin-top:6px}
   background:var(--selected);color:var(--action);font:600 11px/1 var(--ui);font-variant-numeric:tabular-nums}
 button.fonte{cursor:pointer}
 button.fonte:hover{background:var(--action);color:var(--bg)}
+.acao{margin-top:16px}
+.acao h4{margin:0 0 7px;font-size:14px;line-height:1.45;font-weight:620;overflow-wrap:anywhere}
+.acao dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 14px;margin:0 0 10px;font-size:13.5px;line-height:1.5}
+.acao dt{color:var(--muted)}
+.acao dd{margin:0;white-space:pre-line;overflow-wrap:anywhere}
+.acao dd s{color:var(--muted);margin-right:5px}
+.acao .row{gap:6px;align-items:center;margin-top:10px}
+.acao .feita{display:inline-flex;align-items:center;gap:6px;margin-right:4px;font-size:13.5px;color:var(--action);font-weight:560}
+.acao.fora h4{color:var(--muted);font-weight:500}
+.acao-itens{max-height:264px;overflow-y:auto;margin:0 -8px}
+.acao-itens label{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px;align-items:start;padding:5px 8px;border-radius:7px;font-size:13.5px;line-height:1.45;font-weight:400;cursor:pointer}
+.acao-itens label:hover{background:var(--hover)}
+.acao-itens label span{margin:0;color:inherit}
+.acao-itens input{margin:3px 0 0}
+.acao-itens small{display:block;color:var(--muted);font-size:12.5px}
+.acao-texto{padding-left:12px;border-left:2px solid var(--border);font-size:14px;line-height:1.55;user-select:text;-webkit-user-select:text}
 .fontes{margin-top:15px}
 .fontes>small{display:block;font-size:12.5px;font-weight:600;color:var(--muted);margin-bottom:3px}
 .linha-fonte{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px;align-items:start;width:calc(100% + 16px);margin:0 -8px;padding:6px 8px;

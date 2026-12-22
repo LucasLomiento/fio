@@ -106,9 +106,14 @@ rotina leva arquivos, o Fio lembra de anexar antes de enviar. *Já mandei* e *Pu
 
 Para criar a partir de uma mensagem que você já mandou, use **Criar rotina com esta mensagem** no menu dela.
 
-**Relatório de um projeto.** Em *Projetos neste computador*, escolha as pastas em que você trabalha com o Claude Code.
-No dia, a rotina mostra o que você pediu e os commits feitos ali desde o último envio; desmarque o que não deve entrar,
-mude a data se quiser e clique em *Escrever com o Claude*. As mensagens antigas valem só para o formato. *Só o principal*
+**Relatório de um projeto.** Em *Projetos neste computador*, escolha as pastas em que você trabalha com o Claude Code: pelo
+nome, colando o caminho ou em *Procurar no computador*, que abre a janela de pastas do sistema. Pode ser uma pasta que junta
+vários projetos (a de todas as migrações, por exemplo): o Fio separa o que foi feito em cada um e diz de qual é.
+Projeto novo dentro da pasta aparece sozinho.
+No dia, a rotina mostra os projetos com trabalho desde o último envio, com *novo* nos que começaram depois dele, e embaixo
+o que você pediu e os commits. Desmarque um item ou um projeto inteiro, mude a data se quiser e clique em *Escrever com o
+Claude*. Quando uma pasta só teve arquivos mexidos, sem conversa com o Claude Code nem commit, o Fio avisa: clique em
+*Contar o que foi feito* e escreva uma linha. As mensagens antigas valem só para o formato. *Só o principal*
 serve para relatórios de uma ou duas linhas; *A fundo* lê também o que apresenta o projeto. O Fio lê esses arquivos no
 seu computador e só quando você abre a rotina; o que ficou marcado vai para o Claude no clique. Só entra o que foi feito
 neste computador, e o Claude Code usado dentro do WSL ainda não é lido.
@@ -265,11 +270,20 @@ entre outras pessoas e as tarefas pessoais que elas criaram no Fio ficam de fora
   mostra também pendências, tarefas concluídas, adiados, rascunhos e envios
   agendados. A busca local funciona sem conexão e aceita palavras sem acento.
   Só o clique em *Buscar no Slack* consulta o histórico de mensagens.
-- **Perguntar ao Claude** (no meio da barra de baixo, em qualquer tela): pergunte
-  qualquer coisa sobre o seu Slack. O Claude diz o que procurar, o Fio faz a busca
-  nas mensagens que você pode ver e a resposta traz links para as mensagens de onde
-  saiu. Dá para fechar a janela da pergunta enquanto ele procura. As perguntas e
-  respostas não são gravadas: somem ao fechar o Fio.
+- **Pedir ao Claude** (no meio da barra de baixo, em qualquer tela): pergunte
+  qualquer coisa sobre o seu Slack ou peça algo do Fio. Numa pergunta, o Claude diz
+  o que procurar, o Fio faz a busca nas mensagens que você pode ver e a resposta traz
+  links para as mensagens de onde saiu. Num pedido, ele prepara e você confirma:
+  criar, mudar, pausar ou retomar uma rotina ("resumo da semana para o #time, toda
+  sexta às 16h"), criar uma tarefa ou um lembrete, mudar o prazo, adiar ou concluir
+  várias pendências de uma vez, acompanhar uma conversa ou deixar um rascunho na
+  caixa. **Nada é gravado antes do seu clique**, dá para desfazer, e ele não envia
+  mensagens nem obedece ao que está escrito nelas. Se faltar algo, ele pergunta. Dá
+  para fechar a janela enquanto ele procura. As perguntas e respostas não são
+  gravadas: somem ao fechar o Fio.
+- **Listas**: escreva "- " no começo da linha e o Fio põe o marcador, como no Slack.
+  Enter continua a lista, Enter num item vazio sai dela, Tab e Shift+Tab mudam o
+  nível. A mensagem sai como lista do Slack, também quando é o Claude que escreve.
 - **Enviar mais tarde** (o mesmo "agendar mensagem" do Slack; só texto).
 - **Respostas prontas**: guarde um texto e use com um clique.
 - **Lembrar se ninguém responder**: numa mensagem sua, escolha quando; se
@@ -545,7 +559,8 @@ tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em
 | `fio/pendencias.py` | quem espera você, promessas e prazos no texto, esperando dos outros (sem Claude) |
 | `fio/claude.py` | `claude -p` com JSON Schema (caderno, resposta, resumos) |
 | `fio/caderno.py` | o caderno de cada conversa: aplica o que o Claude devolve, tarefas com número |
-| `fio/consulta.py` | "Perguntar ao Claude": as buscas que ele pede, a leitura das threads e as fontes da resposta |
+| `fio/consulta.py` | "Pedir ao Claude": as buscas que ele pede, a leitura das threads e as fontes da resposta |
+| `fio/acoes.py` | "Pedir ao Claude": o que ele pode propor, com cada proposta conferida antes do cartão |
 | `fio/extras.py` | busca, enviar mais tarde, respostas prontas, "lembrar se ninguém responder" |
 | `docs/caderno-ritmo-lider.md` | o contrato entre a ponte e a janela (ritmo, caderno, modo líder, extras) |
 | `fio/calendario.py` | reuniões de hoje (cache do Thunderbird; marca as da equipe no modo líder) |
@@ -578,7 +593,8 @@ tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em
 | `ui/js/rotinas.js`, `ui/rotinas.css` | rotinas: lista, a de hoje com a caixa de escrever e o editor |
 | `ui/js/direito.js` | botão direito: as ações de conversas, rascunhos, rotinas, pessoas, pendências e mensagens |
 | `ui/js/placar.js` | o que aparece na barra do Slack: a conta e a lista, prontas para o `agent.js` desenhar |
-| `ui/js/consulta.js` | "Perguntar ao Claude": o botão da barra, o diálogo e a resposta com as fontes |
+| `ui/js/consulta.js` | "Pedir ao Claude": o botão da barra, o diálogo e a resposta com as fontes |
+| `ui/js/acoes.js` | "Pedir ao Claude": os cartões do que ele propõe, o clique que grava e o desfazer |
 | `ui/js/extras.js` | busca nas mensagens, enviar mais tarde, respostas prontas, "lembrar se ninguém responder" |
 | `ui/js/eventos.js` | cliques, digitação, arrastar e soltar, respostas do app |
 | `slack/manifest.json.ref` | o caminho "app no workspace" — **não usado** (pedia aprovação do admin) |

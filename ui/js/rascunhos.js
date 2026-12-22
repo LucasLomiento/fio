@@ -24,7 +24,7 @@ function salvarRascunho(c){
   clearTimeout(c.timerSalvar);
   c.salvando=r.revisao;
   c.erroSalvar=false;
-  send({action:'rascunho_chat',channel:c.ch,thread_ts:c.th,texto:r.texto,nome:r.nome,mencoes:r.mencoes,revisao:r.revisao,...(c.rotina?{rotina:c.rotina}:{})});
+  send({action:'rascunho_chat',channel:c.ch,thread_ts:c.th,texto:r.texto,nome:r.nome,mencoes:r.mencoes,do_claude:r.do_claude,revisao:r.revisao,...(c.rotina?{rotina:c.rotina}:{})});
 }
 function salvarCaixas(){
   for(const c of Object.values(UI.comp)) salvarRascunho(c);

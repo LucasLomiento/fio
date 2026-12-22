@@ -379,7 +379,7 @@ class RotinasMixin:
                 saida["thread_erro"] = str(e)[:160]
         if r.get("projetos"):
             lido = self._feito(r, desde)
-            saida.update(desde=lido["desde"], itens=projetos.para_tela(lido), cortados=lido["cortados"], faltam=lido["faltam"])
+            saida.update(desde=lido["desde"], itens=projetos.para_tela(lido), projetos=lido["projetos"], cortados=lido["cortados"], faltam=lido["faltam"])
         return saida
 
     def _feito(self, r: dict, desde: str | None = None) -> dict:

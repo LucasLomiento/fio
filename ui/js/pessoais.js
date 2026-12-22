@@ -59,10 +59,11 @@ function botaoTarefaDoPedido(i){
 const editorTarefa=$('#editor-tarefa');
 const dataTarefa=$('#tarefa-data'), horaTarefa=$('#tarefa-hora');
 let edicaoTarefa=null;
-function abrirEditorTarefa(t=null,origem=null){
-  const o=t?.origem||origem;
-  edicaoTarefa={key:t?.key,origem:o,salvando:false};
-  $('#titulo-editor').textContent=t?T`Editar tarefa`:T`Nova tarefa`;
+// t sem key: uma tarefa nova já preenchida (a proposta do Claude). depois(key, dados): quando salvar
+function abrirEditorTarefa(t=null,origem=null,depois=null){
+  const o=t?.origem||origem, velha=!!t?.key;
+  edicaoTarefa={key:t?.key,origem:o,salvando:false,depois};
+  $('#titulo-editor').textContent=velha?T`Editar tarefa`:T`Nova tarefa`;
   $('#fechar-editor').innerHTML=ICON.x;
   $('#fonte-tarefa').innerHTML=o?`<div class="muted">${esc([o.de,o.conv==='@'+o.de?T`Mensagem direta`:o.conv,quandoCurto(o.ts)].filter(Boolean).join(' · '))}</div>
     <div class="trecho-tarefa">${esc(curto(textoPlano(o.texto),260))}</div>`:'';
@@ -73,10 +74,10 @@ function abrirEditorTarefa(t=null,origem=null){
   const [data,hora]=(t?.prazo||'').split('T');
   dataTarefa.value=data; horaTarefa.value=hora||'';
   marcarData();
-  $('#tarefa-foco').checked=!!t && noFoco(t);
+  $('#tarefa-foco').checked=velha && noFoco(t);
   $('#erro-tarefa').textContent='';
-  $('#salvar-tarefa').textContent=t?T`Salvar`:T`Criar tarefa`;
-  $('#excluir-tarefa').hidden=!t;
+  $('#salvar-tarefa').textContent=velha?T`Salvar`:T`Criar tarefa`;
+  $('#excluir-tarefa').hidden=!velha||!!depois;
   $('#excluir-tarefa').textContent=T`Excluir`;
   editorTarefa.showModal();
   $('.corpo-editor',editorTarefa).scrollTop=0;
@@ -134,9 +135,10 @@ function enviarTarefa(excluir=false){
   e.salvando=true;
   $('#salvar-tarefa').disabled=$('#excluir-tarefa').disabled=true;
   if(excluir) send({action:'tarefa_excluir',key:e.key});
-  else send({action:'tarefa_salvar',key:e.key,origem:e.origem,texto,passo:$('#tarefa-passo').value.trim(),
-    prazo:dataTarefa.value?(dataTarefa.value+(horaTarefa.value?'T'+horaTarefa.value:'')):null,
-    prioridade:$('#tarefa-foco').checked});
+  else{
+    e.prazo=dataTarefa.value?(dataTarefa.value+(horaTarefa.value?'T'+horaTarefa.value:'')):null; e.texto=texto;
+    send({action:'tarefa_salvar',key:e.key,origem:e.origem,texto,passo:$('#tarefa-passo').value.trim(),prazo:e.prazo,prioridade:$('#tarefa-foco').checked});
+  }
 }
 function resultadoPlanejamento(r){
   if(r.acao==='priorizar'){
@@ -149,6 +151,7 @@ function resultadoPlanejamento(r){
   $('#salvar-tarefa').disabled=$('#excluir-tarefa').disabled=false;
   if(!r.ok){ $('#erro-tarefa').textContent=r.error; return; }
   editorTarefa.close();
+  if(e.depois){ e.depois(r.key,{texto:e.texto,prazo:e.prazo}); return; }
   if(r.acao==='tarefa_excluir'){ toast(T`Tarefa excluída`); return; }
   if(!e.key && (UI.sel==='lista:agora'||UI.sel==='lista:tarefas') && !UI.buscaFila){
     const linha=linhaAtual(r.key);

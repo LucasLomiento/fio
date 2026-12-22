@@ -172,6 +172,7 @@ const ICON = {
   help:'<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg>',
   refresh:'<svg class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
   plus:'<svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  pasta:'<svg class="ic" viewBox="0 0 24 24"><path d="M3.5 18V6.5a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 18z"/></svg>',
   search:'<svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
   chev:'<svg class="ic chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>',
   star:'<svg class="ic" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
@@ -277,7 +278,8 @@ function emojiHTML(nome, cls='emo'){
 // ======================================================================
 function decodeEnt(s){ return String(s||'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&'); }
 function encurta(u){ u=decodeEnt(u).replace(/^https?:\/\//,''); return u.length>60?u.slice(0,57)+'…':u; }
-function fmtSlack(t){
+// emLinha: textos de uma linha só (o tema no topo, um item da resposta), sem montar listas nem parágrafos
+function fmtSlack(t, emLinha){
   const tok=[]; const put=h=>{ tok.push(h); return '\u0001'+(tok.length-1)+'\u0002'; };
   let s=String(t||'');
   s=s.replace(/```([\s\S]*?)```/g,(_,c)=>put('<pre>'+esc(decodeEnt(c.replace(/^\n/,'')))+'</pre>'));
@@ -298,14 +300,46 @@ function fmtSlack(t){
     s=s.replace(/(^|[\s(\u0002>])~([^~\s](?:[^~\n]*[^~\s])?)~(?=[\s).,!?:;\u0001<]|$)/g,'$1<s>$2</s>');
   }
   s=s.replace(/(^|[\s(])(https?:\/\/[^\s<\u0001]+[^\s<.,;:!?)\]\u0001])/g,(_,a,u)=>a+`<a tabindex="0" role="link" data-url="${u}" title="${u}">${u.length>60?u.slice(0,57)+'…':u}</a>`);
-  // citação: linhas que começam com ">" (depois do negrito e do itálico, que pedem espaço antes)
-  s=s.replace(/^&gt;\s?(.*)$/gm,(_,x)=>'<span class="cit">'+x+'</span>');
   // texto que já veio "plano" (pendências antigas): realça o seu nome
   const meu=(D&&D.me&&D.me.nomeCompleto)||'';
   if(meu) s=s.split('@'+esc(meu)).join('<span class="men me">@'+esc(meu)+'</span>');
   s=s.replace(/:([a-z0-9_+'\-]+(?:::skin-tone-\d)?):/g,(x,n)=>emojiHTML(n)||x);
-  s=s.replace(/\u0001(\d+)\u0002/g,(_,i)=>tok[+i]);
-  return s;
+  if(!emLinha) s=blocosDoTexto(s,tok);
+  return s.replace(/\u0001(\d+)\u0002/g,(_,i)=>tok[+i]);
+}
+// Como o Slack mostra: citação e lista em blocos, e a linha em branco vira um respiro menor que uma linha de texto.
+// Listas chegam no text com "• ", "◦ ", "▪︎ " ou "1. " e 4 espaços por nível; um "- " digitado continua texto.
+const LINHA_LISTA=/^(?:([ \t]*)([•◦▪‣]\ufe0e?|\d{1,3}\.)|([ \t]+)([a-z]\.|[ivx]{2,4}\.))[ \t]+(.*)$/;
+function blocosDoTexto(s,tok){
+  let h='', texto=false, vazia=false;       // texto: a última coisa foi uma linha comum
+  const bloco=x=>{ h+=(vazia&&h?'<span class="vao"></span>':'')+x; vazia=texto=false; };
+  for(const l of s.split('\n')){
+    if(!l.trim()){ vazia=true; continue; }
+    const m=l.match(LINHA_LISTA), cit=l.match(/^&gt;\s?(.*)$/), pre=l.match(/^\s*\u0001(\d+)\u0002\s*$/);
+    if(m) bloco(`<span class="lst" style="--n:${Math.min(8,Math.round((m[1]||m[3]||'').replace(/\t/g,'    ').length/4))}"><span class="mrc">${m[2]||m[4]}</span> ${m[5]}</span>`);
+    else if(cit) bloco('<span class="cit">'+cit[1]+'</span>');
+    else if(pre && tok[+pre[1]].startsWith('<pre>')) bloco(l.trim());
+    else{ h+=vazia&&h?'<span class="vao"></span>'+l:(texto?'\n':'')+l; texto=true; vazia=false; }
+  }
+  return h;
+}
+// "- item" e "* item" (digitados, colados ou escritos pelo Claude) viram os marcadores do Slack; quem manda a lista de
+// verdade é o agent.js (comListas). Marcador sem nada depois sai. Dentro de ``` nada muda.
+const MARCAS=['•','◦','▪︎'];
+function emListas(t){
+  return String(t||'').split(/(```[\s\S]*?```)/).map((p,i)=>{
+    if(i%2) return p;
+    let niveis=[];
+    return p.split('\n').filter(l=>!/^[ \t]*[•◦▪‣]\ufe0e?[ \t]*$/.test(l)).map(l=>{
+      const m=l.match(/^([ \t]*)(?:([•◦▪‣*-]\ufe0e?)|\d{1,3}\.)[ \t]+(\S.*)$/);
+      if(!m){ if(l.trim()) niveis=[]; return l; }
+      const recuo=m[1].replace(/\t/g,'    ').length;
+      while(niveis.length && recuo<niveis.at(-1)) niveis.pop();
+      if(!niveis.length || recuo>niveis.at(-1)) niveis.push(recuo);
+      const n=Math.min(8,niveis.length-1);
+      return '    '.repeat(n)+(m[2]?MARCAS[n%3]:l.trim().match(/^\d+\./)[0])+' '+m[3];
+    }).join('\n');
+  }).join('');
 }
 function soEmoji(t){ return /^(\s*:[a-z0-9_+'\-]+(?:::skin-tone-\d)?:\s*){1,3}$/.test(t||''); }
 
