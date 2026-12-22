@@ -129,13 +129,33 @@ function verTrabalho(r,data,desde){
   if(desde===undefined && antes?.chave===chave && (antes.lendo||agora()-antes.t<60)) return;
   const mesmo=antes?.chave===chave;
   desde=desde===undefined?(mesmo?antes.desde:null):desde;
-  tudo[r.id]={chave,desde,lendo:true,pedido:'f'+Date.now()+'-'+(++seqRascunho),fora:mesmo?antes.fora:new Set(),todos:mesmo&&antes.todos,r:mesmo?antes.r:null,t:agora()};
+  tudo[r.id]={chave,desde,lendo:true,pedido:'f'+Date.now()+'-'+(++seqRascunho),fora:mesmo?antes.fora:new Set(),semProjeto:mesmo?antes.semProjeto:new Set(),todos:mesmo&&antes.todos,r:mesmo?antes.r:null,t:agora()};
   send({action:'rotina_conferir',id:r.id,data,desde,pedido:tudo[r.id].pedido});
 }
 function trabalhoLido(res){
   const e=Object.values(UI.rotFeito||{}).find(x=>x.pedido===res.pedido); if(!e) return;
   Object.assign(e,{lendo:false,r:res,t:agora()});
+  // o trabalho novo de um projeto desmarcado chega desmarcado
+  for(const i of res.itens||[]) if(e.semProjeto.has(i.projeto)) e.fora.add(i.id);
   const r=D.rotinas?.[res.id]; if(r && UI.sel==='rotina:'+r.id && $('#rot-feito')) pintarTrabalho(r);
+}
+// Os projetos encontrados desta vez: um clique tira ou devolve um inteiro. O que só teve arquivo mexido pede uma linha sua.
+function projetosDaVez(x,e){
+  const ps=x.projetos||[];
+  if(ps.length===1 && ps[0].raiz && !ps[0].arquivos) return '';
+  const linha=p=>{
+    const nome=`<b>${esc(p.nome)}</b>${p.novo?` <i title="${T`Sem trabalho seu ali antes do último envio`}">${T`novo`}</i>`:''}`;
+    if(p.arquivos){
+      const n=p.arquivos>1000?T`mais de 1.000 arquivos mexidos`:p.arquivos===1?T`1 arquivo mexido`:T`${p.arquivos} arquivos mexidos`;
+      return `<div class="projeto-vez so-arquivos">${ICON.pasta}<span>${nome}<small title="${esc(p.ultimo||'')}">${esc(n)}${T`, sem conversa com o Claude Code nem commit`} · ${esc(quandoCurto(p.t))}</small></span>
+        <button class="btn sm ghost" data-x="rotina-contar" data-nome="${esc(p.nome)}">${T`Contar o que foi feito`}</button></div>`;
+    }
+    const dele=(x.itens||[]).filter(i=>i.projeto===p.nome), dentro=dele.filter(i=>!e.fora.has(i.id)).length;
+    const conta=[p.pedidos?p.pedidos===1?T`1 pedido ao Claude Code`:T`${p.pedidos} pedidos ao Claude Code`:'',p.commits?p.commits===1?T`1 commit`:T`${p.commits} commits`:'',quandoCurto(p.t)];
+    return `<label class="projeto-vez"><input type="checkbox" data-feito-projeto="${esc(p.nome)}" ${dentro?'checked':''} ${dentro&&dentro<dele.length?'data-parte':''}>
+      <span>${nome}<small>${p.solto?T`sem projeto certo`+' · ':''}${esc(conta.filter(Boolean).join(' · '))}</small></span></label>`;
+  };
+  return ps.length?`<div class="projetos-vez">${ps.map(linha).join('')}</div>`:'';
 }
 function pintarTrabalho(r){
   const e=UI.rotFeito?.[r.id], x=e?.r, el=$('#rot-feito'); if(!el) return;
@@ -148,11 +168,13 @@ function pintarTrabalho(r){
     atualizarTrecho(el,`<div class="cab-feito"><span class="rotulo-fio">${T`Feito nos projetos`} <span>${dentro===itens.length?itens.length:T`${dentro} de ${itens.length}`}</span></span>
         <label class="muted">${T`desde`} <input type="date" id="rot-desde" value="${diaLocal(inicio)}" max="${diaLocal()}"></label>${e.lendo?'<span class="spin"></span>':''}</div>
       ${(x.faltam||[]).map(p=>`<p class="warn">${T`Não achei a pasta ${esc(caminhoCurto(p))}.`}</p>`).join('')}
+      ${projetosDaVez(x,e)}
       ${itens.length?`<p class="muted">${T`Desmarque o que não deve entrar.`}${x.cortados?' '+T`Mostro os ${itens.length} mais novos; ${x.cortados} ficaram de fora.`:''}</p>
         <div class="itens-feito">${mostra.map(i=>`<label class="item-feito"><input type="checkbox" data-feito="${esc(i.id)}" ${e.fora.has(i.id)?'':'checked'}>
           <span><span class="tx">${esc(i.titulo)}</span><small>${esc([quandoCurto(i.t),i.onde,i.tipo==='commit'?T`commit`:'',i.autor].filter(Boolean).join(' · '))}</small></span></label>`).join('')}</div>
         ${itens.length>5?`<button class="btn sm ghost" data-x="rotina-feitos">${e.todos?T`Mostrar menos`:T`Ver todos (${itens.length})`}</button>`:''}`
       :`<p class="muted">${T`Nada com o Claude Code nem commits nestas pastas desde ${esc(quandoCurto(x.desde))}. O texto vai partir do último envio e do que você escrever acima.`}</p>`}`);
+    $$('[data-parte]',el).forEach(c=>c.indeterminate=true);
   }
   const t=x?.thread;
   atualizarTrecho($('#rot-thread'),!r.titulo?'':`<div class="arq-rotina">${ICON.thread}<span>${t
@@ -178,7 +200,7 @@ function escreverRotina(instrucao){
   salvarRascunho(c);
   send({action:'rotina_escrever',id:r.id,notas:$('#rot-notas')?.value||'',arquivos:c.arquivos.map(a=>a.nome),
     instrucao:instrucao||null,texto:ta.value,revisao:rascunhoDe(c)?.revisao||'',
-    desde:UI.rotFeito?.[r.id]?.desde||null,fora:[...(UI.rotFeito?.[r.id]?.fora||[])]});
+    desde:UI.rotFeito?.[r.id]?.desde||null,fora:[...(UI.rotFeito?.[r.id]?.fora||[]),...(UI.rotFeito?.[r.id]?.semProjeto||[])]});
   (D.ocupado??={})['r:'+r.id]='escrevendo';
   pintarComposer('rotina'); pedirNaRotina(r);
 }
@@ -223,6 +245,15 @@ function acaoRotina(a,t){
   else if(a==='rotina-pular') marcarVez('pulada');
   else if(a==='rotina-desfazer') marcarVez(null,diaLocal());
   else if(a==='rotina-feitos'){ const e=UI.rotFeito?.[r.id]; if(e){ e.todos=!e.todos; pintarTrabalho(r); $('[data-x="rotina-feitos"]')?.focus({preventScroll:true}); } }
+  else if(a==='rotina-contar'){
+    // a linha começa com o nome do projeto, no campo do que entra desta vez
+    const n=$('#rot-notas'), inicio=t.dataset.nome+': '; if(!n) return;
+    const ja=n.value.split('\n').findIndex(l=>l.startsWith(inicio.trim()));
+    if(ja<0) n.value=(n.value.trimEnd()?n.value.trimEnd()+'\n':'')+inicio;
+    n.dispatchEvent(new Event('input',{bubbles:true}));
+    const fim=ja<0?n.value.length:n.value.split('\n').slice(0,ja+1).join('\n').length;
+    n.focus(); n.setSelectionRange(fim,fim); n.scrollIntoView({block:'center'});
+  }
   else if(a==='rotina-escrever'){
     // o que você digitou não some num clique só; a sugestão do Claude pode ser refeita direto
     const c=UI.comp.rotina, meu=$('#resp-rotina').value.trim() && !c.doClaude;
@@ -234,7 +265,16 @@ function acaoRotina(a,t){
 document.addEventListener('change',e=>{
   const t=e.target, r=D?.rotinas?.[UI.sel?.startsWith('rotina:')?UI.sel.slice(7):''], x=r&&UI.rotFeito?.[r.id];
   if(!x) return;
-  if(t.dataset.feito){ t.checked?x.fora.delete(t.dataset.feito):x.fora.add(t.dataset.feito); pintarTrabalho(r); $(`[data-feito="${t.dataset.feito}"]`)?.focus({preventScroll:true}); }
+  const nome=t.dataset.feitoProjeto;
+  if(nome!==undefined){
+    x.semProjeto[t.checked?'delete':'add'](nome);
+    for(const i of x.r?.itens||[]) if(i.projeto===nome) x.fora[t.checked?'delete':'add'](i.id);
+    pintarTrabalho(r); $$('[data-feito-projeto]').find(c=>c.dataset.feitoProjeto===nome)?.focus({preventScroll:true});
+  }
+  else if(t.dataset.feito){
+    t.checked?x.fora.delete(t.dataset.feito):x.fora.add(t.dataset.feito);
+    if(t.checked) x.semProjeto.delete(x.r?.itens?.find(i=>i.id===t.dataset.feito)?.projeto);
+    pintarTrabalho(r); $(`[data-feito="${t.dataset.feito}"]`)?.focus({preventScroll:true}); }
   else if(t.id==='rot-desde' && t.value){ verTrabalho(r,vezAberta(r),t.value); pintarTrabalho(r); }
 });
 
@@ -243,12 +283,13 @@ document.addEventListener('change',e=>{
 // ======================================================================
 const editorRotina=$('#editor-rotina');
 let ER=null;     // {id, destino, cada, dias, tipo, modelos, achadas, pedido, salvando}
-function abrirEditorRotina(r=null,de=null){
-  const rep=r?.repete||{};
+// r sem id: uma rotina nova já preenchida (a proposta do Claude). depois(id, dados): quando salvar
+function abrirEditorRotina(r=null,de=null,depois=null){
+  const rep=r?.repete||{}, velha=!!r?.id;
   ER={id:r?.id,destino:r?.destino||de?.destino||null,cada:rep.cada||'semana',dias:new Set(rep.dias||[new Date().getDay()]),tipo:r?.tipo||'claude',
     modelos:(r?.modelos||(de?.modelo?[de.modelo]:[])).slice(),achadas:null,salvando:false,
-    projetos:(r?.projetos||[]).slice(),fundo:!!r?.fundo,pastas:null,escolhendo:false,quem:mencoesDe(r?.titulo)};
-  $('#titulo-rotina').textContent=r?T`Editar rotina`:T`Nova rotina`;
+    projetos:(r?.projetos||[]).slice(),fundo:!!r?.fundo,pastas:null,escolhendo:false,quem:mencoesDe(r?.titulo),depois};
+  $('#titulo-rotina').textContent=velha?T`Editar rotina`:T`Nova rotina`;
   $('#fechar-rotina').innerHTML=ICON.x;
   $('#rot-nome').value=r?.nome||'';
   $('#rot-busca').value='';
@@ -260,10 +301,10 @@ function abrirEditorRotina(r=null,de=null){
   $('#rot-arquivos').checked=r?!!r.arquivos:!!de?.modelo?.arquivos.length;
   $('#rot-quais').value=r?.quais||'';
   $('#rot-titulo').value=textoCopiar(r?.titulo||''); $('#rot-na-thread').checked=!!r?.titulo; $('#rot-pasta').value='';
-  if(!r && ER.modelos[0]) verModelo(ER.modelos[0]);
+  if(!velha && ER.modelos[0]) verModelo(ER.modelos[0]);
   $('#erro-rotina').textContent='';
-  $('#excluir-rotina').hidden=!r; $('#excluir-rotina').textContent=T`Excluir`;
-  $('#salvar-rotina').textContent=r?T`Salvar`:T`Criar rotina`;
+  $('#excluir-rotina').hidden=!velha||!!depois; $('#excluir-rotina').textContent=T`Excluir`;
+  $('#salvar-rotina').textContent=velha?T`Salvar`:T`Criar rotina`;
   $('#salvar-rotina').disabled=false;
   if(!ESC.usuarios.length && !ESC.pedido && D.slack_ok){ ESC.pedido=true; send({action:'escrita'}); }
   pintarEditorRotina();
@@ -322,7 +363,8 @@ function pintarProjetos(){
   const q=$('#rot-pasta').value.trim(), ql=semAcento(q);
   $('#rot-projetos').innerHTML=ER.projetos.map((p,i)=>`<div class="destino-rotina projeto-rotina"><span><b>${esc(nomePasta(p))}</b><small>${esc(caminhoCurto(p))}</small></span>
     <button type="button" class="btn sm ghost" data-rottira="${i}">${T`Tirar`}</button></div>`).join('')
-    +(ER.escolhendo||ER.projetos.length>=10?'':`<button type="button" class="btn sm" data-rot-acao="projeto">${ICON.plus} ${ER.projetos.length?T`Outro projeto`:T`Escolher projeto`}</button>`);
+    +(ER.escolhendo||ER.projetos.length>=10?'':`<button type="button" class="btn sm" data-rot-acao="projeto">${ICON.plus} ${ER.projetos.length?T`Outro projeto`:T`Escolher projeto`}</button>`)
+    +(ER.projetos.length>=10?'':`<button type="button" class="btn sm" data-rot-acao="pasta"${ER.procurando?' disabled':''}>${ICON.pasta} ${T`Procurar no computador`}</button>`);
   $('#rot-pasta').hidden=!ER.escolhendo;
   $('#rot-pastas').hidden=!ER.escolhendo;
   $('#rot-ler').hidden=!ER.projetos.length;
@@ -337,6 +379,25 @@ function escolherPasta(i){
   if(!ER.projetos.includes(x.pasta)) ER.projetos.push(x.pasta);
   ER.escolhendo=false; $('#rot-pasta').value=''; pintarProjetos();
   $('[data-rot-acao="projeto"]',editorRotina)?.focus({preventScroll:true});
+}
+// O seletor de pastas do sistema. Começa ao lado do último projeto escolhido.
+function procurarPasta(){
+  if(ER.procurando) return;
+  const p=ER.projetos.at(-1);
+  ER.procurando='p'+Date.now();
+  send({action:'rotina_procurar_pasta',pedido:ER.procurando,inicial:p?p.replace(/[\\/][^\\/]+[\\/]?$/,'')||null:null});
+  pintarProjetos();
+}
+function pastaEscolhida(r){
+  if(!ER || r.pedido!==ER.procurando) return;
+  ER.procurando=null;
+  if(r.pasta){
+    if(ER.projetos.includes(r.pasta)) toast(T`Esta pasta já está na rotina`);
+    else ER.projetos.push(r.pasta);
+    ER.escolhendo=false; $('#rot-pasta').value='';
+  }
+  pintarProjetos();
+  $('[data-rot-acao="pasta"]',editorRotina)?.focus({preventScroll:true});
 }
 function candidatosRotina(q){
   const ql=semAcento(q).replace(/^[#@]/,''), dms=new Set();
@@ -396,11 +457,12 @@ function escolherModelo(ts,sim){
 function salvarRotina(){
   if(!ER||ER.salvando) return;
   ER.salvando=true; $('#erro-rotina').textContent=''; $('#salvar-rotina').disabled=true;
-  send({action:'rotina_salvar',id:ER.id,nome:$('#rot-nome').value,destino:ER.destino,hora:$('#rot-hora').value,tipo:ER.tipo,
+  ER.dados={nome:$('#rot-nome').value,destino:ER.destino,hora:$('#rot-hora').value,tipo:ER.tipo,
     repete:{cada:ER.cada,dias:[...ER.dias],dia:Number($('#rot-dia').value)},
     contexto:$('#rot-contexto').value,texto:ER.tipo==='texto'?$('#rot-texto').value:'',modelos:ER.tipo==='claude'?ER.modelos:[],
     arquivos:ER.tipo!=='lembrete'&&$('#rot-arquivos').checked,quais:$('#rot-quais').value,
-    titulo:$('#rot-na-thread').checked?tituloParaSlack($('#rot-titulo').value):'',projetos:ER.projetos,fundo:ER.fundo});
+    titulo:$('#rot-na-thread').checked?tituloParaSlack($('#rot-titulo').value):'',projetos:ER.projetos,fundo:ER.fundo};
+  send({action:'rotina_salvar',id:ER.id,...ER.dados});
 }
 function resultadoRotina(r){
   if(r.acao==='rotina_antigas'){
@@ -411,11 +473,13 @@ function resultadoRotina(r){
   if(r.acao==='rotina_escrever'){ toast(r.error); return; }
   if(r.acao==='rotina_conferir'){ trabalhoLido(r); return; }
   if(r.acao==='rotina_pastas'){ if(ER){ ER.pastas=r.pastas||[]; if(ER.escolhendo) pintarProjetos(); } return; }
+  if(r.acao==='rotina_procurar_pasta'){ pastaEscolhida(r); return; }
   if(r.acao==='rotina_modelo'){ modeloLido(r); return; }
   if(['rotina_salvar','rotina_excluir'].includes(r.acao) && ER){
     ER.salvando=false; $('#salvar-rotina').disabled=false;
     if(!r.ok){ $('#erro-rotina').textContent=r.error; return; }
-    const nova=!ER.id; editorRotina.close();
+    const nova=!ER.id, {depois,dados}=ER; editorRotina.close();
+    if(depois){ depois(r.id,dados); return; }
     if(r.acao==='rotina_excluir'){ toast(T`Rotina excluída`); selecionar('lista:rotinas'); return; }
     toast(nova?T`Rotina criada`:T`Alterações salvas`);
     selecionar('rotina:'+r.id); return;
@@ -432,6 +496,7 @@ editorRotina.addEventListener('click',e=>{
   else if(ds.rotdest){ ER.destino=(({channel,uid,nome,tipo})=>({channel,uid,nome,tipo}))(ER.candidatos[+ds.rotdest]); ER.achadas=null; pintarDestino(); pintarModelos(); }
   else if(ds.rotAcao==='trocar'){ ER.destino=null; ER.achadas=null; pintarDestino(); pintarModelos(); $('#rot-busca').focus(); }
   else if(ds.rotAcao==='procurar') procurarModelos();
+  else if(ds.rotAcao==='pasta') procurarPasta();
   else if(ds.rotAcao==='projeto'){
     ER.escolhendo=true; if(!ER.pastas) send({action:'rotina_pastas'});
     pintarProjetos(); $('#rot-pasta').focus({preventScroll:true}); $('#rot-pastas').scrollIntoView({block:'nearest'});
@@ -453,6 +518,7 @@ editorRotina.addEventListener('change',e=>{
   else if(['rot-dia','rot-arquivos','rot-na-thread'].includes(t.id)) pintarEditorRotina();
 });
 editorRotina.addEventListener('keydown',e=>{
+  if(comListaNaCaixa(e.target) && teclaNaLista(e.target,e)){ e.preventDefault(); return; }
   if(e.key!=='Enter') return;
   if(e.target.id==='rot-filtro'){ e.preventDefault(); procurarModelos(); }
   else if(e.target.id==='rot-busca'){ e.preventDefault(); $('#rot-achados button')?.click(); }

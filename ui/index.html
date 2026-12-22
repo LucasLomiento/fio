@@ -107,15 +107,15 @@
 </dialog>
 
 <dialog class="editor-fio" id="consulta" aria-labelledby="titulo-consulta">
-  <div class="cab-editor"><h2 id="titulo-consulta">Perguntar ao Claude</h2>
+  <div class="cab-editor"><h2 id="titulo-consulta">Pedir ao Claude</h2>
     <div class="row"><button class="btn sm ghost" id="consulta-nova" data-x="consulta-nova" hidden>Nova conversa</button>
       <button class="tbtn icon" id="consulta-fechar" data-x="consulta-fechar" aria-label="Fechar"></button></div></div>
   <div class="corpo-editor" id="consulta-corpo"></div>
   <div class="rodape-editor">
     <div class="caixa-consulta"><textarea id="consulta-q" rows="1" maxlength="2000" autofocus
-      placeholder="Pergunte qualquer coisa sobre o seu Slack" aria-label="Sua pergunta"></textarea>
+      placeholder="Pergunte sobre o Slack ou peça algo do Fio" aria-label="Sua pergunta ou pedido"></textarea>
       <button class="btn primary" id="consulta-enviar" data-x="consulta-enviar"></button></div>
-    <p class="muted">As mensagens encontradas vão para o Claude ler. Nada é enviado a ninguém no Slack.</p>
+    <p class="muted">As mensagens encontradas vão para o Claude ler. O que ele preparar só vale com o seu clique, e nada é enviado a ninguém no Slack.</p>
   </div>
 </dialog>
 
@@ -227,6 +227,7 @@
 <script src="js/equipe.js"></script>
 <script src="js/extras.js"></script>
 <script src="js/consulta.js"></script>
+<script src="js/acoes.js"></script>
 <script src="js/rotinas.js"></script>
 <script src="js/direito.js"></script>
 <script src="js/placar.js"></script>

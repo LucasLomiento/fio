@@ -235,7 +235,8 @@ function agendarEnvio(onde, quando, origem){
   salvarRascunho(c);
   const pedido='ag'+Date.now()+'-'+(++seqRascunho),revisao=rascunhoDe(c)?.revisao||'';
   c.agendando={pedido,quando,texto:txt,revisao};
-  send({action:'agendar',revisao,exibicao:txt,channel:c.ch, thread_ts:c.th, texto:paraSlack(txt, c.mencoes), quando, pedido, ...(c.rotina?{rotina:c.rotina,data:c.data}:{})});
+  const vai=emListas(txt);
+  send({action:'agendar',revisao,exibicao:vai,channel:c.ch, thread_ts:c.th, texto:paraSlack(vai, c.mencoes), quando, pedido, ...(c.rotina?{rotina:c.rotina,data:c.data}:{})});
   pintarComposer(onde);
 }
 function agendou(r){

@@ -322,6 +322,17 @@ def caderno():
 # ---------------------------------------------------------------------------
 def consulta():
     pergunta = prompt.rsplit("PERGUNTA: ", 1)[-1].splitlines()[0]
+    if re.match(r"cri[ea].*rotina", pergunta, re.I):
+        canal = re.search(r"#[\w-]+", pergunta)
+        if not canal:
+            responder({"resposta": "Para quem é essa rotina?", "buscas": [], "abrir": [], "acoes": []})
+        responder({"resposta": "Preparei a rotina.", "buscas": [], "abrir": [], "acoes": [
+            {"tipo": "rotina_criar", "nome": "Resumo da semana", "para": canal[0], "cada": "semana", "dias": [5], "hora": "16:00",
+             "como": "claude", "contexto": "O que foi feito na semana."}]})
+    if re.match(r"adi[ea]", pergunta, re.I):
+        dia = hoje + dt.timedelta(days=(7 - hoje.weekday()) or 7)
+        responder({"resposta": "Separei as pendências.", "buscas": [], "abrir": [], "acoes": [
+            {"tipo": "adiar", "itens": re.findall(r"^(P\d+): ", prompt, re.M), "ate": f"{dia}T09:00"}]})
     achadas = re.findall(r"^\[(\d+)\] (.+)$", prompt.split("MENSAGENS ACHADAS:")[1], re.M) if "MENSAGENS ACHADAS:" in prompt else []
     if "BUSCAS JÁ FEITAS:" not in prompt and "desconectado" not in prompt:
         pal = sorted(re.findall(r"[\wÀ-ÿ]{4,}", re.sub(r"\b(?:quando|quem|qual|quais|onde|como|sobre)\b", " ", pergunta.lower())), key=len)[::-1]

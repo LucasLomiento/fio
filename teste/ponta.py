@@ -417,6 +417,24 @@ def rodar() -> int:
        1 < len([c for c in novas if c["tipo"] == "consulta"]) <= 3 and all(c["modelo"] == "sonnet" for c in novas if c["tipo"] == "consulta")
        and len(enviadas()) == mandadas, str(novas))
 
+    # 13b) pedido ao Claude: volta como proposta conferida; nada é gravado nem mandado
+    avisos, b.emit = [], lambda nome, dados: avisos.append(dados) if nome == "__consulta" else None
+    try:
+        antes, mandadas, tinha = len(chamadas()), len(enviadas()), json.dumps(store.data["rotinas"])
+        b.consultar("p2", "Crie uma rotina de resumo no #geral", [], [])
+        b.consultar("p3", "Crie uma rotina", [], [])
+        b.consultar("p4", "Adie tudo para segunda", [], [{"k": "local:a", "t": "Pagar", "meu": True}, {"k": "local:b", "t": "Ligar", "meu": True}])
+    finally:
+        b.emit = emit
+    rot, falta, adia = ([a for a in avisos if a.get("id") == i and a.get("ok")] or [{}] for i in ("p2", "p3", "p4"))
+    a = (rot[0].get("acoes") or [{}])[0]
+    ok("pedido: a rotina vem pronta para confirmar, com o canal de verdade", a.get("tipo") == "rotina" and not a.get("falta")
+       and a["dados"]["destino"]["channel"] == "C0GERAL" and a["dados"]["repete"] == {"cada": "semana", "dias": [5]}, str(rot)[:300])
+    ok("pedido: faltando para quem, pergunta em vez de propor", "Para quem" in falta[0].get("texto", "") and not falta[0].get("acoes"), str(falta)[:200])
+    ok("pedido: adiar leva as pendências da tela", [x.get("keys") for x in adia[0].get("acoes") or []] == [["local:a", "local:b"]], str(adia)[:300])
+    ok("pedido: uma chamada cada, e nada é gravado nem mandado", len(chamadas()) == antes + 3 and len(enviadas()) == mandadas
+       and json.dumps(store.data["rotinas"]) == tinha)
+
     # 14) rotina: cria, acha as mensagens antigas, escreve só quando pedido e, no envio, marca a vez
     from fio.nucleo import Nucleo as _N
     n = _N.__new__(_N)

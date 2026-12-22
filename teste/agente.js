@@ -433,5 +433,27 @@ const msg = (t, txt, extra) => ({ type: "message", ts: t, user: "U0ANA01", text:
     r.modelos = [a.itens.map((x) => [x.texto, x.arquivos, x.th]), q1, chamadas.filter((x) => x[0] === "search.messages")[1][1].query,
       b.itens.map((x) => x.texto), chamadas.some((x) => /post|update|delete/i.test(x[0]))];
   }
+  // 19) listas: "- " e "• " saem como lista de verdade (rich_text_list); sem lista, só o text; e o caminho de volta
+  {
+    const { F, chamadas } = carregar(() => ({ ok: true, ts: "1.1", messages: [] }));
+    const de = (i) => { const p = chamadas[i][1]; return [p.text, p.blocks ? JSON.parse(p.blocks)[0].elements : p.blocks || null, p.initial_comment || null]; };
+    await F.post("C1", "sem lista - só um traço", null);
+    await F.post("C1", "*Hoje* <@U0ANA01|Ana>:\n- um &amp; _dois_ `a_b`\n    - <https://x.y/a_b|link> :tada:\n- três\n\nfim 10:30:45", null);
+    await F.post("C1", "2. b\n3. c\n```\n- código\n```\n&gt; citado\n• x https://x.y/z.", null);
+    await F.agendar("C1", "• a", NOW + 900, null);
+    await F.editar("C1", "1.1", "- a");
+    await F.upConcluir([{ id: "F1" }], "C1", null, "- a");
+    await F.upConcluir([{ id: "F1" }], "C1", null, "oi");
+    r.listas = chamadas.map((_, i) => de(i));
+    const outro = carregar((m, p) => (p.blocks ? { ok: false, error: "invalid_blocks" } : { ok: true, ts: "2.2" }));
+    r.recusada = [await outro.F.post("C1", "- a", "9.9"), outro.chamadas.map((c) => [c[1].text, !!c[1].blocks, c[1].thread_ts])];
+    const app = { type: "message", ts: ts(-5), user: "U0ANA01", text: "", blocks: [{ type: "rich_text", elements: [
+      { type: "rich_text_section", elements: [{ type: "text", text: "Itens:\n" }] },
+      { type: "rich_text_list", style: "bullet", indent: 0, elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "a" }] }] },
+      { type: "rich_text_list", style: "bullet", indent: 1, elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "b" }] }] },
+      { type: "rich_text_list", style: "ordered", indent: 0, offset: 1, elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "c" }] }] }] }] };
+    r.listaDeApp = (await carregar((m) => (m === "conversations.history" ? { ok: true, messages: [app] } : { ok: true, user: { name: "ana" } }))
+      .F.ler("C1", null, ts(-100), 5)).messages[0].text;
+  }
   console.log(JSON.stringify(r));
 })().catch((e) => { console.log(JSON.stringify({ erro: String(e && e.stack || e) })); });

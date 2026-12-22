@@ -13,7 +13,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("WebKit", "6.0")
-from gi.repository import Gdk, GLib, Gtk, WebKit  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, WebKit  # noqa: E402
 
 from . import idioma, janela_electron, sistema  # noqa: E402
 from .bandeja import Bandeja  # noqa: E402
@@ -49,6 +49,7 @@ class FioApp(Gtk.Application, Nucleo):
         self._contando = False
         self._manter = False
         self._terminando = False
+        self._pasta = None     # o seletor de pastas aberto: (o que fazer com a escolha, o diálogo do GTK)
 
     # ---- janela -------------------------------------------------------------
     def do_activate(self):
@@ -66,7 +67,8 @@ class FioApp(Gtk.Application, Nucleo):
                     exe, self.titulo, self._tema["bg"], lambda s: self._na_ui(self._mensagem, s),
                     lambda status: self._na_ui(self._fechou_electron, status),
                     lambda oculta: self._na_ui(self._visibilidade, oculta),
-                    lambda sim: self._na_ui(self._minimizada, sim))
+                    lambda sim: self._na_ui(self._minimizada, sim),
+                    lambda pasta: self._na_ui(self._escolheu_pasta, pasta))
                 self.hold()
                 self._depois(12000, self._verificar_janela)
             except OSError:
@@ -81,6 +83,7 @@ class FioApp(Gtk.Application, Nucleo):
 
     def _fechou_electron(self, status):
         self.electron = None
+        self._pasta = None
         if not self._terminando and (status or not self._pronto):
             # Se o runtime não abriu, use a janela original e a mesma ponte.
             self._pronto = False
@@ -245,6 +248,36 @@ class FioApp(Gtk.Application, Nucleo):
                 self.webview.evaluate_javascript(js, -1, None, None, None, None, None)
             except Exception:
                 pass
+
+    def _escolher_pasta(self, titulo, inicial, depois):
+        if self._pasta:      # um seletor de cada vez
+            depois(None)
+            return
+        inicial = inicial if isinstance(inicial, str) and os.path.isdir(os.path.expanduser(inicial)) else "~"
+        inicial = os.path.expanduser(inicial)
+        if self.electron:
+            self._pasta = (depois, None)
+            self.electron.enviar(pasta={"titulo": titulo, "inicial": inicial})
+            return
+        # FileChooserNative (e não FileDialog): funciona também no GTK 4.8 e usa o seletor do ambiente quando há um
+        d = Gtk.FileChooserNative.new(titulo, self.win, Gtk.FileChooserAction.SELECT_FOLDER, None, None)
+        d.set_modal(True)
+        try:
+            d.set_current_folder(Gio.File.new_for_path(inicial))
+        except GLib.Error:
+            pass
+        d.connect("response", lambda x, r: self._escolheu_pasta(
+            x.get_file().get_path() if r == Gtk.ResponseType.ACCEPT and x.get_file() else None))
+        self._pasta = (depois, d)
+        d.show()
+
+    def _escolheu_pasta(self, pasta):
+        aberto, self._pasta = self._pasta, None
+        if aberto:
+            if aberto[1]:
+                aberto[1].destroy()
+            aberto[0](pasta)
+        return False
 
     def _apresentar(self):
         if self.electron:

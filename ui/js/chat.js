@@ -219,7 +219,7 @@ function pintarCabecalho(ch){
   const av = r.tipo==='dm' ? avatar(r.avatar||(so.pessoa&&so.pessoa.avatar), r.label, 'lg') : avatar(null, r.label, 'lg', r.tipo);
   const tema=(so.tema||so.descricao||'').replace(/\n+/g,' ');
   const tipo=so.dm || r.tipo==='dm'?T`Mensagem direta`:r.tipo==='grupo'?T`Conversa em grupo`:r.tipo==='privado'?T`Canal privado`:T`Canal`;
-  const sub=[so.membros&&!so.dm?so.membros+(so.membros===1?T` pessoa`:T` pessoas`):'',tema?fmtSlack(tema):''].filter(Boolean).join(' · ');
+  const sub=[so.membros&&!so.dm?so.membros+(so.membros===1?T` pessoa`:T` pessoas`):'',tema?fmtSlack(tema,true):''].filter(Boolean).join(' · ');
   const titulo=String(r.label||ch).replace(/^[#@]/,'');
   const html=`${av}<div class="tx"><h1 id="nome-chat" title="${esc(r.label)}">${esc(titulo)}</h1>
     <div class="sub" title="${esc(textoPlano(tema)||tipo)}">${sub||tipo}</div></div>
@@ -526,7 +526,7 @@ function comecarEdicao(alvo){
 }
 function salvarEdicao(){
   const e=UI.editando; if(!e) return;
-  const t=$('#edit-'+e.onde); const novo=(t?t.value:e.texto).trim();
+  const t=$('#edit-'+e.onde); const novo=emListas((t?t.value:e.texto).trim());
   if(!novo){ toast(T`A mensagem não pode ficar vazia (use Apagar)`); return; }
   const texto=paraSlack(novo, e.mapa, e.seqs);
   const c=CH[chaveCH(e.ch,e.th)], m=c&&c.mensagens.find(x=>x.ts===e.ts);
@@ -677,11 +677,56 @@ function formatar(onde, f){
     ta.setRangeText(novo, a, b, 'end');
     if(!sel){ ta.selectionStart=ta.selectionEnd=a+w.length; }
   } else {
-    const p = f==='lista' ? '• ' : '> ';
-    const ini=v.lastIndexOf('\n', a-1)+1;
-    ta.setRangeText(v.slice(ini,b).split('\n').map(l=>p+l).join('\n'), ini, b, 'end');
+    const ini=v.lastIndexOf('\n', a-1)+1, ls=v.slice(ini,b).split('\n');
+    // o mesmo botão desfaz a lista
+    const tira=f==='lista' && ls.every(l=>ITEM_CAIXA.test(l));
+    ta.setRangeText(ls.map(l=>tira?l.replace(ITEM_CAIXA,''):(f==='lista'?'• ':'> ')+l).join('\n'), ini, b, 'end');
   }
   ta.focus(); digitou(onde);
+}
+// ---------- listas na caixa, como no Slack ----------
+// "- " no começo da linha vira "• "; Enter continua a lista e, num item vazio, sai dela; Backspace logo depois do
+// marcador tira o marcador; Tab e Shift+Tab mudam o nível.
+const ITEM_CAIXA=/^([ \t]*)([•◦▪‣]\ufe0e?|\d{1,3}\.) /;
+function comListaNaCaixa(t){ return !!t && t.matches?.('textarea.resp,textarea.edt,#rot-texto'); }
+// execCommand mantém o Ctrl+Z da caixa (setRangeText apaga o histórico)
+function trocarNaCaixa(ta,de,ate,novo){
+  ta.setSelectionRange(de,ate);
+  if(!document.execCommand(novo?'insertText':'delete',false,novo)){
+    ta.setRangeText(novo,de,ate,'end'); ta.dispatchEvent(new Event('input',{bubbles:true}));
+  }
+}
+function linhaDoCursor(ta){
+  const a=ta.selectionStart, ini=ta.value.lastIndexOf('\n',a-1)+1, fim=ta.value.indexOf('\n',a);
+  const texto=ta.value.slice(ini,fim<0?undefined:fim), dentro=(ta.value.slice(0,ini).match(/```/g)||[]).length%2;
+  return {ini,texto,item:dentro?null:texto.match(ITEM_CAIXA),dentro,cursor:a-ini};
+}
+function virarLista(ta,e){
+  if(e.inputType!=='insertText' || e.data!==' ' || ta.selectionStart!==ta.selectionEnd) return;
+  const l=linhaDoCursor(ta), m=!l.dentro && l.texto.slice(0,l.cursor).match(/^([ \t]*)[-*] $/);
+  if(m){ const n=Math.min(8,Math.round(m[1].replace(/\t/g,'    ').length/4)); trocarNaCaixa(ta,l.ini,l.ini+l.cursor,'    '.repeat(n)+MARCAS[n%3]+' '); }
+}
+function mudarNivel(ta,l,mais){
+  const n=Math.round(l.item[1].replace(/\t/g,'    ').length/4)+(mais?1:-1), pos=ta.selectionStart;
+  if(n<0||n>8) return;
+  const marca='    '.repeat(n)+(/\d/.test(l.item[2])?l.item[2]:MARCAS[n%3])+' ';
+  trocarNaCaixa(ta,l.ini,l.ini+l.item[0].length,marca);
+  ta.setSelectionRange(Math.max(l.ini+marca.length,pos+marca.length-l.item[0].length),Math.max(l.ini+marca.length,pos+marca.length-l.item[0].length));
+}
+function teclaNaLista(ta,e){
+  if(e.isComposing || e.ctrlKey || e.metaKey || e.altKey || ta.selectionStart!==ta.selectionEnd) return false;
+  const tab=e.key==='Tab'||e.code==='Tab';
+  if(!tab && e.key!=='Enter' && e.key!=='Backspace') return false;
+  const l=linhaDoCursor(ta); if(!l.item) return false;
+  const marca=l.item[0].length, vazio=!l.texto.slice(marca).trim();
+  if(tab){ mudarNivel(ta,l,!e.shiftKey); return true; }
+  if(l.cursor<marca || (e.key==='Backspace' && l.cursor!==marca)) return false;
+  if(e.key==='Backspace' || vazio){
+    if(l.item[1] && vazio) mudarNivel(ta,l,false); else trocarNaCaixa(ta,l.ini,l.ini+marca,'');
+    return true;
+  }
+  trocarNaCaixa(ta,ta.selectionStart,ta.selectionStart,'\n'+l.item[1]+(/\d/.test(l.item[2])?parseInt(l.item[2],10)+1+'.':l.item[2])+' ');
+  return true;
 }
 function inserir(onde, txt){
   const ta=$('#resp-'+onde); if(!ta) return;
@@ -732,7 +777,7 @@ function lerArquivo(a){
 }
 async function enviar(onde){
   const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta||c.enviando||c.agendando) return;
-  const txt=ta.value.trim();
+  const txt=emListas(ta.value.trim());
   if(!txt && !c.arquivos.length){ toast(T`Escreva algo ou anexe um arquivo`); return; }
   if(!D.slack_ok){ toast(T`O Slack não está conectado ao Fio`); return; }
   if(c.rotina && !conferirRotina(c,txt)) return;

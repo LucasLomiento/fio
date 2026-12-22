@@ -1,5 +1,5 @@
 // O Python é o único dono dos dados e da ponte. A página tem um só canal de saída.
-const {app, BrowserWindow, ipcMain, Menu} = require('electron');
+const {app, BrowserWindow, dialog, ipcMain, Menu} = require('electron');
 const path = require('node:path');
 const {pathToFileURL} = require('node:url');
 const readline = require('node:readline');
@@ -74,10 +74,14 @@ app.whenReady().then(async () => {
   });
   linhas.on('line', linha => {
     if(win.isDestroyed()) return;
-    const {js, apresentar, manter: segundoPlano, sair} = JSON.parse(linha);
+    const {js, apresentar, manter: segundoPlano, sair, pasta} = JSON.parse(linha);
     if(sair){ app.quit(); return; }
     if(typeof segundoPlano === 'boolean') manter = segundoPlano;
     if(apresentar){ if(win.isMinimized()) win.restore(); win.show(); win.focus(); }
+    // o seletor de pastas do sistema: a escolha (ou null, se cancelou) volta para o Python
+    if(pasta) dialog.showOpenDialog(win, {title: pasta.titulo, defaultPath: pasta.inicial, properties: ['openDirectory']})
+      .then(r => r.canceled ? null : r.filePaths[0] || null, () => null)
+      .then(p => process.stdout.write('janela:pasta:' + JSON.stringify(p) + '\n'));
     if(js && web.getURL() === pagina) web.executeJavaScript(js).catch(() => {});
   });
   win.once('ready-to-show', () => win.show());

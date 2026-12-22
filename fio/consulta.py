@@ -1,6 +1,7 @@
-"""Perguntar ao Claude sobre qualquer coisa do Slack. Só por clique. O Claude não mexe em nada: ele diz o que
-procurar, o Fio faz a busca (a mesma do Slack, só o que você pode ver) e devolve as mensagens achadas; em até três
-passos ele responde, com o número das mensagens em que se baseou. A pergunta e a resposta não são gravadas."""
+"""Pedir ao Claude: perguntas sobre qualquer coisa do Slack e pedidos ao Fio. Só por clique. O Claude não mexe em nada:
+ele diz o que procurar, o Fio faz a busca (a mesma do Slack, só o que você pode ver) e devolve as mensagens achadas; em
+até três passos ele responde, com o número das mensagens em que se baseou. O que ele propõe fazer é conferido em
+fio/acoes.py e espera o seu clique num cartão. A pergunta e a resposta não são gravadas."""
 from __future__ import annotations
 
 import json
@@ -8,7 +9,7 @@ import re
 import threading
 import time
 
-from . import claude
+from . import acoes, claude, projetos
 from .idioma import T
 
 PASSOS = 3            # quantas vezes o Claude é chamado por pergunta, no máximo (a última só responde)
@@ -17,6 +18,8 @@ MAX_ABRIR = 3         # threads por passo
 MAX_TEXTO = 700       # de cada mensagem
 MAX_ACHADOS = 60_000  # letras de mensagens por pergunta
 MAX_SABE = 14_000     # letras do que o Fio já sabe
+# só quando o pedido fala de projeto ou relatório vão os nomes das pastas do computador
+_FALA_DE_PROJETO = re.compile(r"projet|proyect|project|pasta|folder|carpeta|relat[óo]rio|report|informe|reporte", re.I)
 
 
 def _curto(t, n: int) -> str:
@@ -27,7 +30,8 @@ def _curto(t, n: int) -> str:
 class Fontes:
     """As mensagens e conversas que o Claude pode citar, numeradas na ordem em que apareceram."""
 
-    def __init__(self):
+    def __init__(self, eu: str | None = None):
+        self.eu = eu
         self.itens: list[dict] = []
         self.linhas: list[str] = []
         self._vistas: set = set()
@@ -40,7 +44,10 @@ class Fontes:
 
     def mensagem(self, m: dict, onde: dict) -> bool:
         ch, ts = onde.get("channel"), str(m.get("ts") or "")
-        texto = _curto(m.get("text"), MAX_TEXTO)
+        inteiro = str(m.get("text") or "").strip()
+        meu = bool(self.eu) and m.get("user") == self.eu
+        # nas suas, as quebras de linha mostram o formato (o modelo de uma rotina)
+        texto = _curto(inteiro.replace("\n", " ⏎ ") if meu else inteiro, MAX_TEXTO)
         if not ch or not ts or not texto or (ch, ts) in self._vistas or self.letras > MAX_ACHADOS:
             return False
         self._vistas.add((ch, ts))
@@ -49,7 +56,8 @@ class Fontes:
                  f"{m.get('userName') or '?'}: {texto}")
         self.letras += len(linha)
         self.incluir(linha, channel=ch, ts=ts, thread_ts=th, label=onde.get("label"), tipo=onde.get("tipo"),
-                     userName=m.get("userName"), user=m.get("user"), avatar=m.get("avatar"), texto=_curto(m.get("text"), 240))
+                     userName=m.get("userName"), user=m.get("user"), avatar=m.get("avatar"), texto=_curto(inteiro, 240),
+                     inteiro=inteiro[:4000])
         return True
 
 
@@ -68,7 +76,7 @@ def citadas(texto: str, fontes: list[dict]) -> tuple[str, list[dict]]:
 
     novo = re.sub(r"\[(\d{1,4}(?:\s*[,;]\s*\d{1,4})*)\](?!\()", troca, texto or "")
     novo = re.sub(r"[ \t]+([.,;:!?])", r"\1", novo).strip()
-    return novo, [{**fontes[n - 1], "n": i + 1} for i, n in enumerate(ordem)]
+    return novo, [{**{k: v for k, v in fontes[n - 1].items() if k != "inteiro"}, "n": i + 1} for i, n in enumerate(ordem)]
 
 
 class ConsultaMixin:
@@ -78,8 +86,9 @@ class ConsultaMixin:
         if cid is None or cid == self._consulta:
             self._consulta = None
 
-    def consultar(self, cid, pergunta: str, historico=None):
-        """Roda numa thread do app. Vai contando à janela o que está fazendo: __consulta({id, fase, buscas})."""
+    def consultar(self, cid, pergunta: str, historico=None, itens=None):
+        """Roda numa thread do app. Vai contando à janela o que está fazendo: __consulta({id, fase, buscas}).
+        itens: as pendências como a janela mostra, para o Claude poder dizer quais adiar ou fechar."""
         pergunta = (pergunta or "").strip()[:2000]
         if not pergunta:
             return
@@ -90,13 +99,24 @@ class ConsultaMixin:
                 self.emit("__consulta", {"id": cid, **x})
 
         try:
-            self._consultar(cid, pergunta, historico or [], avisar)
+            self._consultar(cid, pergunta, historico or [], itens or [], avisar)
         except Exception as e:
             print("consulta:", type(e).__name__, str(e)[:200])
             avisar(ok=False, error=T("Não consegui responder agora. Tente de novo."))
 
-    def _consultar(self, cid, pergunta: str, historico: list, avisar):
-        fontes = Fontes()
+    def _quadro(self, pergunta: str, itens: list) -> acoes.Quadro:
+        pastas = [p["pasta"] for p in projetos.conhecidas()[:25]] if _FALA_DE_PROJETO.search(pergunta) else []
+        dia = self.store.config().get("expediente") or [9]
+        return acoes.Quadro(itens, self.store.data.get("rotinas") or {}, int(dia[0]) if isinstance(dia[0], (int, float)) else 9, pastas)
+
+    def _propostas(self, quadro: acoes.Quadro, cruas, fontes: Fontes) -> tuple[list[dict], list[str]]:
+        d = self.store.snapshot()
+        return acoes.Conferente(quadro, d.get("recentes") or [], self._nomes_das_pessoas(d), fontes.eu or "", fontes.itens,
+                                d.get("seguidas") or {}).tudo(cruas)
+
+    def _consultar(self, cid, pergunta: str, historico: list, itens: list, avisar):
+        fontes = Fontes((self.store.data.get("me") or {}).get("userId"))
+        quadro = self._quadro(" ".join([pergunta] + [str(h.get("q") or "") for h in historico[-1:] if isinstance(h, dict)]), itens)
         sabe = self._o_que_o_fio_sabe(fontes)
         n_sabe = len(fontes.linhas)
         com_slack = self._slack()
@@ -105,7 +125,7 @@ class ConsultaMixin:
             ultima = passo == PASSOS - 1 or not com_slack
             avisar(fase="escrevendo" if passo and ultima else "pensando")
             r = claude.consultar(self._nome(), pergunta, historico[-4:], self._pessoas_e_canais() if not ultima else "",
-                                 sabe, fontes.linhas[n_sabe:], feitas, ultima, com_slack)
+                                 sabe, fontes.linhas[n_sabe:], feitas, ultima, com_slack, quadro.texto())
             if self._consulta != cid:
                 return
             if r.get("_erro"):
@@ -115,8 +135,10 @@ class ConsultaMixin:
             abrir = [n for n in (r.get("abrir") or []) if isinstance(n, int) and 0 < n <= len(fontes.itens)]
             if ultima or r.get("resposta") or not (buscas or abrir):
                 texto, usadas = citadas(r.get("resposta") or "", fontes.itens)
-                avisar(ok=True, texto=texto or T("Não encontrei nada sobre isso no Slack."), fontes=usadas,
-                       buscas=[b["q"] for b in feitas if b.get("q")])
+                prontas, avisos = self._propostas(quadro, r.get("acoes"), fontes)
+                texto = "\n\n".join(x for x in [texto, *avisos] if x)
+                avisar(ok=True, texto=texto or ("" if prontas else T("Não encontrei nada sobre isso no Slack.")), fontes=usadas,
+                       buscas=[b["q"] for b in feitas if b.get("q")], acoes=prontas)
                 return
             ja = {b.get("q") for b in feitas}
             for b in buscas[:MAX_BUSCAS]:
@@ -160,15 +182,19 @@ class ConsultaMixin:
         return nota
 
     # ---- o que entra antes de buscar -------------------------------------------------
-    def _pessoas_e_canais(self) -> str:
-        """Nomes e ids para o Claude montar a busca (from:<@U…>, in:#canal)."""
-        d = self.store.snapshot()
+    def _nomes_das_pessoas(self, d: dict) -> dict:
         pessoas = {u["id"]: u["nome"] for u in d.get("equipe") or [] if u.get("id")}
         for r in d.get("recentes") or []:
             if r.get("tipo") == "dm" and r.get("user"):
                 pessoas.setdefault(r["user"], str(r.get("label") or "").lstrip("@"))
         for u in self._usuarios or []:
             pessoas.setdefault(u["id"], u.get("nome"))
+        return pessoas
+
+    def _pessoas_e_canais(self) -> str:
+        """Nomes e ids para o Claude montar a busca (from:<@U…>, in:#canal)."""
+        d = self.store.snapshot()
+        pessoas = self._nomes_das_pessoas(d)
         canais = [r["label"] for r in d.get("recentes") or [] if r.get("tipo") in ("canal", "privado") and r.get("label")]
         return ("Pessoas: " + ", ".join(f"{n} <@{i}>" for i, n in list(pessoas.items())[:150] if n) +
                 "\nCanais: " + ", ".join(canais[:120]))

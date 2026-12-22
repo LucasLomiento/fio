@@ -67,15 +67,20 @@ function gravarAdiamentos(itens){
 function adiarAcoes(alvos,ate){
   if(!alvos.length) return;
   if(ate<=agora()){ toast(T`Escolha um horário futuro.`); return; }
+  const desfazer=adiarQuieto(alvos,ate);
+  const frase=alvos.length===1?T`Volta `:T`Voltam ${alvos.length} itens `;
+  toast(frase+voltaQuando(ate),[{t:T`Desfazer`,fn:desfazer}]);
+}
+// adia e devolve como desfazer
+function adiarQuieto(alvos,ate){
   // a tarefa leva junto o pedido de resposta da mesma mensagem
   const todos=alvos.flatMap(i=>i.pedido?[i,{...i.pedido,tituloAdiar:i.tituloAdiar||i.texto}]:[i]);
   const antes=todos.map(i=>({key:i.key,...(D.adiados?.[i.key]||{ate:null})}));
   gravarAdiamentos(todos.map(i=>({key:i.key,ate,titulo:i.tituloAdiar||i.tituloFila||i.texto,n:i.n||0,ts:ultimaCobranca(i)})));
-  const frase=alvos.length===1?T`Volta `:T`Voltam ${alvos.length} itens `;
-  toast(frase+voltaQuando(ate),[{t:T`Desfazer`,fn:()=>{
+  return ()=>{
     const vigentes=antes.filter(a=>D.adiados?.[a.key]?.ate===ate);
     if(vigentes.length) gravarAdiamentos(vigentes);
-  }}]);
+  };
 }
 function desadiar(key){
   if(!D.adiados?.[key]) return;

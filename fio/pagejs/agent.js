@@ -139,6 +139,95 @@
     s = String(s || "");
     return s.length > n && /[\ud800-\udbff]/.test(s.charAt(n - 1)) ? s.slice(0, n - 1) : s.slice(0, n);
   }
+  // Listas de verdade. Num text, "- " e "• " são só letras: a lista do Slack existe nos blocos (rich_text_list, como as
+  // que o app dele cria). Daqui sai o que mandar: {text, blocks}, com blocks null quando a mensagem não tem lista.
+  const MARCAS = ["•", "◦", "▪︎"], ITEM = /^([ \t]*)(?:[•◦▪‣*-]\ufe0e?|(\d{1,3})\.)[ \t]+(\S.*)$/;
+  // mrkdwn (já com &amp; &lt; &gt;) -> elementos de uma seção
+  function elementos(texto) {
+    const solta = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+    const tok = [], guarda = (e) => "\u0001" + (tok.push(e) - 1) + "\u0002";
+    const s = texto.replace(/[\u0001\u0002]/g, "")
+      .replace(/`([^`\n]+)`/g, (_, c) => guarda({ type: "text", text: solta(c), style: { code: true } }))
+      .replace(/<([^<>|\n]+)(?:\|([^<>\n]*))?>/g, (m, a, nome) => {
+        const x = /^(?:@([UW][A-Z0-9]+)|#([CG][A-Z0-9]+)|!(here|channel|everyone)|!subteam\^([A-Z0-9]+)|((?:https?|mailto):.+))$/.exec(a);
+        if (!x) return nome ? guarda({ type: "text", text: solta(nome) }) : m;
+        return guarda(x[1] ? { type: "user", user_id: x[1] } : x[2] ? { type: "channel", channel_id: x[2] }
+          : x[3] ? { type: "broadcast", range: x[3] } : x[4] ? { type: "usergroup", usergroup_id: x[4] }
+          : { type: "link", url: solta(x[5]), ...(nome ? { text: solta(nome) } : {}) });
+      })
+      .replace(/https?:\/\/[^\s<>\u0001]*[^\s<>\u0001.,;:!?)\]'"*_~]/g, (u) => guarda({ type: "link", url: solta(u) }));
+    const out = [];
+    const folha = (t, st) => {
+      const poe = (e) => { const style = { ...st, ...e.style }; out.push(Object.keys(style).length ? { ...e, style } : e); };
+      t.split(/(\u0001\d+\u0002|(?<!\d):(?:[+-]1|100|(?=[\w+'-]*[a-z])[a-z0-9_+'-]+)(?:::skin-tone-\d)?:)/).forEach((x, i) => {
+        if (!x) return;
+        if (!(i % 2)) return poe({ type: "text", text: solta(x) });
+        if (x[0] === "\u0001") return poe(tok[+x.slice(1, -1)]);
+        const [nome, tom] = x.slice(1, -1).split("::skin-tone-");
+        poe({ type: "emoji", name: nome, ...(tom ? { skin_tone: +tom } : {}) });
+      });
+    };
+    const estilos = (t, st) => {
+      const m = /(^|[\s(\u0002*_~])([*_~])(?=\S)((?:(?!\2)[^\n])+)(?<=\S)\2(?=[\s).,!?:;\u0001*_~]|$)/.exec(t);
+      if (!m) return folha(t, st);
+      folha(t.slice(0, m.index) + m[1], st);
+      estilos(m[3], { ...st, [{ "*": "bold", _: "italic", "~": "strike" }[m[2]]]: true });
+      estilos(t.slice(m.index + m[0].length), st);
+    };
+    estilos(s, {});
+    return out;
+  }
+  function comListas(texto) {
+    const t = String(texto || ""), blocos = [], linhas = [], partes = t.split(/```([\s\S]*?)```/);
+    let secao = [], cit = [], lista = null, niveis = [], tem = false;
+    const fecha = (fim) => {
+      if (cit.length) blocos.push({ type: "rich_text_quote", elements: elementos(cit.join("\n")) });
+      const e = secao.length ? elementos(secao.join("\n") + (fim ? "" : "\n")) : [];
+      if (e.length) blocos.push({ type: "rich_text_section", elements: e });
+      secao = []; cit = [];
+    };
+    partes.forEach((p, i) => {
+      if (i % 2) {
+        fecha(); lista = null; niveis = [];
+        const c = p.replace(/^\n|\n$/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+        if (c) blocos.push({ type: "rich_text_preformatted", elements: [{ type: "text", text: c }], border: 0 });
+        return linhas.push("```" + p + "```");
+      }
+      const novas = [], ls = p.split("\n");
+      // a quebra colada no bloco de código não é uma linha em branco
+      const de = i && ls[0] === "" ? 1 : 0, ate = i < partes.length - 1 && ls.length > de && ls[ls.length - 1] === "" ? ls.length - 1 : ls.length;
+      ls.forEach((l, n) => {
+        if (n < de || n >= ate) return novas.push(l);
+        const m = ITEM.exec(l), q = !m && /^&gt; ?(.*)$/.exec(l);
+        if (!m) {
+          lista = null;
+          if (l.trim()) niveis = [];
+          if (q ? secao.length : cit.length) fecha();
+          (q ? cit : secao).push(q ? q[1] : l);
+          return novas.push(l);
+        }
+        fecha(); tem = true;
+        const recuo = m[1].replace(/\t/g, "    ").length, num = m[2] && +m[2], style = num != null ? "ordered" : "bullet";
+        while (niveis.length && recuo < niveis[niveis.length - 1]) niveis.pop();
+        if (!niveis.length || recuo > niveis[niveis.length - 1]) niveis.push(recuo);
+        const indent = Math.min(niveis.length - 1, 8);
+        if (!lista || lista.style !== style || lista.indent !== indent) {
+          blocos.push(lista = { type: "rich_text_list", style, indent, border: 0, elements: [], ...(num > 1 ? { offset: num - 1 } : {}) });
+        }
+        lista.elements.push({ type: "rich_text_section", elements: elementos(m[3]) });
+        novas.push("    ".repeat(indent) + (num != null ? num + "." : MARCAS[indent % 3]) + " " + m[3]);
+      });
+      linhas.push(novas.join("\n"));
+    });
+    fecha(true);
+    return tem ? { text: linhas.join(""), blocks: JSON.stringify([{ type: "rich_text", elements: blocos }]) } : { text: t, blocks: null };
+  }
+  // manda com a lista; se o Slack recusar os blocos, a mensagem (que não saiu) vai só com o texto
+  async function comBlocos(metodo, params, texto, sem) {
+    const { text, blocks } = comListas(texto);
+    const r = blocks ? await api(metodo, { ...params, text, blocks }) : null;
+    return r && (r.ok || !/invalid_blocks/.test(r.error || "")) ? r : api(metodo, { ...params, text, ...sem });
+  }
   // o texto de reserva do Slack numa mensagem (ou anexo) de app feita só de blocos
   const RESERVA = /^(?:This content can't be displayed\.|\[no preview available\])$/;
   // texto dos blocos de um app (Block Kit): cabeçalho, seções e campos, contexto e texto rico
@@ -147,12 +236,15 @@
       : e.type === "user" ? "<@" + e.user_id + ">" : e.type === "channel" ? "<#" + e.channel_id + ">"
       : e.type === "usergroup" ? "<!subteam^" + e.usergroup_id + ">" : e.type === "broadcast" ? "<!" + e.range + ">"
       : e.type === "link" ? "<" + e.url + (e.text ? "|" + e.text : "") + ">" : e.type === "emoji" ? ":" + e.name + ":"
-      : e.type === "rich_text_list" ? (e.elements || []).map((s) => "• " + rico(s)).join("\n")
+      : e.type === "rich_text_list" ? (e.elements || []).map((s, i) => "    ".repeat(e.indent || 0) +
+        (e.style === "ordered" ? (e.offset || 0) + i + 1 + "." : MARCAS[(e.indent || 0) % 3]) + " " + rico(s)).join("\n")
       : (e.elements || []).map(rico).join("");
+    // a seção antes de uma lista já termina em quebra de linha: não vira linha em branco
+    const junta = (ps) => ps.reduce((t, x) => t + (t && !t.endsWith("\n") ? "\n" : "") + x, "");
     const out = [];
     for (const b of Array.isArray(blocos) ? blocos : []) {
       if (!b) continue;
-      if (b.type === "rich_text") out.push((b.elements || []).map(rico).join("\n"));
+      if (b.type === "rich_text") out.push(junta((b.elements || []).map(rico)).trimEnd());
       else if (b.type === "context") out.push((b.elements || []).map((e) => (e && e.text) || "").filter(Boolean).join(" "));
       else out.push(...[b.text, ...(b.fields || [])].map((t) => (t && typeof t.text === "string" && t.text) || ""));
     }
@@ -502,9 +594,7 @@
 
   // Manda uma mensagem sua (só quando você clica em Enviar no Fio).
   async function post(channel, text, threadTs) {
-    const r = await api("chat.postMessage", {
-      channel, text, thread_ts: threadTs || null, unfurl_links: "true",
-    });
+    const r = await comBlocos("chat.postMessage", { channel, thread_ts: threadTs || null, unfurl_links: "true" }, text);
     return r.ok ? { ok: true, ts: r.ts } : { ok: false, error: r.error };
   }
 
@@ -600,7 +690,7 @@
 
   // Mensagens agendadas (o mesmo "Agendar mensagem" do Slack).
   async function agendar(channel, text, postAt, threadTs) {
-    const r = await api("chat.scheduleMessage", { channel, text, post_at: String(Math.round(postAt)), thread_ts: threadTs || null });
+    const r = await comBlocos("chat.scheduleMessage", { channel, post_at: String(Math.round(postAt)), thread_ts: threadTs || null }, text);
     return r.ok ? { ok: true, id: r.scheduled_message_id, post_at: r.post_at } : { ok: false, error: r.error };
   }
   async function agendadas() {
@@ -1429,8 +1519,8 @@
     return { ok: false, error: r.error };
   }
   async function editar(channel, ts, texto) {
-    // blocks vazio: sem ele o Slack mantém os blocos antigos (o texto que os outros veem) e só troca o text
-    const r = await api("chat.update", { channel, ts, text: texto, blocks: "[]" });
+    // sem lista, blocks vazio: sem ele o Slack mantém os blocos antigos (o texto que os outros veem) e só troca o text
+    const r = await comBlocos("chat.update", { channel, ts }, texto, { blocks: "[]" });
     return r.ok ? { ok: true } : { ok: false, error: r.error };
   }
   async function apagar(channel, ts) {
@@ -1462,10 +1552,11 @@
     return r.ok ? { ok: true, url: r.upload_url, id: r.file_id } : { ok: false, error: r.error };
   }
   async function upConcluir(arquivos, channel, threadTs, texto) {
-    const r = await api("files.completeUploadExternal", {
-      files: JSON.stringify(arquivos), channel_id: channel, thread_ts: threadTs || null,
-      initial_comment: texto || null,
-    });
+    const { text, blocks } = comListas(texto);   // com initial_comment, o Slack ignora os blocos
+    const manda = (comentario) => api("files.completeUploadExternal",
+      { files: JSON.stringify(arquivos), channel_id: channel, thread_ts: threadTs || null, ...comentario });
+    let r = await manda(blocks ? { blocks } : { initial_comment: text || null });
+    if (blocks && !r.ok && /invalid_blocks/.test(r.error || "")) r = await manda({ initial_comment: text });
     return r.ok ? { ok: true } : { ok: false, error: r.error };
   }
   const upPartes = {};

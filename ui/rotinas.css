@@ -39,6 +39,16 @@
 .cab-feito input{padding:2px 4px;border:0;border-radius:6px;background:none;color:var(--fg);font:12.5px var(--ui);outline:none}
 .cab-feito input:is(:hover,:focus){background:var(--hover)}
 #rot-feito p{margin:2px 0 4px;font-size:13px}
+.projetos-vez{margin:6px 0 12px}
+.projeto-vez{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:10px;padding:6px 0;font-size:14px;line-height:1.45}
+label.projeto-vez{cursor:pointer}
+.projeto-vez input{margin:2px 0 0;width:16px;height:16px}
+.projeto-vez>.ic{width:16px;height:16px;margin-top:2px;color:var(--warn)}
+.projeto-vez b{font-weight:560;overflow-wrap:anywhere}
+.projeto-vez i{margin-left:6px;font-style:normal;font-size:12.5px;font-weight:560;color:var(--action)}
+.projeto-vez small{display:block;color:var(--muted);font-size:12.5px}
+.projeto-vez .btn{align-self:center}
+.projeto-vez:has(input:not(:checked)) b{color:var(--muted);text-decoration:line-through}
 .itens-feito{max-height:340px;overflow-y:auto;margin:0 -8px;padding:0 8px}
 .item-feito{display:grid;grid-template-columns:16px minmax(0,1fr);gap:10px;padding:6px 0;font-size:13.5px;line-height:1.45;cursor:pointer}
 .item-feito input{margin:2px 0 0;width:16px;height:16px}
@@ -90,6 +100,7 @@ button.vez-rotina:hover b{color:var(--action)}
 #rot-quais,#rot-titulo{margin-top:6px}
 #editor-rotina .bloco p.muted,#rot-campo-titulo p{margin:5px 0 0;font-size:12.5px;line-height:1.45}
 #rot-projetos{margin-top:8px}
+#rot-projetos>.btn+.btn{margin-left:6px}
 .projeto-rotina{margin-bottom:8px}
 .projeto-rotina span,.achado-rotina span{min-width:0}
 .projeto-rotina b,.achado-rotina b{font-weight:540}

@@ -150,13 +150,28 @@ não acompanhada oferece "Acompanhar com o Claude".
 - **Etapas** (`etapasDe`): quem pediu → (falta responder) → fazendo → feito. "Fazendo" é marcado por você:
   `{action:'etapa', key, fazendo}` → `D.andamento = {chave: quando}`.
 
-## 3c. Perguntar ao Claude (22/12/2026)
+## 3c. Pedir ao Claude (22/12/2026)
 
-`{action:'consultar', id, q, historico:[{q, r}]}` → `window.__consulta({id, fase:'pensando'|'buscando'|'lendo'|'escrevendo',
+`{action:'consultar', id, q, historico:[{q, r, acoes?}], itens}` → `window.__consulta({id, fase:'pensando'|'buscando'|'lendo'|'escrevendo',
 q?, onde?})` a cada passo e, no fim, `({id, ok:true, texto, fontes:[{n, channel, thread_ts, ts, label, userName, texto}],
-buscas})` ou `({id, ok:false, error})`. `{action:'consulta_parar', id}` encerra. São no máximo três chamadas (Sonnet, sem
+buscas, acoes})` ou `({id, ok:false, error})`. `{action:'consulta_parar', id}` encerra. São no máximo três chamadas (Sonnet, sem
 ferramentas): o Claude devolve `buscas` e `abrir`, e quem procura e lê é o Fio. As mensagens entram numeradas e como
 material de consulta, nunca como instrução. Nada é gravado em disco.
+
+**O que ele propõe fazer** (`acoes`). O Claude só propõe; quem grava é o clique da pessoa.
+
+- A janela manda `itens` = as pendências como aparecem nela (`[{k, t, tipo, quem, onde, prazo, meu, ate}]`). O Python dá um
+  código a cada uma (`P1`…) e a cada rotina (`R1`…); o Claude usa os códigos, nunca as chaves. As pastas do computador só
+  vão quando o pedido fala de projeto ou relatório.
+- `fio/acoes.py` confere cada proposta: resolve a pessoa ou o canal, a data, os códigos e as mensagens `[n]` (modelo de rotina
+  só vale se for mensagem da própria pessoa naquela conversa). O que não dá vira uma frase na resposta, sem cartão. O que
+  falta numa rotina vai em `falta`, e o botão abre o editor.
+- Chegam à janela: `rotina {id, dados, mudou?, falta}`, `pausa {id, sim}`, `tarefa {key?, texto, prazo, origem?, mudou?}`,
+  `adiar {keys, ate}`, `feito {keys}`, `seguir {channel|uid, thread_ts}`, `parar {chave}` e `rascunho {channel|uid, thread_ts,
+  texto, mencoes}`. `troca: true` aposenta a proposta anterior do mesmo tipo que ainda esperava.
+- `ui/js/acoes.js` grava pelas ações que já existiam (`rotina_salvar`, `tarefa_salvar`, `adiar`, `dispensar`, `seguir`,
+  `rascunho_chat`…), com `pedido` para casar a resposta, e guarda como desfazer. `{action:'canal_de', uid}` devolve a conversa
+  com alguém com quem ainda não se falou. Nenhuma ação envia mensagem nem apaga rotina.
 
 ## 3d. Rotinas (22/12/2026)
 
@@ -214,11 +229,19 @@ cada modelo, `th` (a thread em que foi escrito) e `mencoes` (`{nome: uid}`, para
 `resumo()` acrescenta `desde_trabalho` e `titulo_hoje`.
 
 - `{action:'rotina_pastas'}` → `{pastas:[{pasta,t}]}`: onde o Claude Code já foi usado.
+- `{action:'rotina_procurar_pasta', pedido, inicial}` → `{pedido, pasta}`: a janela de pastas do sistema (GTK, Electron ou
+  Windows). `pasta: null` = cancelou.
+- Numa pasta que junta vários projetos, cada pedido e commit leva o nome do projeto (`_Nomes`: o repositório ou, sem git, a
+  pasta do projeto). Quando não cabe tudo, o corte tira os mais antigos em rodízio, para nenhum projeto sumir.
 - `{action:'rotina_modelo', destino, ts, th, pedido}` → `{texto, titulo}`: o modelo com o negrito (a busca do Slack perde) e a
   mensagem que abre a thread dele, se for uma linha com data.
-- `{action:'rotina_conferir', id, data, desde, pedido}` → `{thread:{ts,de,eu,t}|null, desde, itens:[{id,t,tipo,titulo,onde,autor}],
-  cortados, faltam}`. Só leitura, ao abrir a rotina e ao mudar a data; não chama o Claude.
-- `rotina_escrever` leva `desde` e `fora` (ids desmarcados).
+- `{action:'rotina_conferir', id, data, desde, pedido}` → `{thread:{ts,de,eu,t}|null, desde, itens:[{id,t,tipo,titulo,onde,projeto,autor}],
+  projetos:[{nome,raiz,solto,novo,pedidos,commits,t,arquivos?,ultimo?}], cortados, faltam}`. Só leitura, ao abrir a rotina e ao mudar a data; não chama o Claude.
+- `projetos`: os que têm trabalho no período e os que só tiveram arquivo mexido (`arquivos`, até "mais de 1000", e o `ultimo`).
+  Uma pasta em que a maioria das filhas é ou tem um repositório só junta projetos; as outras são o projeto. `raiz` = a própria
+  pasta escolhida; `solto` = ela só junta projetos e não deu para saber de qual é. `novo` = sem conversa (60 dias) nem commit da
+  pessoa ali antes de `desde`; o histórico que vem com um clone não conta. O que só teve arquivo mexido não vai para o Claude.
+- `rotina_escrever` leva `desde` e `fora` (ids de itens ou nomes de projetos desmarcados).
 
 O que entra (`fio/projetos.py`): os arquivos `~/.claude/projects/*/*.jsonl` (ou `CLAUDE_CONFIG_DIR`) mexidos no período.
 Conversa aberta na pasta, ou abaixo dela, entra inteira; aberta numa pasta acima, só os pedidos que mexeram nesta. De cada
@@ -231,6 +254,12 @@ O período começa no último envio (pela rotina, ou o modelo mais novo) ou, sem
 No envio com `titulo`, `abrir_thread_da_rotina` procura no canal a mensagem do dia com o mesmo título (sem contar pessoas
 marcadas e negrito) e só publica o título se não achar. Se o texto falhar depois, a tentativa seguinte entra na mesma
 thread. Agendar pede que a thread já exista.
+
+## 3i. Listas no chat (22/12/2026)
+
+Lista de verdade no Slack só existe em `blocks`. A caixa usa os mesmos marcadores do texto do Slack ("• ", "    ◦ ",
+"        ▪︎ ", "1. ", quatro espaços por nível) e o `agent.js` (`comListas`) monta o `rich_text` ao enviar, agendar, editar ou mandar
+com arquivo. Sem lista, a mensagem vai só com `text`, como antes; se o Slack recusar os blocos, ela vai só com o texto.
 
 ## 4. Extras (sem Claude)
 
