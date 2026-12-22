@@ -85,6 +85,8 @@ function acaoItem(key, acao, el){
   if(acao==='editar-tarefa'){ abrirEditorTarefa(i); return; }
   if(acao==='escolher'){ escolherItem(key); return; }
   if(acao==='concluir'){ concluirItem(key, it); return; }
+  if(acao==='fazendo'){ marcarFazendo(i); return; }
+  if(acao==='respondido' && i.pedido){ resolver(i.pedido.ok, i.pedido.de+' em '+i.onde, 'Marcado como respondido'); return; }
   if(acao==='abrir'){ if(i.alvo&&i.alvo.channel) abrirChat(i.alvo.channel, {thread:i.alvo.thread, msg:i.alvo.msg}); return; }
   if(acao==='resolver' && i.oks){ resolverVarios(i.oks, tituloItem(it), 'Marcado como entregue'); return; }
   if(acao==='desfazer' && i.oks){ for(const k of i.oks) desfazer(k); return; }
@@ -99,7 +101,10 @@ function resolver(key, titulo, msg, lembrete){
 // a mesma entrega pode ter mais de uma chave (a tarefa do caderno e a promessa que a pessoa escreveu)
 function resolverVarios(keys, titulo, msg){
   D.feitos=D.feitos||{}; const d=D.dia||(D.dia={});
-  for(const key of keys){ send({action:'dispensar',key,titulo}); D.feitos[key]=agora(); (d.resolvidas||(d.resolvidas=[])).push({key,titulo,t:agora()}); }
+  for(const [n,key] of keys.entries()){   // "O que você fechou" mostra a entrega uma vez
+    send({action:'dispensar',key,titulo:n?undefined:titulo}); D.feitos[key]=agora();
+    if(!n) (d.resolvidas||(d.resolvidas=[])).push({key,titulo,t:agora()});
+  }
   toast(msg||'Marcado como resolvido', [{t:'Desfazer', fn:()=>{ for(const key of keys) desfazer(key); }}]); render(D);
 }
 function desfazer(key){
@@ -126,7 +131,7 @@ function passosIniciais(){
 
 // Fechar o dia
 function paraFechar(fila){
-  return fila.filter(i=>i.tipo!=='outros' && (i.prioridade||i.tipo==='precisa'||paraHoje(i.pi.grupo)));
+  return fila.filter(i=>i.tipo!=='outros' && (i.prioridade||pedeResposta(i)||paraHoje(i.pi.grupo)));
 }
 // A seleção só existe nesta tela. Uma cobrança nova exige uma escolha nova,
 // mesmo quando a conversa continua com a mesma chave.

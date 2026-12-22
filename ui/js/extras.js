@@ -412,6 +412,7 @@ function frasePausa(ate){ const hoje=new Date(ate*1000).toDateString()===new Dat
 // ======================================================================
 function acaoExtra(a, t){
   const ds=t.dataset;
+  if(a.startsWith('consulta')){ acaoConsulta(a,t); return; }
   if(a==='buscar-q'){ const q=$('#q').value; limparFiltro(); abrirBusca(q); return; }
   if(a==='buscar-ir'){ const b=$('#bq'); BUSCA.t=0; abrirBusca(b?b.value:BUSCA.q); return; }
   if(a==='buscar-mais'){ buscarMais(); return; }

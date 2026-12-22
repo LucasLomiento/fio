@@ -400,6 +400,23 @@ def rodar() -> int:
         ok("abrir no Slack: vai para o Slack de mentira, com o link da conversa",
            any(a and a[-1].startswith("slack://channel?") and "id=C0GERAL" in a[-1] for a in abriu), str(abriu))
 
+    # 13) pergunta sobre o Slack inteiro: o Claude pede a busca, o Fio procura e lê a thread, e a resposta traz a fonte
+    avisos, emit = [], b.emit
+    b.emit = lambda nome, dados: avisos.append(dados) if nome == "__consulta" else None
+    try:
+        antes, mandadas = len(chamadas()), len(enviadas())
+        b.consultar("p1", "Quem cuida do onboarding?", [])
+    finally:
+        b.emit = emit
+    fim, novas = avisos[-1] if avisos else {}, chamadas()[antes:]
+    ok("pergunta: procura no Slack e responde com a fonte", bool(fim.get("ok")) and "[1]" in fim.get("texto", "")
+       and "onboarding" in (fim.get("fontes") or [{}])[0].get("texto", "").lower() and fim["fontes"][0].get("channel"), str(fim)[:300])
+    ok("pergunta: diz o que está fazendo", [a.get("fase") for a in avisos if a.get("fase") in ("buscando", "lendo")][:1] == ["buscando"]
+       and "lendo" in [a.get("fase") for a in avisos], str(avisos)[:300])
+    ok("pergunta: três chamadas no máximo, com o Sonnet, e nada mandado no Slack",
+       1 < len([c for c in novas if c["tipo"] == "consulta"]) <= 3 and all(c["modelo"] == "sonnet" for c in novas if c["tipo"] == "consulta")
+       and len(enviadas()) == mandadas, str(novas))
+
     print(f"\n{len(falhas)} falha(s)" if falhas else "\ntudo certo")
     return 1 if falhas else 0
 

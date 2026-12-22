@@ -39,8 +39,11 @@ uma mensagem. Na régua, +1 significa amanhã e −1 significa ontem na outra ci
 ### Ver o que depende de você
 
 O número ao lado de **Pendências** conta o que está com você. O filtro **Tudo**
-inclui também o que você aguarda de outras pessoas. Agrupe por *Prazo* ou
-*Conversa* e filtre por palavras do pedido, da pessoa ou da conversa, com ou sem
+inclui também o que você aguarda de outras pessoas. A tela abre com um quadro por
+conversa ou thread: as suas tarefas dela ficam juntas, cada uma com as etapas (quem
+pediu, falta responder, fazendo, feito). Clique em *Fazendo* para marcar que
+começou. O que está com outras pessoas aparece apagado, sem contar para você. Prefere
+a lista por data? Troque *Conversa* por *Prazo*. Filtre por palavras do pedido, da pessoa ou da conversa, com ou sem
 acentos. Clique no título para ver a origem, o histórico e as ações disponíveis.
 Em janelas estreitas ou com o painel fechado, os detalhes aparecem na própria lista.
 
@@ -62,8 +65,12 @@ Use **Nova tarefa** na lateral para anotar algo, mesmo sem Slack. O próximo
 passo, a data e a hora são opcionais. Sem hora, o prazo vale até o fim do dia
 no relógio do computador. Use **Criar tarefa** em uma mensagem ou pedido para
 guardar o trecho de origem. Repetir o clique abre a tarefa existente. As notas
-ficam neste computador. Criar ou concluir a tarefa deixa o pedido de resposta
-separado, sem enviar mensagens nem chamar o Claude.
+ficam neste computador. Criar ou concluir a tarefa não envia mensagens nem chama
+o Claude.
+
+Um pedido e a tarefa que saiu dele são uma pendência só, com a etapa *Falta
+responder*. Concluir encerra os dois. *Já respondi* tira só o aviso de resposta e
+mantém a tarefa.
 
 ### Escolher quando retomar
 
@@ -90,7 +97,9 @@ pedidos, abrir a conversa de origem ou mandar uma mensagem direta.
 Use o **+** de **Acompanhadas** para escolher as conversas que o Claude pode
 ler. Abaixo, em **Slack**, abra *Favoritas*, *Diretas* ou *Canais e projetos*.
 Você pode conversar pelo Fio sem acompanhar o canal. Tarefas pessoais vinculadas
-a mensagens continuam acessíveis no painel da conversa.
+a mensagens continuam acessíveis no painel da conversa. Clique em **Acompanhadas**
+para recolher a lista. Com mais de cinco conversas ela rola no próprio espaço, e as
+que pedem algo de você ficam em cima.
 
 - Ao abrir uma conversa, você chega à primeira mensagem não lida carregada.
   Role para cima para buscar o histórico sem perder a posição. O aviso de novas
@@ -203,6 +212,11 @@ entre outras pessoas e as tarefas pessoais que elas criaram no Fio ficam de fora
   mostra também pendências, tarefas concluídas, adiados, rascunhos e envios
   agendados. A busca local funciona sem conexão e aceita palavras sem acento.
   Só o clique em *Buscar no Slack* consulta o histórico de mensagens.
+- **Perguntar ao Claude** (no meio da barra de baixo, em qualquer tela): pergunte
+  qualquer coisa sobre o seu Slack. O Claude diz o que procurar, o Fio faz a busca
+  nas mensagens que você pode ver e a resposta traz links para as mensagens de onde
+  saiu. Dá para fechar a janela da pergunta enquanto ele procura. As perguntas e
+  respostas não são gravadas: somem ao fechar o Fio.
 - **Enviar mais tarde** (o mesmo "agendar mensagem" do Slack; só texto).
 - **Respostas prontas**: guarde um texto e use com um clique.
 - **Lembrar se ninguém responder**: numa mensagem sua, escolha quando; se
@@ -466,6 +480,7 @@ Mudou o arquivo, reabra o Fio e o Slack aberto recebe o agente novo.
 | `fio/pendencias.py` | quem espera você, promessas e prazos no texto, esperando dos outros (sem Claude) |
 | `fio/claude.py` | `claude -p` com JSON Schema (caderno, resposta, resumos) |
 | `fio/caderno.py` | o caderno de cada conversa: aplica o que o Claude devolve, tarefas com número |
+| `fio/consulta.py` | "Perguntar ao Claude": as buscas que ele pede, a leitura das threads e as fontes da resposta |
 | `fio/extras.py` | busca, enviar mais tarde, respostas prontas, "lembrar se ninguém responder" |
 | `docs/caderno-ritmo-lider.md` | o contrato entre a ponte e a janela (ritmo, caderno, modo líder, extras) |
 | `fio/calendario.py` | reuniões de hoje (cache do Thunderbird; marca as da equipe no modo líder) |
@@ -486,11 +501,12 @@ Mudou o arquivo, reabra o Fio e o Slack aberto recebe o agente novo.
 | `ui/js/inicio.js` | linha do dia, lista, conflitos de horário, tempo livre e sugestão local |
 | `ui/js/horarios.js` | limites do dia, segundo fuso e preferências de exibição |
 | `ui/js/pessoais.js` | editor, foco diário e vínculo com a mensagem |
-| `ui/js/agora.js` | fila unificada, filtros, detalhes, conclusão e histórico |
+| `ui/js/agora.js` | fila unificada, quadros por conversa com as etapas, filtros, detalhes, conclusão e histórico |
 | `ui/js/adiados.js` | escolha de data, retorno, avisos de prazo e adiamento em lote |
 | `ui/js/telas.js` | navegação, fechar o dia, seu jeito, ajustes, boas-vindas |
 | `ui/js/painel.js` | painel da direita (thread, Claude, detalhes, hoje) e a paleta |
 | `ui/js/equipe.js` | Pessoas, pendências por contato e modo líder |
+| `ui/js/consulta.js` | "Perguntar ao Claude": o botão da barra, o diálogo e a resposta com as fontes |
 | `ui/js/extras.js` | busca nas mensagens, enviar mais tarde, respostas prontas, "lembrar se ninguém responder" |
 | `ui/js/eventos.js` | cliques, digitação, arrastar e soltar, respostas do app |
 | `slack/manifest.json.ref` | o caminho "app no workspace" — **não usado** (pedia aprovação do admin) |

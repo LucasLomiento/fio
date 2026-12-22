@@ -138,6 +138,26 @@ resposta e a tarefa do caderno "para" ela). "Entregue" marca todas as chaves jun
 marca sozinho (com a mensagem que prova) nas conversas que acompanha, e uma frente de conversa
 não acompanhada oferece "Acompanhar com o Claude".
 
+## 3b. Pendências: um pedido, um quadro por conversa (22/12/2026)
+
+- **Um pedido, uma pendência** (`juntarPedidos`, ui/js/agora.js): o pedido de resposta (`precisa`) e a
+  tarefa que saíram da mesma mensagem viram um item só: fica a tarefa, com `i.pedido` = o pedido. Junta pela
+  mensagem de origem (`analise.pergunta_ts`, do campo `pergunta_msg` do Claude) ou, nas leituras antigas, pelo
+  texto parecido dentro da mesma conversa. Várias menções sem resposta só juntam se cada uma virou tarefa.
+  Concluir e adiar valem para as duas chaves; "Já respondi" tira só o pedido.
+- **Quadros** (`quadrosFila`, `UI.quadros`): um por thread ou conversa, na ordem da pendência mais urgente, em até
+  três colunas. "Por prazo" continua como alternativa. O que está com outras pessoas aparece apagado, sem contar.
+- **Etapas** (`etapasDe`): quem pediu → (falta responder) → fazendo → feito. "Fazendo" é marcado por você:
+  `{action:'etapa', key, fazendo}` → `D.andamento = {chave: quando}`.
+
+## 3c. Perguntar ao Claude (22/12/2026)
+
+`{action:'consultar', id, q, historico:[{q, r}]}` → `window.__consulta({id, fase:'pensando'|'buscando'|'lendo'|'escrevendo',
+q?, onde?})` a cada passo e, no fim, `({id, ok:true, texto, fontes:[{n, channel, thread_ts, ts, label, userName, texto}],
+buscas})` ou `({id, ok:false, error})`. `{action:'consulta_parar', id}` encerra. São no máximo três chamadas (Sonnet, sem
+ferramentas): o Claude devolve `buscas` e `abrir`, e quem procura e lê é o Fio. As mensagens entram numeradas e como
+material de consulta, nunca como instrução. Nada é gravado em disco.
+
 ## 4. Extras (sem Claude)
 
 - **Buscar no Slack**: `{action:'buscar', q, pagina}` → `window.__busca({q, pagina, ok,

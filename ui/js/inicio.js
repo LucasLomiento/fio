@@ -124,8 +124,8 @@ function focoDia(d){
   const prioridades=d.prioridades.filter(i=>i!==sugerida);
   const vencidas=outras.filter(i=>i.pi.cls==='late');
   const hoje=outras.filter(i=>i.pi.cls==='today');
-  const respostas=outras.filter(i=>i.tipo==='precisa' && !i.pi.cls);
-  const depois=outras.filter(i=>i.tipo!=='precisa' && !i.pi.cls);
+  const respostas=outras.filter(i=>pedeResposta(i) && !i.pi.cls);
+  const depois=outras.filter(i=>!pedeResposta(i) && !i.pi.cls);
   const secao=(titulo,lista,filtro='agora')=>lista.length?`<section>
     <div class="rotulo-fio">${titulo} <span>${lista.length}</span></div>
     ${lista.slice(0,4).map(i=>linkFila(i,titulo)).join('')}

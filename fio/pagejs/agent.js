@@ -539,8 +539,9 @@
   }
 
   // Busca nas mensagens de todo o Slack (o mesmo que a busca do app; só o que você pode ver).
-  async function buscar(q, pagina) {
-    const r = await api("search.messages", { query: q, count: 30, page: pagina || 1, sort: "timestamp", sort_dir: "desc" });
+  // relevantes: as que mais combinam primeiro (a pergunta ao Claude); senão, da mais nova para a mais antiga.
+  async function buscar(q, pagina, relevantes) {
+    const r = await api("search.messages", { query: q, count: 30, page: pagina || 1, sort: relevantes ? "score" : "timestamp", sort_dir: "desc" });
     if (!r.ok) return { ok: false, error: r.error };
     const ms = (r.messages && r.messages.matches) || [];
     const out = [];

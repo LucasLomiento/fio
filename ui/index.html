@@ -105,6 +105,19 @@
   </div>
 </dialog>
 
+<dialog class="editor-fio" id="consulta" aria-labelledby="titulo-consulta">
+  <div class="cab-editor"><h2 id="titulo-consulta">Perguntar ao Claude</h2>
+    <div class="row"><button class="btn sm ghost" id="consulta-nova" data-x="consulta-nova" hidden>Nova conversa</button>
+      <button class="tbtn icon" id="consulta-fechar" data-x="consulta-fechar" aria-label="Fechar"></button></div></div>
+  <div class="corpo-editor" id="consulta-corpo"></div>
+  <div class="rodape-editor">
+    <div class="caixa-consulta"><textarea id="consulta-q" rows="1" maxlength="2000" autofocus
+      placeholder="Pergunte qualquer coisa sobre o seu Slack" aria-label="Sua pergunta"></textarea>
+      <button class="btn primary" id="consulta-enviar" data-x="consulta-enviar"></button></div>
+    <p class="muted">As mensagens encontradas vão para o Claude ler. Nada é enviado a ninguém no Slack.</p>
+  </div>
+</dialog>
+
 <dialog class="editor-fio" id="editor-tarefa" aria-labelledby="titulo-editor">
   <div class="cab-editor"><h2 id="titulo-editor">Nova tarefa</h2>
     <button class="tbtn icon" id="fechar-editor" aria-label="Fechar"></button></div>
@@ -154,6 +167,7 @@
 <script src="js/painel.js"></script>
 <script src="js/equipe.js"></script>
 <script src="js/extras.js"></script>
+<script src="js/consulta.js"></script>
 <script src="js/eventos.js"></script>
 </body>
 </html>

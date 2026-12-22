@@ -20,7 +20,7 @@ const UI = {
   comp: {},                                        // caixas de escrever: 'main' | 'thread' -> estado
   itemAgora:null, expandido:null, buscaFila:'', buscaPessoas:'',
   agendaLista:localStorage.getItem('fio.agendaLista')!=='0',
-  porConversa:localStorage.getItem('fio.porConversa')==='1',
+  quadros:localStorage.getItem('fio.quadros')!=='0',   // Pendências: um quadro por conversa, ou a lista por prazo
   focoVisto: Number(localStorage.getItem('fio.foco') || 0),
   passosEscondidos: localStorage.getItem('fio.passos') === '0',
   hist: [],                                        // de onde você veio: [{sel, thread}] (o botão Voltar)

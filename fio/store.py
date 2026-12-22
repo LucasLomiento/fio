@@ -13,7 +13,7 @@ import threading
 import time
 from typing import Any
 
-from . import pendencias, pessoais, sistema
+from . import caderno, pendencias, pessoais, sistema
 
 DATA_DIR = sistema.pasta_dados()
 STATE_FILE = os.path.join(DATA_DIR, "state.json")
@@ -40,6 +40,7 @@ _VAZIO = {
     "pendencias": {},
     "pend_cache": {},  # o que a varredura já leu (não vai para a janela)
     "adiados": {},     # chave -> {ate, titulo, n, ts}  (ts da mensagem adiada)
+    "andamento": {},   # chave -> quando você marcou "Fazendo" (a etapa do meio nos quadros)
     "avisados": {},    # chave -> quando avisei (lembrete de promessa, volta de adiado)
     "dia": {},         # {data, respondidas:[{titulo,t}]}  (para "Fechar o dia")
     "rascunhos": {},   # conversa, thread ou pendência -> texto, autor, revisão e hora de edição
@@ -141,6 +142,9 @@ def _interpretar(texto: str) -> dict:
         for campo in ("mensagens", "chat", "pendentes"):
             if not isinstance(c.get(campo), list):
                 c[campo] = []
+        a = c.get("analise")
+        if isinstance(a, dict) and a.get("pergunta"):   # lida antes de o número interno da mensagem sair do texto
+            a["pergunta"] = caderno.sem_numero(a["pergunta"])
         c.setdefault("rascunho", None)
         c.setdefault("lido_ts", 0)
     return d
@@ -464,7 +468,7 @@ class Store:
             elif acao == "tarefa_excluir":
                 if not isinstance(chave, str) or chave not in tarefas:
                     raise ValueError("Tarefa não encontrada.")
-                for campo in ("pessoais", "adiados", "feitos"):
+                for campo in ("pessoais", "adiados", "feitos", "andamento"):
                     mudancas[campo] = {k: v for k, v in d[campo].items() if k != chave}
                 dia = {**dia, "resolvidas": [r for r in dia.get("resolvidas", []) if r.get("key") != chave]}
             elif acao != "priorizar" or not isinstance(chave, str) or not 0 < len(chave) <= 256:
@@ -486,6 +490,16 @@ class Store:
         except OSError:
             self.data.update(antes)
             raise
+
+    def etapa(self, chave: str, fazendo: bool):
+        """Marca que você começou uma tarefa (ou volta para "a fazer"). Quem marca é você, nunca o Claude."""
+        if not isinstance(chave, str) or not 0 < len(chave) <= 256:
+            raise ValueError("Escolha uma pendência.")
+        with self._lock:
+            andamento = {k: v for k, v in self.data["andamento"].items() if k != chave}
+            if fazendo:
+                andamento[chave] = time.time()
+            self._gravar({"andamento": andamento})
 
     def dispensar(self, chave: str, desfazer: bool = False, titulo: str | None = None,
                   lembrete: dict | None = None):
@@ -541,10 +555,16 @@ class Store:
                 return chave in d["pessoais"]
             return True
 
+        def segue(chave: str, quando) -> bool:   # "Fazendo" de algo já concluído ou esquecido há dois meses
+            return fica(chave, quando) and quando > time.time() - 60 * 86400 and not (
+                chave in d["feitos"] and d["feitos"][chave] < time.time() - 86400)
+
         feitos = {k: v for k, v in d["feitos"].items() if fica(k, v)}
-        if len(feitos) == len(d["feitos"]):
+        andamento = {k: v for k, v in d["andamento"].items() if isinstance(v, (int, float)) and segue(k, v)}
+        if len(feitos) == len(d["feitos"]) and len(andamento) == len(d["andamento"]):
             return False
-        d["feitos"] = feitos   # dicionário novo, como em dispensar (a janela pode estar lendo o antigo)
+        # dicionários novos, como em dispensar (a janela pode estar lendo os antigos)
+        d["feitos"], d["andamento"] = feitos, andamento
         return True
 
     def evento(self, texto: str, chave: str | None = None):

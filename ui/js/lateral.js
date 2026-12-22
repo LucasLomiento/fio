@@ -171,7 +171,8 @@ function buscarNoFio(fila){
     ${resultados.length>6?`<button class="btn ghost sm" data-act="mais-busca" aria-expanded="${!!UI.maisBusca}">${UI.maisBusca?'Mostrar menos':'Ver todos os resultados'}</button>`:''}`:'';
   const slack=D.slack_ok?`<button class="conv busca" data-x="buscar-q" title="Buscar nas mensagens do Slack"><span class="ci">${ICON.search}</span><span class="nm">Buscar no Slack · <b>${esc($('#q').value.trim())}</b></span></button>`:
     '<div class="side-empty">Slack desconectado. A busca local continua disponível.</div>';
-  return {html:local+slack,quantidade:resultados.length};
+  const claude=q.length>=2?`<button class="conv busca" data-x="consulta-q" title="O Claude procura no Slack e responde"><span class="ci">${ICON.spark}</span><span class="nm">Perguntar ao Claude · <b>${esc($('#q').value.trim())}</b></span></button>`:'';
+  return {html:local+slack+claude,quantidade:resultados.length};
 }
 function irAoResultado(tipo,key){
   const q=UI.q;
@@ -204,23 +205,28 @@ function itemConversa(r, pend){
   const arr = r.tipo==='dm' && liderOn() ? attrPessoa(uidDaDM(r), nomeCurto(r), r.avatar) : '';
   return `<button class="conv${sel}${r.unread?' unread':''}" data-abrir="${esc(r.id)}"${sel?' aria-current="true"':''} title="${esc(r.label)}" ${arr}>${iconeConversa(r)}<span class="nm">${esc(nomeCurto(r))}</span>${marcas}${fim}</button>`;
 }
-function itemSeguida(c, fila){
-  const {channel:ch,thread:th}=alvoSeg(c);
-  const sel=UI.sel==='c:'+ch && (UI.thread?.ts||null)===th;
+function estadoSeguida(c, fila){
   const a=c.analise, oc=D.ocupado?.[c.k];
   const itens=fila.filter(i=>i.c?.k===c.k);
-  const pedido=itens.find(i=>i.tipo==='precisa'), prazo=itens.find(i=>i.tipo!=='outros'&&i.pi.cls);
+  const pedido=itens.find(pedeResposta), prazo=itens.find(i=>i.tipo!=='outros'&&i.pi.cls);
   let cor='', estado;
   if(oc) estado={lendo:'O Claude está lendo…',escrevendo:'Escrevendo…',pensando:'Pensando…',enviando:'Enviando…'}[oc]||oc;
   else if(parou(c)){ estado='O Claude não conseguiu ler'; cor='err'; }
   else if(prazo?.pi.cls==='late'){ estado='Atrasada · '+prazo.texto; cor='err'; }
-  else if(pedido){ estado='Responder · '+pedido.texto; cor='warn'; }
+  else if(pedido){ estado='Responder · '+(pedido.pedido||pedido).texto; cor='warn'; }
   else if(prazo){ estado=cap(prazo.rotulo)+' · '+prazo.texto; cor='warn'; }
   else if(c.analise_pendente||c.ritmo?.n) estado='Novas mensagens para ler';
   else if(!a) estado='Aguardando o Claude';
   else { estado='Em dia'+(a.resumo?' · '+a.resumo:''); cor='ok'; }
-  const titulo=label(c.name)+(th?' › '+(a?.titulo||c.titulo||'thread'):'');
-  return `<button class="conv seg${sel?' sel':''}" data-seguida="${esc(c.k)}"${sel?' aria-current="true"':''} ${attrAlvo({channel:ch,thread:th})} title="${esc(titulo+' · '+estado)}">
+  return {cor,estado};
+}
+// Na thread, o assunto vem primeiro: três threads do mesmo canal, cortadas, ficavam com o mesmo nome.
+function itemSeguida(c, {cor,estado}){
+  const {channel:ch,thread:th}=alvoSeg(c), canal=label(c.name), assunto=th && (c.analise?.titulo||c.titulo);
+  const sel=UI.sel==='c:'+ch && (UI.thread?.ts||null)===th;
+  const titulo=assunto||(th?'Thread em '+canal:canal);
+  return `<button class="conv seg${sel?' sel':''}" data-seguida="${esc(c.k)}"${sel?' aria-current="true"':''} ${attrAlvo({channel:ch,thread:th})}
+    title="${esc([assunto?canal+' › '+assunto:titulo,estado].join(' · '))}">
     <span class="dot ${cor}"></span><span class="tx"><span class="t1">${esc(titulo)}</span><span class="t2">${esc(estado)}</span></span></button>`;
 }
 function secao(id,titulo,conversas,corpo,padrao=true){
@@ -230,14 +236,35 @@ function secao(id,titulo,conversas,corpo,padrao=true){
     <span class="n${novas?' warn':''}">${novas?novas+(novas===1?' nova':' novas'):conversas.length}</span></button>
     <div class="sec-corpo" ${fechada?'inert':''}><div>${corpo}</div></div>`;
 }
+// As conversas acompanhadas: recolhe pelo título e, passando de cinco, rola dentro do próprio espaço
+// (senão uma lista longa empurra as conversas do Slack para longe). As que pedem algo de você vêm primeiro.
+function secaoSeguidas(segs, fila){
+  const itens=segs.map(c=>({c,...estadoSeguida(c,fila)})), pede=i=>['warn','err'].includes(i.cor);
+  const pedem=itens.filter(pede), fechada=!UI.q && !!UI.fechadas.acompanhadas;
+  const conta=fechada && pedem.length?`<span class="n warn">${pedem.length} ${pedem.length===1?'pendente':'pendentes'}</span>`:
+    itens.length?`<span class="n">${itens.length}</span>`:'';
+  return `<div class="rotulo-fio seg-titulo"><button class="recolher${fechada?' fechada':''}" data-sec="acompanhadas" aria-expanded="${!fechada}"
+      title="${fechada?'Mostrar':'Recolher'} as conversas acompanhadas">Acompanhadas${ICON.chev}</button>${conta}
+      <button class="tbtn icon" id="btn-follow" data-act="pal" title="Acompanhar uma conversa com o Claude" aria-label="Acompanhar uma conversa com o Claude">${ICON.plus}</button></div>
+    <div class="sec-corpo${UI.q?'':' rola'}" id="seguidas" ${fechada?'inert':''}>${[...pedem,...itens.filter(i=>!pede(i))].map(i=>itemSeguida(i.c,i)).join('')||
+      '<div class="side-empty">Use o + para acompanhar uma conversa e ver as tarefas dela.</div>'}</div>`;
+}
+// some aos poucos na borda em que ainda há conversas para rolar
+function bordaSeguidas(){
+  const el=$('#seguidas'); if(!el) return;
+  el.classList.toggle('acima',el.scrollTop>4);
+  el.classList.toggle('abaixo',el.scrollHeight-el.clientHeight-el.scrollTop>4);
+}
+$('#list').addEventListener('scroll',e=>{ if(e.target.id==='seguidas') bordaSeguidas(); },true);
 function alternarSecao(el){
   const fechada=el.getAttribute('aria-expanded')==='true';
   UI.fechadas[el.dataset.sec]=fechada;
   localStorage.setItem('fio.fechadas',JSON.stringify(UI.fechadas));
   el.classList.toggle('fechada',fechada);
   el.setAttribute('aria-expanded',String(!fechada));
-  el.nextElementSibling.inert=fechada;
+  (el.closest('.seg-titulo')||el).nextElementSibling.inert=fechada;
   $('#list')._html=null;
+  if(el.dataset.sec==='acompanhadas') renderSide();   // o total do título muda junto
 }
 function lista(id,itens,lim){
   if(UI.q || UI.todas[id] || itens.length<=lim) return itens.join('');
@@ -258,7 +285,7 @@ function navegacao(fila){
 }
 function secoesSlack(fila){
   const rec=D.recentes||[], porId=new Map(rec.map(r=>[r.id,r]));
-  const pend=new Set(fila.filter(i=>i.tipo==='precisa').map(i=>i.alvo.channel));
+  const pend=new Set(fila.filter(pedeResposta).map(i=>i.alvo.channel));
   const linhas=(id,rs)=>lista(id,rs.map(r=>itemConversa(r,pend.has(r.id))),14);
   const filtrar=rs=>rs.filter(r=>r && casa(r.label));
   const novas=r=>!!(r.unread||r.mentions);
@@ -299,13 +326,18 @@ function renderSide(){
   let h=busca?busca.html:navegacao(fila);
   const segs=seguidas().sort((a,b)=>ultimaAtividade(b)-ultimaAtividade(a));
   const visiveis=segs.filter(c=>casa([c.name,c.titulo,c.analise?.titulo].join(' ')));
-  if(visiveis.length||!UI.q) h+=`<div class="rotulo-fio seg-titulo">Acompanhadas<button class="tbtn icon" id="btn-follow" data-act="pal" title="Acompanhar uma conversa com o Claude" aria-label="Acompanhar uma conversa com o Claude">${ICON.plus}</button></div>
-    ${visiveis.map(c=>itemSeguida(c,fila)).join('')||'<div class="side-empty">Use o + para acompanhar uma conversa e ver as tarefas dela.</div>'}`;
+  if(visiveis.length||!UI.q) h+=secaoSeguidas(visiveis,fila);
   const slack=secoesSlack(fila);
   h+=slack;
   if(busca && !slack && !visiveis.length && !busca.quantidade)
     h+=`<div class="side-empty">${UI.q.length<2?'Digite mais uma letra para incluir as tarefas e os rascunhos.':'Nenhum resultado no Fio.'}</div>`;
-  if(L._html!==h){ L.innerHTML=h; L._html=h; L.scrollTop=L._busca===UI.q?st:0; L._busca=UI.q; }
+  if(L._html!==h){
+    const foco=L.contains(document.activeElement) && document.activeElement.matches('.recolher'), dentro=$('#seguidas')?.scrollTop||0;
+    L.innerHTML=h; L._html=h; L.scrollTop=L._busca===UI.q?st:0; L._busca=UI.q;
+    if($('#seguidas')) $('#seguidas').scrollTop=dentro;
+    if(foco) $('.recolher',L)?.focus({preventScroll:true});
+    bordaSeguidas();
+  }
   // Compara o timestamp da mensagem, nunca a hora da sincronização.
   for(const c of segs){
     const m=c.mensagens?.at(-1), ts=Number(m?.ts||0), anterior=ultimasSeguidas.get(c.k);
@@ -328,8 +360,9 @@ function renderStatus(){
   const semResposta=slackSemResposta();
   const apr=(D.ocupado||{}).__estilo;
   // a barra repinta a cada leitura e a cada 30 s: o link ou botão dela com o foco continua com ele
-  const S=$('#status'), a=document.activeElement, foco=S.contains(a) && a.matches('[data-act],[data-sel]') ? a.outerHTML : null;
-  S.innerHTML=`<b>Atividade</b><span class="ev">${apr?`<span>Aprendendo o seu jeito de escrever: ${esc(apr)}…</span>`:ev?`<span>${esc(ev.texto)}</span> · ${rel(ev.t)}`:'Nenhuma atividade recente'}</span>
+  const S=$('#status'), a=document.activeElement, foco=S.contains(a) && a.matches('[data-act],[data-sel],[data-x]') ? a : null;
+  const h=`<b>Atividade</b><span class="ev">${apr?`<span>Aprendendo o seu jeito de escrever: ${esc(apr)}…</span>`:ev?`<span>${esc(ev.texto)}</span> · ${rel(ev.t)}`:'Nenhuma atividade recente'}</span>
+    ${botaoConsulta()}
     <span class="r">${avisoAtualizacao(D.atualizacao)}
     ${semResposta?`<span title="O Fio não está conseguindo ler o Slack. Confira a internet ou a VPN."><span class="dot warn"></span>Slack sem resposta desde ${D.ultimo_ciclo>agora()-86400?hhmm(D.ultimo_ciclo):rel(D.ultimo_ciclo)}</span>`
       :D.slack_ok?`<span title="O Slack está conectado ao Fio"><span class="dot ok"></span>${ult?'Slack lido '+haQuanto(D.ultimo_ciclo):'Slack conectado'}</span>`
@@ -339,5 +372,7 @@ function renderStatus(){
       :pausaClaude()?`<span class="warn" title="O Claude recusou por limite do plano. Até lá, “Ler agora” ainda tenta.">Claude no limite do plano até ${hhmm(pausaClaude().ate)}</span>`
       :cfg().claude_auto===false?`<span title="O Claude só lê as conversas quando você clica em “Ler agora”. Mude em Ajustes.">Leitura manual</span>`
       :`<span title="O Claude lê sozinho as novidades das conversas que você acompanha (Haiku; Sonnet ao escrever). Mude em Ajustes.">Leitura automática</span>`}</span>`;
-  if(foco) $$('[data-act],[data-sel]',S).find(x=>x.outerHTML===foco)?.focus({preventScroll:true});
+  if(S._html===h) return;   // sem mudança, o clique que está no meio do caminho não perde o botão
+  S.innerHTML=S._html=h;
+  if(foco) (foco.dataset.x?$(`[data-x="${foco.dataset.x}"]`,S):$$('[data-act],[data-sel]',S).find(x=>x.outerHTML===foco.outerHTML))?.focus({preventScroll:true});
 }

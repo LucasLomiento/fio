@@ -214,6 +214,22 @@ def numerar(contexto: list[dict], novas: list[dict]) -> tuple[str, str, dict]:
     return "\n".join(partes[0]), "\n".join(partes[1]), mapa
 
 
+_NUMERADO = re.compile(r"\s*\((?:[^()]*[,;]\s*|(?:mensagem|msg\.?)\s*)?#(\d{1,3})(?:\s*[,;][^()]*)?\)")
+
+
+def sem_numero(texto, n: Optional[int] = None):
+    """Tira do texto a observação com o número interno da mensagem: "Pode criar? (pedido da Ana, #7, sem resposta)".
+    "(PR #7)" e "(#7, #12)" ficam: só sai o que fala do pedido ou cita a mensagem n."""
+    if not isinstance(texto, str):
+        return texto
+
+    def troca(m):
+        nosso = re.search(r"pedid|respo|mensage|\bmsg\b", m.group(0), re.I) or m.group(0).strip() == f"(#{n})"
+        return "" if nosso else m.group(0)
+
+    return _NUMERADO.sub(troca, texto).strip()
+
+
 def resolver_dono(nome: str, nomes: dict, me_id: Optional[str], me_nome: str) -> tuple[str, Optional[str]]:
     """'eu' / 'Bia' / 'Bia Nunes' -> (nome para mostrar, id do Slack ou None)."""
     n = (nome or "").strip().lstrip("@").strip()

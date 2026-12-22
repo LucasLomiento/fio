@@ -21,6 +21,7 @@ import datetime as dt
 from . import caderno, calendario, claude, pendencias, sistema
 from .cdp import CDP, CDPError
 from .chat import ChatMixin
+from .consulta import ConsultaMixin
 from .extras import ExtrasMixin
 from .store import Store
 
@@ -131,7 +132,7 @@ def _log(onde: str, e: BaseException):
         pass
 
 
-class Bridge(ChatMixin, ExtrasMixin):
+class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin):
     def __init__(self, store: Store, on_change: Optional[Callable[[], None]] = None):
         self.store = store
         self.on_change = on_change or (lambda: None)
@@ -654,7 +655,7 @@ class Bridge(ChatMixin, ExtrasMixin):
             return
         a = c.get("analise") or {}
         base = {x: a.get(x) for x in ("titulo", "resumo", "me_envolve", "pendente_resposta", "pergunta",
-                                      "prioridade", "permalink", "ultima_msg", "ultima_de")}
+                                      "pergunta_ts", "prioridade", "permalink", "ultima_msg", "ultima_de")}
         c["analise"] = caderno.visao(c["caderno"], k, self._me.get("userId"), base)
 
     def _coletar(self, k: str) -> int:
@@ -954,6 +955,9 @@ class Bridge(ChatMixin, ExtrasMixin):
             c["caderno"] = cad
             base = {x: delta.get(x) for x in ("titulo", "resumo", "me_envolve", "pendente_resposta", "pergunta",
                                               "prioridade")}
+            n = delta.get("pergunta_msg")   # de onde saiu o pedido: junta com a tarefa da mesma mensagem
+            base["pergunta"] = caderno.sem_numero(base["pergunta"], n)
+            base["pergunta_ts"] = (mapa.get(n) or {}).get("ts") if base["pergunta"] else None
             ultima = novas[-1]
             base.update({"permalink": ultima.get("permalink"), "ultima_msg": (ultima.get("text") or "")[:160],
                          "ultima_de": ultima.get("userName")})

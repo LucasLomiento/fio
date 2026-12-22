@@ -1,9 +1,12 @@
 "use strict";
-// Um item corresponde a uma ação. Responder e entregar podem vir da mesma mensagem
-// e têm chaves independentes: responder não dá baixa na entrega.
+// Um item corresponde a uma ação. O pedido de resposta e a tarefa que saíram da mesma mensagem
+// são uma pendência só (ver juntarPedidos): responder não dá baixa na entrega, mas concluir encerra os dois.
 const FILTROS = {agora:'Tudo', precisa:'Responder', tarefas:'Tarefas', prometeu:'Prometi', outros:'Aguardando'};
 const TIPOS = {precisa:'Pedido de resposta', tarefas:'Tarefa', prometeu:'Compromisso', outros:'Aguardando retorno'};
 function naFila(sel){ return !!sel && sel.startsWith('lista:') && Object.hasOwn(FILTROS,sel.slice(6)); }
+// a tarefa que ainda espera a sua resposta aparece nos dois filtros e conta uma vez no total
+function pedeResposta(i){ return i.tipo==='precisa' || !!i.pedido; }
+function noFiltro(i,filtro){ return filtro==='agora' || i.tipo===filtro || (filtro==='precisa' && pedeResposta(i)); }
 function forma(tipo){
   const icone={precisa:ICON.thread,tarefas:ICON.listaAberta,prometeu:ICON.diamond,outros:ICON.hourglass}[tipo];
   return `<span class="forma ${tipo}" role="img" title="${TIPOS[tipo]}" aria-label="${TIPOS[tipo]}">${icone}</span>`;
@@ -45,7 +48,8 @@ function itemFila(tipo, i){
     const contexto=[i.x.tipo==='dm'?'Mensagem direta':onde,marca+(alvo.thread?' na thread':'')].filter(Boolean).join(' · ');
     const recente=i.x.marcacoes?.length>1?'última menção '+quandoCurto(i.x.marcacoes.at(-1).ts):'';
     const meta=[quem,contexto,recente].filter(Boolean).join(' · ');
-    return {...i,tipo,alvo,c,o,quem,onde,meta,contexto,texto,tituloFila,topico,pi,rotulo:espera(i.desde),grupo:pi.grupo};
+    return {...i,tipo,alvo,c,o,quem,onde,meta,contexto,texto,tituloFila,topico,pi,rotulo:espera(i.desde),grupo:pi.grupo,
+      notas:i.x.marcacoes?.length>1||(i.n||1)>1?[marca,recente]:[]};
   }
   const assunto=i.titulo||c?.analise?.titulo||c?.titulo;
   let origem=tipo==='precisa'?'de '+quem:esperando?(quem?'com '+quem:''):o?.de?origemTxt(i):'';
@@ -53,22 +57,59 @@ function itemFila(tipo, i){
   const meta=[onde,origem,i.bloqueante?'bloqueante':'',cobrou(i)].filter(Boolean).join(' · ');
   let prazo=pi.txt || (i.desde && (i.kind!=='ag'||i.temDesde)?espera(i.desde):'sem prazo');
   if(i.ck) prazo=estadoCobranca(i);
-  return {...i,tipo,alvo,c,o,quem,onde,meta,assunto,texto,pi,rotulo:prazo,grupo:i.avisado?'Hora de conferir':esperando?TIPOS.outros:pi.grupo};
+  return {...i,tipo,alvo,c,o,quem,onde,meta,assunto,texto,pi,rotulo:prazo,grupo:i.avisado?'Hora de conferir':esperando?TIPOS.outros:pi.grupo,
+    notas:[i.bloqueante?'bloqueante':'',cobrou(i)]};
+}
+// A tarefa que saiu do mesmo pedido: pela mensagem de origem; na conversa acompanhada, também pelo texto, porque
+// a pergunta do Claude resume o pedido com outras palavras.
+function tarefaDoMesmoPedido(p,tarefas){
+  const de=ts=>tarefas.filter(t=>t.o?.ts && t.o.ts===ts);
+  if(p.kind!=='seg'){
+    // com várias menções sem resposta, só junta quando cada uma virou tarefa: nenhuma fica escondida
+    const marcas=p.x?.marcacoes?.length?p.x.marcacoes.map(m=>m.ts):[p.x?.ultima_ts||p.x?.ts];
+    return marcas.every(ts=>de(ts).length)?de(marcas.at(-1))[0]:null;
+  }
+  const daqui=tarefas.filter(t=>t.chave===p.c.k), palavras=_pal(p.texto);
+  const nota=t=>{ const w=_pal(t.texto); let n=0; for(const x of w) if(palavras.has(x)) n++; return n>1?n/Math.min(w.size,palavras.size):0; };
+  const ts=p.c.analise?.pergunta_ts, mesma=ts?daqui.filter(t=>t.o?.ts===ts):[];
+  if(mesma.length) return mesma.sort((a,b)=>nota(b)-nota(a))[0];
+  const [melhor]=daqui.map(t=>[nota(t),t]).sort((a,b)=>b[0]-a[0]);
+  return melhor?.[0]>=.6?melhor[1]:null;
+}
+// Um pedido só não vira duas pendências ("Pode criar o projeto?" e "Criar o projeto"): fica a tarefa, que
+// mostra que falta responder. Adiados em horários diferentes continuam separados.
+function juntarPedidos(itens){
+  const juntos=new Set();
+  for(const p of itens){
+    if(p.tipo!=='precisa') continue;
+    const t=tarefaDoMesmoPedido(p,itens.filter(t=>['tarefas','prometeu'].includes(t.tipo) && !t.pedido &&
+      t.alvo.channel===p.alvo.channel && (t.retorno||0)===(p.retorno||0)));
+    if(!t) continue;
+    juntos.add(p);
+    t.pedido=p;
+    if(!t.prazo){ t.rotulo=p.rotulo; t.desde=p.desde; }
+    t.meta=[t.meta,'falta responder',cobrou(p)].filter(Boolean).join(' · ');
+    t.notas=[...(t.notas||[]),cobrou(p)];
+  }
+  return itens.filter(i=>!juntos.has(i));
 }
 function filaAgora(){
   const juntar=(tipo,itens)=>itens.map(i=>itemFila(tipo,i));
-  const minhas=[...juntar('precisa',precisaItens()),...juntar('tarefas',tarefasAbertas()),...juntar('prometeu',promessasItens())];
+  const minhas=juntarPedidos([...juntar('precisa',precisaItens()),...juntar('tarefas',tarefasAbertas()),...juntar('prometeu',promessasItens())]);
   // A prioridade muda a ordem de trabalho. O prazo real fica em pi para a agenda e os avisos.
   const {inicio,fim}=limitesDia();
   for(const i of minhas){
     i.prioridade=noFoco(i);
     const retorno=D.adiados?.[i.key]?.ate;
-    if(retorno>=inicio && retorno<=agora()) i.meta='De volta às '+hhmm(retorno)+' · '+i.meta;
+    if(retorno>=inicio && retorno<=agora()){
+      i.meta='De volta às '+hhmm(retorno)+' · '+i.meta;
+      i.notas=['de volta às '+hhmm(retorno),...(i.notas||[])];
+    }
     if(i.prioridade) i.grupo='Foco de hoje';
-    else if(i.tipo==='precisa') i.grupo='A responder';
+    else if(pedeResposta(i) && !i.pi.cls) i.grupo='A responder';
   }
   // Pedidos vêm antes dos prazos futuros. A espera começa no primeiro pedido em aberto.
-  const ordem=i=>i.tipo==='precisa'?(i.desde>0 && i.desde<inicio?1:2):i.pi.ord<fim*1000?0:3;
+  const ordem=i=>i.pi.ord<fim*1000?0:pedeResposta(i)?(i.desde>0 && i.desde<inicio?1:2):3;
   minhas.sort((a,b)=>Number(b.prioridade)-Number(a.prioridade)||ordem(a)-ordem(b)||
     a.pi.ord-b.pi.ord||Number(!!b.bloqueante)-Number(!!a.bloqueante));
   return minhas.concat(juntar('outros',outrosItens()));
@@ -162,7 +203,7 @@ function detalheFila(i,inline=false){
   if(i.kind==='aw') return detalheResposta(i,inline);
   const {o,c,pi}=i, resumo=c?.analise?.resumo;
   const de=o?.de||i.de||'';
-  const foto=o?.avatar||pessoaPorNome(de)?.avatar||(de===i.de?i.avatar:null);
+  const foto=o?.avatar||pessoaPorNome(de)?.avatar||(de===i.de?i.avatar:null)||(o?.uid && pessoaPorId(o.uid)?.avatar)||i.pedido?.avatar;
   const pessoal=i.kind==='pessoal';
   const lembrete=D.tem_lembrete && i.prazo && (i.chave||pessoal) && ['tarefas','prometeu'].includes(i.tipo);
   const etapas=[];
@@ -177,12 +218,14 @@ function detalheFila(i,inline=false){
   }
   if(i.n>1) passo(cobrou(i),espera(i.desde));
   if(i.bloqueante) passo('Bloqueia outra entrega');
+  if(i.pedido) passo('Falta sua resposta',i.pedido.rotulo,'warn');
+  if(fazendoDesde(i)) passo('Você começou',quandoCurto(fazendoDesde(i)),'ok');
   if(i.tipo==='outros'){
     if(i.ck) passo('Verificar resposta',i.rotulo,i.avisado?'warn':'');
     if(!i.ck || i.prazo) passo('Aguardando '+(i.quem||'resposta'),i.ck?pi.txt:i.rotulo);
   }
   else if(i.tipo==='precisa') passo('Falta sua resposta',i.rotulo);
-  else passo(pi.cls==='late'?'Prazo vencido':i.prazo?'Entregar':'Em aberto',i.rotulo,pi.cls==='late'?'err':pi.cls==='today'?'warn':'');
+  else if(!i.pedido || i.prazo) passo(pi.cls==='late'?'Prazo vencido':i.prazo?'Entregar':'Em aberto',i.rotulo,pi.cls==='late'?'err':pi.cls==='today'?'warn':'');
   const msg=o?.texto?`<div class="sub-fila">Mensagem de origem</div>${mensagemOrigem(i.alvo,eu?'Você':de,foto,o.ts,textoPlano(o.texto),'',eu?D.me?.nomeCompleto||de:de)}`:'';
   const relacionadas=filaCompleta.filter(x=>x.key!==i.key && x.alvo.channel===i.alvo.channel &&
     (i.alvo.thread||null)===(x.alvo.thread||null) && x.alvo.msg && x.alvo.msg===i.alvo.msg);
@@ -193,13 +236,15 @@ function detalheFila(i,inline=false){
     i.tipo==='prometeu'?'Marcar como entregue':'Concluir';
   const abrir=i.alvo.channel?`<button class="btn ghost sm" data-it="abrir" title="${i.alvo.thread?'Abrir thread':'Abrir conversa'}">${ICON.ext} ${i.alvo.thread?'Thread':'Conversa'}</button>`:'';
   const acoes=i.tipo==='precisa'?acoesPedido(i):`<div class="row acoes-fila">
-    <button class="btn ${i.kind==='cobrar'?'':'primary'}" data-it="concluir">${ICON.check} ${fim}</button>
+    ${i.pedido?`<button class="btn primary" data-it="abrir">${ICON.thread}${i.alvo.thread?'Responder na thread':'Responder'}</button>`:''}
+    <button class="btn ${i.kind==='cobrar'||i.pedido?'':'primary'}" data-it="concluir">${ICON.check} ${fim}</button>
     ${pessoal?`<button class="btn" data-it="editar-tarefa">${ICON.pen} Editar</button>`:''}
     ${i.ck?'':`<button class="btn" data-it="adiar">${ICON.clock} Adiar</button>`}
     ${i.tipo==='outros' && i.alvo.msg && (i.ck||i.kind==='ao'||(o && eu))?`
       <button class="btn" data-it="conferir">${ICON.clock} ${i.ck?'Mudar lembrete':'Lembrar se ninguém responder'}</button>
       ${i.ck&&i.kind!=='cobrar'?'<button class="btn ghost sm" data-it="tirar-lembrete">Cancelar lembrete</button>':''}`:''}
-    </div><div class="row opcoes-fila">${botaoFoco(i)}${abrir}
+    </div><div class="row opcoes-fila">${botaoFoco(i)}${i.pedido?`<button class="btn ghost sm" data-it="respondido"
+      title="Tira só o aviso de resposta. A tarefa continua.">${ICON.check} Já respondi</button>`:abrir}
     ${lembrete?`<button class="btn ghost sm" data-lembrar="${esc(i.key)}" title="Lembrar no sino da barra">${ICON.sino} Lembrar</button>`:''}</div>`;
   return `<div class="det-fila${inline?' interno':''}" data-item="${esc(i.key)}">
     ${inline?'':`<h2>${esc(i.texto)}</h2><div class="info-fila">
@@ -213,18 +258,57 @@ function detalheFila(i,inline=false){
     ${outras.length?'<div class="sub-fila">Da mesma mensagem</div>'+outras.map(x=>linkFila(x)).join(''):''}</div>`;
 }
 function filaInterna(){ return !painelVisivel(); }
-function linhaFila(i){
+// ---------- etapas ----------
+// Quem pediu, o que você está fazendo e a entrega. "Fazendo" é marcado por você: o Fio não adivinha.
+function fazendoDesde(i){ return ['tarefas','prometeu'].includes(i.tipo) ? Number(D.andamento?.[i.key]||0) : 0; }
+function marcarFazendo(i){
+  const sim=!fazendoDesde(i), a=D.andamento||(D.andamento={});
+  if(sim) a[i.key]=agora(); else delete a[i.key];
+  send({action:'etapa',key:i.key,fazendo:sim});
+  render(D);
+}
+function etapasDe(i){
+  const o=i.o, eu=!o?.de || o.de==='Você' || ehEu(o.de) || (!!o.uid && o.uid===meId());
+  const de=eu?'':nomeCurtoDe(o.de,true), quando=quandoCurto(o?.ts||(i.kind==='pessoal'?i.criada:0));
+  const com=t=>[t,quando].filter(Boolean).join(' · ');
+  const ver=i.alvo.channel?{it:'abrir',dica:'Abrir a conversa'}:{};
+  if(i.tipo==='precisa') return [{t:com((de||primeiroNome(i.quem)||'Alguém')+' escreveu'),feita:true,...ver},
+    {t:'Falta responder',agora:'warn',it:'abrir',dica:'Abrir a conversa para responder'},
+    {t:'Respondido',it:'concluir',dica:'Tirar da fila: já respondi ou não precisa de resposta'}];
+  if(i.tipo==='outros') return [{t:com('Você pediu'),feita:true,...ver},
+    i.avisado?{t:'Hora de conferir',agora:'warn',...ver}:{t:'Aguardando'+(i.quem?' '+primeiroNome(i.quem):''),agora:'sim'},
+    {t:'Recebido',it:'concluir',dica:'Já recebi'}];
+  const fazendo=fazendoDesde(i), prometi=i.tipo==='prometeu';
+  const inicio=i.kind==='pessoal'&&!o?'Você anotou':prometi&&eu?'Você prometeu':de?de+' pediu':'Anotada';
+  return [{t:com(inicio),feita:true,...ver},
+    ...(i.pedido?[{t:'Falta responder',agora:'warn',it:'abrir',dica:'Abrir a conversa para responder'}]:[]),
+    {t:'Fazendo',agora:fazendo?'sim':'',feita:!!fazendo,it:'fazendo',marcada:!!fazendo,dica:fazendo?'Voltar para a fazer':'Marcar que você começou'},
+    {t:prometi?'Entregue':'Feito',it:'concluir',dica:prometi?'Marcar como entregue':'Marcar como feita'}];
+}
+function etapasFila(i){
+  const passo=e=>{
+    const classe='st'+(e.feita&&!e.agora?' feito':'')+(e.agora?' agora'+(e.agora==='warn'?' warn':''):'');
+    const corpo=`<span class="dot${e.feita||e.agora?' cheio':''}"></span>${esc(e.t)}`;
+    return e.it?`<button class="${classe}" data-it="${e.it}" title="${esc(e.dica)}"${e.marcada===undefined?'':` aria-pressed="${e.marcada}"`}>${corpo}</button>`
+      :`<span class="${classe}">${corpo}</span>`;
+  };
+  return `<div class="etapas" role="group" aria-label="Etapas">${etapasDe(i).map(passo).join('<span class="ln"></span>')}</div>`;
+}
+function linhaFila(i,quadro=false){
   const k=registrar(({precisa:'precisa',tarefas:'tarefa',prometeu:'promessa',outros:i.kind==='cobrar'?'cobrar':'outro'})[i.tipo],i);
   const tarefa=i.tipo==='tarefas', interna=filaInterna(), ativa=interna?UI.expandido===k:UI.itemAgora===k;
   const marca=tarefa?`<button class="marcar-fila" data-it="concluir" aria-label="Concluir ${esc(i.texto)}" title="Marcar como feita">${ICON.check}</button>`:forma(i.tipo);
-  const prazo=i.pi.cls==='late'?i.rotulo.replace(/^atrasada · /,''):i.rotulo;
+  const tarde=i.pi.cls==='late'?i.rotulo.replace(/^atrasada · /,''):i.rotulo;
+  const prazo=quadro && tarde==='sem prazo'?'':tarde;
+  const notas=quadro?(i.notas||[]).filter(Boolean).join(' · '):i.meta;
   const foco=i.prioridade?`<span class="foco-marca" role="img" title="Foco de hoje" aria-label="Foco de hoje">${ICON.flag}</span>`:'';
   const arr=i.x?.de_id?attrPessoa(i.x.de_id,i.de,i.avatar):'';
   return `<div class="item-fila${ativa?' ativa':''}" data-item="${esc(k)}">
     <div class="linha-fila" data-it="escolher">${marca}<button class="texto-fila" ${arr} ${interna?`aria-expanded="${ativa}"`:`aria-pressed="${ativa}"`}>
-    <span>${esc(i.tituloFila||i.texto)}</span>${i.topico?`<span class="previa-fila">${esc(semAssunto(i.texto,i.topico))}</span>`:''}<small>${esc(i.meta)}</small></button>
+    <span>${esc(i.tituloFila||i.texto)}</span>${i.topico?`<span class="previa-fila">${esc(semAssunto(i.texto,i.topico))}</span>`:''}${notas?`<small>${esc(notas)}</small>`:''}</button>
     <span class="prazo-fila">${foco}<span class="quando ${i.pi.cls}" title="${esc(i.rotulo)}">
-      ${i.pi.cls==='late'?'<span class="vencido">Prazo vencido</span>':''}${esc(prazo)}</span></span></div>
+      ${i.pi.cls==='late'?'<span class="vencido">Prazo vencido</span>':''}${esc(prazo)}</span></span>
+    ${quadro?etapasFila(i):''}</div>
     ${interna?`<div class="abre-fila" ${ativa?'':'inert'}><div>${ativa?detalheFila(i,true):''}</div></div>`:''}</div>`;
 }
 let filaCompleta=[], filaVisivel=[], saindo=null;
@@ -266,7 +350,9 @@ function concluirItem(k,it){
   if(it.item.kind==='cobrar') descobrar(it.item.ck);
   else{
     if(cb) descobrar(it.item.ck,true);
-    resolver(it.item.ok||k,tituloItem(it),it.tipo==='tarefa'?'Tarefa concluída':it.tipo==='precisa'?'Pedido dispensado':null,cb);
+    if(it.item.pedido) resolverVarios([it.item.ok||k,it.item.pedido.ok],tituloItem(it),
+      it.tipo==='tarefa'?'Tarefa concluída':'Marcado como entregue');
+    else resolver(it.item.ok||k,tituloItem(it),it.tipo==='tarefa'?'Tarefa concluída':it.tipo==='precisa'?'Pedido dispensado':null,cb);
   }
   const fim=()=>{
     if(saindo!==el) return;
@@ -278,7 +364,7 @@ function concluirItem(k,it){
   else fim();
 }
 function correspondeItem(i,q){
-  return combinarBusca(q,[i.texto,i.passo,i.meta,i.assunto,i.quem,i.o?.texto,i.rotulo,i.topico,
+  return combinarBusca(q,[i.texto,i.passo,i.meta,i.onde,i.assunto,i.quem,i.o?.texto,i.rotulo,i.topico,i.pedido?.texto,
     i.x?.marcacoes?.map(m=>m.userName+' '+m.text).join(' ')].join(' '));
 }
 function tarefasConcluidas(q){
@@ -299,27 +385,92 @@ function concluidasFila(){
 }
 // O agrupamento também define a ordem de seleção ao dar baixa em uma pendência.
 function organizarFila(el){
-  const opcao=(t,conversas)=>({t,ic:conversas?ICON.thread:ICON.cal,cls:UI.porConversa===conversas?'cur':'',fn:()=>{
-    UI.porConversa=conversas;
-    localStorage.setItem('fio.porConversa',conversas?'1':'0');
+  const opcao=(t,quadros)=>({t,ic:quadros?ICON.thread:ICON.cal,cls:UI.quadros===quadros?'cur':'',fn:()=>{
+    UI.quadros=quadros;
+    localStorage.setItem('fio.quadros',quadros?'1':'0');
     renderMain(); renderRight();
     revelarItem(UI.itemAgora);
   }});
-  abrirMenu(el,[opcao('Por prazo',false),opcao('Por conversa',true)],'Agrupar pendências');
+  abrirMenu(el,[opcao('Por conversa',true),opcao('Por prazo',false)],'Organizar pendências');
 }
 function gruposFila(itens,filtro){
   const grupos=new Map(), inicio=hoje0();
   for(const i of itens){
-    if(filtro!=='agora' && i.tipo!==filtro) continue;
+    if(!noFiltro(i,filtro)) continue;
     let grupo=i.grupo;
-    if(UI.porConversa) grupo=i.alvo.channel?(i.onde==='mensagem direta'?nomeConversa(i.alvo.channel):i.onde):'Tarefas pessoais';
-    else if(filtro==='precisa' && !i.prioridade && i.desde>0) grupo=i.desde<inicio?'Desde ontem ou antes':'Pedidos de hoje';
-    const chave=UI.porConversa?i.alvo.channel||'pessoais':grupo;
-    if(!grupos.has(chave)) grupos.set(chave,{nome:grupo,itens:[]});
-    grupos.get(chave).itens.push(i);
+    if(filtro==='precisa' && !i.prioridade && i.desde>0) grupo=i.desde<inicio?'Desde ontem ou antes':'Pedidos de hoje';
+    if(!grupos.has(grupo)) grupos.set(grupo,{nome:grupo,itens:[]});
+    grupos.get(grupo).itens.push(i);
   }
   return [...grupos.values()];
 }
+// ---------- um quadro por conversa ----------
+// Cada thread (ou conversa) é um quadro com as tarefas dela dentro. A ordem é a da pendência mais urgente.
+function quadrosFila(itens,filtro){
+  const quadros=new Map(), lista=itens.filter(i=>noFiltro(i,filtro));
+  const threads=new Set(lista.filter(i=>i.alvo.thread).map(i=>chaveFrente(i.alvo.channel,i.alvo.thread)));
+  for(const i of lista){
+    const {channel,thread,msg}=i.alvo;
+    let k=chaveFrente(channel,thread)||'pessoais';
+    // a mensagem que abriu a thread e as respostas dela são a mesma conversa
+    if(channel && !thread && msg && (threads.has(channel+':'+msg) || D.seguidas?.[channel+':'+msg])) k=channel+':'+msg;
+    if(!quadros.has(k)) quadros.set(k,{k,itens:[]});
+    quadros.get(k).itens.push(i);
+  }
+  return [...quadros.values()];
+}
+function dadosQuadro({k,itens}){
+  if(k==='pessoais') return {titulo:'Suas tarefas',onde:'Anotadas no Fio',feitas:0,outras:[]};
+  const [channel,thread]=k.split(':'), c=convDaFrente(k), nome=label(c?.name||nomeConversa(channel)), dm=channel.startsWith('D');
+  // o título do Claude é da conversa acompanhada; uma thread de um canal acompanhado inteiro tem o assunto dela
+  const exata=c && (c.k===k || !thread), raiz=thread && c?.mensagens?.find(m=>m.ts===thread);
+  const deThread=thread && itens.find(i=>i.x?.titulo)?.x.titulo;
+  const assunto=(exata && (c.analise?.titulo||c.titulo)) || (deThread && curto(textoPlano(deThread),80)) || (raiz && curto(textoPlano(raiz.text),80));
+  const pessoa=dm?nome.replace(/^@/,''):nome;
+  const outras=exata?(c.analise?.outros||[]).filter(x=>!feito(chaveTar(c.k,x))):[];
+  const feitas=!exata?0:(c.analise?.feitas||[]).filter(f=>f.dono==='eu').length+tarefasDe(c).filter(t=>feito(t.key)).length;
+  const r=conversa(channel), av=c?avatarConversa(c):{url:dm?r?.avatar||itens[0].avatar:null,tipo:dm?'dm':r?.tipo||tipoDe(nome)};
+  return {titulo:assunto||pessoa,onde:[assunto?pessoa:dm?'Mensagem direta':'',thread?'thread':''].filter(Boolean).join(' · '),
+    alvo:{channel,thread:thread||null},c,outras,feitas,av,nome};
+}
+// o que outra pessoa ficou de fazer na mesma conversa: sem contar como pendência sua
+function outraNoQuadro(c,x){
+  const pi=prazoInfo(x.prazo), alvo=alvoOrigem(c,x.origem), p=x.quem_id && pessoaPorId(x.quem_id);
+  return `<button class="outra-quadro" ${attrAlvo(alvo)} title="Ver a mensagem">${avatar(p?.avatar,x.quem,'xs')}
+    <span><b>${esc(nomeCurtoDe(x.quem,true)||'Alguém')}</b> ${esc(x.texto)}${x.bloqueante?' <span class="muted">· bloqueante</span>':''}</span>
+    ${pi.txt?`<span class="quando ${pi.cls}">${esc(pi.txt.replace(/^atrasada · /,''))}</span>`:''}</button>`;
+}
+function quadroHTML(q,comOutras){
+  const d=dadosQuadro(q), n=q.itens.length;
+  const sub=[d.onde,n>1?n+' em aberto':'',d.feitas?d.feitas+(d.feitas===1?' feita':' feitas'):''].filter(Boolean).join(' · ');
+  const cab=`${d.alvo?avatar(d.av.url,d.nome,'',d.av.tipo):`<div class="av">${ICON.tasks}</div>`}
+    <span><b>${esc(d.titulo)}</b>${sub?`<small>${esc(sub)}</small>`:''}</span>`;
+  const lim=UI.todas['quadro:'+q.k]?Infinity:3, outras=comOutras?d.outras:[];
+  return `<section class="quadro" aria-label="${esc(d.titulo)}">
+    ${d.alvo?`<button class="cab-quadro" ${attrAlvo(d.alvo)} title="Abrir a conversa">${cab}</button>`:`<div class="cab-quadro">${cab}</div>`}
+    ${q.itens.map(i=>linhaFila(i,true)).join('')}
+    ${outras.length?`<div class="outras-quadro"><small>Com outras pessoas</small>${outras.slice(0,lim).map(x=>outraNoQuadro(d.c,x)).join('')}
+      ${outras.length>lim?`<button class="btn sm ghost" data-todas="quadro:${esc(q.k)}">Mostrar as outras ${outras.length-lim}</button>`:''}</div>`:''}</section>`;
+}
+// Colunas do tamanho da janela. Cada quadro vai para a coluna mais curta, sempre do mais urgente para o menos.
+function colunasQuadros(n){
+  const home=$('#main'), z=parseFloat(document.body.style.zoom)||1;
+  return Math.max(1,Math.min(3,n,Math.floor((home.clientWidth/z-60)/410)));
+}
+function quadrosHTML(quadros,comOutras){
+  const n=UI._colunas=colunasQuadros(UI._quadros=quadros.length);
+  const colunas=Array.from({length:n},()=>({altura:0,html:''}));
+  for(const q of quadros){
+    const c=colunas.reduce((a,b)=>b.altura<a.altura?b:a);
+    c.html+=quadroHTML(q,comOutras);
+    c.altura+=1.4+q.itens.length;
+  }
+  return `<div class="quadros" style="--colunas:${n}">${colunas.map(c=>`<div>${c.html}</div>`).join('')}</div>`;
+}
+new ResizeObserver(()=>{
+  if(!D || !UI.quadros || !naFila(UI.sel) || !$('.quadros')) return;
+  if(colunasQuadros(UI._quadros)!==UI._colunas) renderMain();
+}).observe($('#main'));
 function filaVazia(filtro){
   const busca=!!UI.buscaFila, adiados=adiadosTodos().length;
   const vazio={precisa:'Nenhum pedido de resposta',tarefas:'Nenhuma tarefa em aberto',
@@ -335,30 +486,31 @@ function renderAgora(M){
   const filtro=UI.sel.slice(6);
   filaCompleta=filaAgora();
   const itens=filaCompleta.filter(i=>!UI.buscaFila||correspondeItem(i,UI.buscaFila));
-  const grupos=gruposFila(itens,filtro);
+  const grupos=UI.quadros?quadrosFila(itens,filtro):gruposFila(itens,filtro);
   filaVisivel=grupos.flatMap(g=>g.itens);
   if(!filaVisivel.some(i=>i.key===UI.itemAgora)) UI.itemAgora=filaVisivel[0]?.key||null;
   if(!filaVisivel.some(i=>i.key===UI.expandido)) UI.expandido=null;
   if(saindo?.isConnected && M.dataset.tela===UI.sel && !filaVisivel.some(i=>i.key===saindo.dataset.item)) return;
   for(const k in ITENS) delete ITENS[k];
   const filtros=Object.entries(FILTROS).map(([id,txt])=>{
-    const n=id==='agora'?itens.length:itens.filter(x=>x.tipo===id).length;
+    const n=itens.filter(x=>noFiltro(x,id)).length;
     return `<button data-sel="lista:${id}" aria-pressed="${id===filtro}">${txt} <span>${n}</span></button>`;
   }).join('');
   const aguardando=itens.filter(i=>i.tipo==='outros').length;
   const resumo=`${itens.length-aguardando} com você · ${aguardando} aguardando`;
-  const ordem=UI.porConversa?'Conversa':'Prazo';
-  let h=`<div class="home agora">${avisoConexao()}<header class="cab-fila">
+  const ordem=UI.quadros?'Conversa':'Prazo';
+  let h=`<div class="home agora${UI.quadros?' com-quadros':''}">${avisoConexao()}<header class="cab-fila">
     <div class="titulo-fila"><div><h2>Pendências</h2><p class="resumo-fila">${resumo}</p></div>
       <div class="controles-fila">${campoFiltro('busca-fila','Filtrar lista',UI.buscaFila)}
-        <button class="btn agrupar" data-act="agrupar-fila" title="Agrupar por prazo ou conversa" aria-label="Agrupar pendências. Ordem atual por ${ordem.toLowerCase()}">
-          ${UI.porConversa?ICON.thread:ICON.list}<span>${ordem}</span>${ICON.chev}</button>
+        <button class="btn agrupar" data-act="agrupar-fila" title="Organizar por conversa ou por prazo" aria-label="Organizar pendências. Agora por ${ordem.toLowerCase()}">
+          ${UI.quadros?ICON.thread:ICON.list}<span>${ordem}</span>${ICON.chev}</button>
       </div>
     </div>
     <div class="filtros" role="group" aria-label="Tipo de pendência">${filtros}</div></header>`;
-  for(const {nome,itens:linhas} of grupos){
+  if(UI.quadros && grupos.length) h+=quadrosHTML(grupos,filtro==='agora' && !UI.buscaFila);
+  else for(const {nome,itens:linhas} of grupos){
     const destaque=nome==='Foco de hoje'?ICON.flag:'';
-    h+=`<section class="grupo-fila"><h3 class="rotulo-fio">${destaque}${esc(nome)} <span>${linhas.length}</span></h3>${linhas.map(linhaFila).join('')}</section>`;
+    h+=`<section class="grupo-fila"><h3 class="rotulo-fio">${destaque}${esc(nome)} <span>${linhas.length}</span></h3>${linhas.map(i=>linhaFila(i)).join('')}</section>`;
   }
   const concluidas=filtro==='tarefas'?concluidasFila():'';
   if(!filaVisivel.length && !concluidas) h+=filaVazia(filtro);

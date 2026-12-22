@@ -210,12 +210,16 @@
   ok($('#rbody').textContent.includes(origem.texto) && !$('#rbody [data-lembrar]'),'origem e lembrete indisponível');
   ok($('#rbody [data-item]').dataset.item==='tar:C1:t1','detalhe selecionado');
   ok($$('.marcar-fila').length===3 && $('.nova-tarefa').closest('#side'),'tarefas de Tudo permitem concluir e a criação fica na lateral');
+  ok(UI.quadros && $$('.quadro').length===2 && $('.cab-quadro b').textContent==='Portal' && $('.cab-quadro small').textContent.startsWith('#aurora') &&
+    $$('.quadro')[0].querySelectorAll('.item-fila').length===5,'Pendências abre com um quadro por conversa');
   clicar('[data-act="agrupar-fila"]');
   $$('#menu button')[1].click();
-  ok(UI.porConversa && $$('.grupo-fila').length===2 && $('.grupo-fila .rotulo-fio').textContent.includes('#aurora') &&
-    $('#rbody [data-item]').dataset.item===UI.itemAgora,'agrupar por conversa mantém a seleção');
+  ok(!UI.quadros && !$('.quadro') && $('.grupo-fila .rotulo-fio').textContent.includes('Atrasadas') && localStorage.getItem('fio.quadros')==='0' &&
+    $('#rbody [data-item]').dataset.item===UI.itemAgora,'a lista por prazo mantém a seleção');
+  ok($$('.grupo-fila').some(g=>g.querySelectorAll('.item-fila').length>1) && !$('.grupo-fila .etapas') &&
+    $$('.grupo-fila .texto-fila').every(l=>l.querySelector('small')),'na lista por prazo, todas as linhas mostram a conversa e nenhuma as etapas');
   clicar('[data-act="agrupar-fila"]'); clicar('#menu button');
-  ok(!UI.porConversa && $('.grupo-fila .rotulo-fio').textContent.includes('Atrasadas'),'voltar à ordem de prazo');
+  ok(UI.quadros && $$('.quadro').length===2,'voltar aos quadros por conversa');
   filtrar('#busca-fila','orcamento');
   ok($$('.item-fila').length===1 && document.activeElement.id==='busca-fila','filtro sem acento preserva foco');
   $('#busca-fila').setSelectionRange(1,6,'backward');
@@ -406,9 +410,112 @@
   ok(pendente(pedLumen()) && naFilaLumen(),'menção nova reabre o pedido');
   D.feitos={['pend:C7:'+hash(lumen.analise.pergunta)]:agora()};
   ok(!pendente(pedLumen()),'a marcação antiga pela pergunta ainda vale');
-  Object.assign(D,{feitos:feitosAntes,seguidas:seguidasAntes});
+  {
+  // ---------- o pedido de resposta e a tarefa da mesma mensagem são uma pendência só ----------
+  const raizN='1783500000.000100', pedidoTs='1783500100.000200';
+  const nimbus={name:'#nimbus',channel:'C5',thread_ts:raizN,titulo:'Site da Nimbus',mensagens:[{ts:raizN,userName:'Lara Souza',text:'Site da Nimbus'}],
+    analise:{titulo:'Site da Nimbus',resumo:'Falta o projeto de testes',pendente_resposta:true,pergunta:'Pode abrir o projeto de testes da Nimbus?',
+      tarefas:[{id:1,tipo:'pediram',texto:'Abrir o projeto de testes da Nimbus',prazo:null,bloqueante:true,origem:{ts:pedidoTs,texto:'abre o projeto?',de:'Lara Souza'}},
+        {id:2,tipo:'pediram',texto:'Conferir as páginas migradas',prazo:null,origem:{ts:'1783500200.000300',texto:'e confere as páginas',de:'Lara Souza'}}],
+      aguardando_de:[],outros:[{id:3,quem:'Caio Reis',texto:'Ligar o domínio novo'}],feitas:[{id:4,texto:'Exportar o site',dono:'eu'}]}};
+  Object.assign(D,{feitos:{},adiados:{},andamento:{},seguidas:{['C5:'+raizN]:nimbus},pendencias:{},pessoais:{}});
+  const K1='tar:C5:'+raizN+':t1', KP='pend:C5:'+raizN, nimb=()=>filaAgora().filter(i=>i.alvo.channel==='C5');
+  Object.assign(UI,{buscaFila:'',itemAgora:null,expandido:null});
+  selecionar('lista:agora');
+  ok(nimb().length===2 && nimb()[0].key===K1 && nimb()[0].pedido?.key===KP && totaisFila(filaAgora()).minhas.length===2,
+    'a pergunta e a tarefa do mesmo pedido contam uma vez');
+  ok($$('.quadro').length===1 && $$('.item-fila').length===2 && $('.cab-quadro').textContent.includes('Site da Nimbus') &&
+    $('.cab-quadro small').textContent==='#nimbus · thread · 2 em aberto · 1 feita','o quadro junta as tarefas da thread sob o título dela');
+  ok($('.item-fila .etapas').textContent.replace(/\s+/g,' ').includes('Falta responder') && $$('.item-fila')[1].textContent.includes('Lara pediu') &&
+    $('.outras-quadro').textContent.includes('Caio') && !$('.outras-quadro .marcar-fila'),'as etapas e o que ficou com outra pessoa aparecem no quadro');
+  ok($$('.filtros button').map(b=>b.querySelector('span').textContent).slice(0,3).join()==='2,1,2','a tarefa com resposta em aberto aparece em Responder e em Tarefas');
+  ok($('#rbody [data-it="respondido"]') && $('#rbody .btn.primary').textContent.includes('Responder na thread') && !$('.pedido-vinculado'),
+    'o detalhe oferece responder, sem repetir o pedido');
+  clicar('.item-fila [data-it="fazendo"]');
+  ok(D.andamento[K1] && mensagens.at(-1).action==='etapa' && mensagens.at(-1).fazendo===true && $('.item-fila [data-it="fazendo"]').getAttribute('aria-pressed')==='true',
+    'marcar que começou');
+  clicar('.item-fila [data-it="fazendo"]');
+  ok(!D.andamento[K1] && mensagens.at(-1).fazendo===false,'voltar para a fazer');
+  clicar('#rbody [data-it="adiar"]'); clicar('#menu button');
+  ok(D.adiados[K1] && D.adiados[KP] && nimb().length===1 && adiadosTodos().length===1,'adiar leva junto o pedido de resposta');
+  desadiar(K1);
+  ok(!D.adiados[K1] && !D.adiados[KP] && nimb().length===2,'trazer de volta traz os dois');
+  UI.itemAgora=K1; renderMain(); renderRight();
+  clicar('#rbody [data-it="concluir"]');
+  await esperar(730);
+  ok(feito(K1) && feito(okPend({...nimbus,k:'C5:'+raizN})) && nimb().length===1 && D.dia.resolvidas.filter(r=>r.titulo.includes('projeto de testes')).length===1,
+    'concluir encerra a tarefa e o pedido, e conta uma vez no fechamento');
+  clicar('#toast [data-ti]');
+  ok(nimb().length===2 && nimb()[0].pedido,'um Desfazer devolve os dois');
+  UI.itemAgora=K1; renderMain(); renderRight();
+  clicar('#rbody [data-it="respondido"]');
+  ok(nimb().length===2 && !nimb()[0].pedido && !feito(K1) && !nimb().some(i=>i.tipo==='precisa'),'Já respondi tira só o aviso de resposta');
+  D.feitos={};
+  nimbus.analise.pergunta='Qual cor vai no botão?';
+  ok(nimb().length===3,'pergunta sobre outra coisa continua separada');
+  nimbus.analise.pergunta_ts=pedidoTs;
+  ok(nimb().length===2 && nimb()[0].pedido,'com a mensagem de origem informada, junta mesmo com outras palavras');
+  delete nimbus.analise.pergunta_ts; nimbus.analise.pendente_resposta=false;
+  const aw=(...ts)=>({key:'aw:C5:'+raizN,tipo:'mencao',channel:'C5',thread_ts:raizN,label:'#nimbus',de:'Lara Souza',de_id:'U9',texto:'abre o projeto?',
+    desde:pedidoTs,ultima_ts:ts.at(-1),n:ts.length,marcacoes:ts.map(x=>({ts:x,texto:'?',de:'Lara Souza'}))});
+  const junta=(...ts)=>juntarPedidos([itemFila('precisa',{kind:'aw',key:'aw:x',ok:'ok:aw:x',x:aw(...ts),de:'Lara Souza',onde:'#nimbus',texto:'?',desde:1,alvo:{channel:'C5',thread:raizN,msg:ts.at(-1)}}),
+    ...tarefasAbertas().map(x=>itemFila('tarefas',x))]);
+  ok(junta(pedidoTs).length===2 && junta(pedidoTs,'1783500300.000100').length===3,'menção sem tarefa não some dentro de outra');
+  // ---------- colunas: quantas cabem, sem perder a ordem ----------
+  D.seguidas=Object.fromEntries([1,2,3,4,5,6,7,8,9].map(n=>['C6'+n+':'+raizN,{...nimbus,channel:'C6'+n,analise:{...nimbus.analise,titulo:'Frente '+n,outros:[]}}]));
+  render(D);
+  const cols=()=>$$('.quadros>div').length;
+  ok(cols()===colunasQuadros(9) && $$('.quadro').length===9 && $$('.item-fila').length===18,'todos os quadros aparecem nas colunas que cabem');
+  // ---------- Acompanhadas: recolhe e rola ----------
+  const S0=()=>$('#seguidas');
+  ok($$('[data-seguida]').length===9 && S0().scrollHeight>S0().clientHeight+20 && S0().classList.contains('abaixo') && $('[data-seguida] .t1').textContent.startsWith('Frente'),
+    'lista longa de acompanhadas rola no próprio espaço e mostra o assunto da thread');
+  S0().scrollTop=90; D.seguidas['C61:'+raizN].analise.resumo='mudou'; render(D);
+  ok(S0().scrollTop===90,'atualizar mantém a rolagem das acompanhadas');
+  clicar('.recolher');
+  ok(!S0().offsetHeight && S0().inert && UI.fechadas.acompanhadas && JSON.parse(localStorage.getItem('fio.fechadas')).acompanhadas && $('#btn-follow').offsetWidth &&
+    $('.seg-titulo .n').textContent==='9','recolher esconde as conversas, mantém o total e o +');
+  render(D);
+  ok(!S0().offsetHeight && $('.recolher').getAttribute('aria-expanded')==='false','continua recolhida depois de atualizar');
+  clicar('.recolher');
+  ok(S0().offsetHeight>100 && !UI.fechadas.acompanhadas,'abrir de novo');
+  // ---------- perguntar ao Claude sobre o Slack ----------
+  for(const tela of ['','lista:agora','pessoas','dia']){ selecionar(tela||null); ok($('#status [data-x="consulta"]')?.offsetWidth,'o botão do Claude está em todas as telas'); }
+  clicar('#status [data-x="consulta"]');
+  ok(dialogoConsulta.open && document.activeElement.id==='consulta-q' && $('#consulta-enviar').disabled && $$('#consulta .exemplos button').length===3,'o botão abre a pergunta');
+  filtrar('#consulta-q','Quando é a entrega?');
+  ok(!$('#consulta-enviar').disabled && !mensagens.some(m=>m.action==='consultar'),'escrever não chama o Claude');
+  clicar('#consulta-enviar');
+  const cons=mensagens.at(-1);
+  ok(cons.action==='consultar' && cons.q==='Quando é a entrega?' && !cons.historico.length && $('#consulta-enviar').textContent.includes('Parar'),'perguntar só por clique');
+  window.__consulta({id:cons.id,fase:'buscando',q:'from:<@U1> entrega after:2026-07-01'});
+  ok($('#consulta .busy-line').textContent.includes('Procurando') && $('#consulta .procurou').textContent==='“entrega”, de Ana Prado, desde 01/07','mostra o que está procurando');
+  dialogoConsulta.close();
+  window.__consulta({id:cons.id,ok:true,texto:'Ficou para **sexta** [1].\n- <img src=x onerror=alert(1)> [2] [9]',buscas:['entrega'],
+    fontes:[{n:1,channel:'C1',ts:origem.ts,label:'#aurora',userName:'Ana Prado',texto:'entrega na sexta'},{n:2,channel:'C5',ts:raizN+'1',thread_ts:raizN,label:'#nimbus',userName:'Lara Souza',texto:'ok'}]});
+  ok($('#toast').textContent.includes('respondeu') && $('#status .pronta')?.textContent.includes('Resposta pronta'),'a resposta avisa quando o diálogo está fechado');
+  clicar('#toast [data-ti]');
+  ok(dialogoConsulta.open && $('#consulta .resposta b').textContent==='sexta' && !$('#consulta img') && $$('#consulta .resposta .fonte').length===2 &&
+    $$('#consulta .linha-fonte').length===2 && !$('#status .pronta'),'a resposta traz as fontes e não aceita HTML');
+  filtrar('#consulta-q','E quem cuida?');
+  tecla($('#consulta-q'),'Enter');
+  ok(mensagens.at(-1).historico.length===1 && mensagens.at(-1).historico[0].q==='Quando é a entrega?','a pergunta seguinte leva a anterior');
+  clicar('#consulta-enviar');
+  ok(mensagens.at(-1).action==='consulta_parar' && $('#consulta .err').textContent.includes('Você parou'),'parar');
+  clicar('#consulta .resposta .fonte');
+  ok(!dialogoConsulta.open && chatAberto()==='C1' && $$('#msgs .msg').some(m=>m.textContent.includes(origem.texto)),'a fonte abre a conversa na mensagem');
+  window.__consulta({id:cons.id,ok:true,texto:'atrasada'});
+  ok(CONSULTA.itens[0].texto.startsWith('Ficou'),'resposta repetida não troca a que já veio');
+  abrirConsulta(); clicar('#consulta-nova');
+  ok(!CONSULTA.itens.length && $('#consulta .exemplos'),'nova conversa limpa a anterior');
+  dialogoConsulta.close();
+  $('#toast').classList.remove('on');
+  delete D.andamento; delete D.adiados;
+  Object.assign(D,{feitos:feitosAntes,seguidas:seguidasAntes,pendencias:pendAntes,pessoais:{}});
   D.dia=diaAntes;
   render(D);
+  }
+  selecionar('p:U1');
   const favAntes=D.favoritos;
   D.favoritos=['C1','C404'];
   render(D);
@@ -573,9 +680,10 @@
   ok($('.texto-fila small').textContent.includes('última menção '+quandoCurto(nova.ts)),'identifica quando marcaram de novo');
   const pedidos=D.pendencias.voce;
   D.pendencias.voce=[{...pedidos[0],desde:hoje0()-1},{...pedidos[0],key:'aw:G2',channel:'G2',desde:hoje0()+1}];
+  UI.quadros=false;   // os grupos por dia são da lista por prazo
   renderMain();
   ok($$('.agora .rotulo-fio').map(el=>el.textContent).join(' ').match(/Desde ontem ou antes.*Pedidos de hoje/),'agrupa pedidos pelo dia local da primeira marcação');
-  D.pendencias.voce=pedidos;
+  D.pendencias.voce=pedidos; UI.quadros=true;
   renderMain();
   ok($('#rbody h2').textContent==='Portal' && $('#rbody .origem-fila').dataset.msg===nova.ts,'assunto curto e mais recente primeiro');
   ok($('#rbody [data-it="abrir"]').textContent==='Responder na thread','resposta no lugar certo');

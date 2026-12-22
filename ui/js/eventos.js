@@ -286,7 +286,7 @@ document.addEventListener('click', e=>{
   }
   if(ds.abrir){ if(t.classList.contains('bres')) limparFiltro(); abrirChat(ds.abrir, {thread:ds.thread||null, msg:ds.msg||null}); return; }
   if(ds.sec){ alternarSecao(t); return; }
-  if(ds.todas){ UI.todas[ds.todas]=true; renderSide(); if(ds.todas.startsWith('feitas:')) renderRight(); return; }
+  if(ds.todas){ UI.todas[ds.todas]=true; renderSide(); if(ds.todas.startsWith('feitas:')) renderRight(); if(ds.todas.startsWith('quadro:')) renderMain(); return; }
   if(ds.irItem){ irItem(ds.irItem); return; }
   if(ds.descartar){ descartarRascunho(ds.descartar); return; }
   if(ds.desadiar){ desadiar(ds.desadiar); return; }
@@ -353,7 +353,12 @@ document.addEventListener('click', e=>{
   // painel do Claude
   if(ds.tar){
     if(feito(ds.tar)) desfazer(ds.tar);
-    else resolver(ds.tar,t.closest('.task')?.querySelector('.tt')?.textContent||'Tarefa');
+    else{
+      const titulo=t.closest('.task')?.querySelector('.tt')?.textContent||'Tarefa';
+      const pedido=filaAgora().find(i=>i.key===ds.tar)?.pedido;   // o pedido de resposta da mesma mensagem vai junto
+      if(pedido) resolverVarios([ds.tar,pedido.ok],titulo,'Tarefa concluída');
+      else resolver(ds.tar,titulo);
+    }
     return;
   }
   if(ds.lembrar){ lembrarTarefa(ds.lembrar); return; }

@@ -10,8 +10,8 @@ function adiadosTodos(){
   });
   const tarefas=todasTarefas().filter(t=>t.tipo!=='prometi'&&!feito(t.key)&&adiado(t.key))
     .map(t=>({...t,alvo:alvoTarefa(t)}));
-  return [...grupo('precisa',precisaTodos()),...grupo('prometeu',promessasTodas()),
-    ...grupo('outros',outrosTodos()),...grupo('tarefas',tarefas)].sort((a,b)=>a.retorno-b.retorno);
+  return [...juntarPedidos([...grupo('precisa',precisaTodos()),...grupo('prometeu',promessasTodas()),...grupo('tarefas',tarefas)]),
+    ...grupo('outros',outrosTodos())].sort((a,b)=>a.retorno-b.retorno);
 }
 function voltaQuando(t){
   const dia=new Date(t*1000), depois=new Date();
@@ -67,8 +67,10 @@ function gravarAdiamentos(itens){
 function adiarAcoes(alvos,ate){
   if(!alvos.length) return;
   if(ate<=agora()){ toast('Escolha um horário futuro.'); return; }
-  const antes=alvos.map(i=>({key:i.key,...(D.adiados?.[i.key]||{ate:null})}));
-  gravarAdiamentos(alvos.map(i=>({key:i.key,ate,titulo:i.tituloAdiar||i.tituloFila||i.texto,n:i.n||0,ts:ultimaCobranca(i)})));
+  // a tarefa leva junto o pedido de resposta da mesma mensagem
+  const todos=alvos.flatMap(i=>i.pedido?[i,{...i.pedido,tituloAdiar:i.tituloAdiar||i.texto}]:[i]);
+  const antes=todos.map(i=>({key:i.key,...(D.adiados?.[i.key]||{ate:null})}));
+  gravarAdiamentos(todos.map(i=>({key:i.key,ate,titulo:i.tituloAdiar||i.tituloFila||i.texto,n:i.n||0,ts:ultimaCobranca(i)})));
   const frase=alvos.length===1?'Volta ':'Voltam '+alvos.length+' itens ';
   toast(frase+voltaQuando(ate),[{t:'Desfazer',fn:()=>{
     const vigentes=antes.filter(a=>D.adiados?.[a.key]?.ate===ate);
@@ -76,11 +78,13 @@ function adiarAcoes(alvos,ate){
   }}]);
 }
 function desadiar(key){
-  const a=D.adiados?.[key];
-  if(!a) return;
-  gravarAdiamentos([{key,ate:null}]);
+  if(!D.adiados?.[key]) return;
+  const pedido=adiadosTodos().find(i=>i.key===key)?.pedido?.key;
+  const antes=[key,pedido].filter(k=>D.adiados[k]).map(k=>({key:k,...D.adiados[k]}));
+  gravarAdiamentos(antes.map(a=>({key:a.key,ate:null})));
   toast('De volta às pendências',[{t:'Ver item',fn:()=>irItem(key)},{t:'Desfazer',fn:()=>{
-    if(!D.adiados?.[key] && !feito(key) && a.ate>agora()) gravarAdiamentos([{key,...a}]);
+    const vigentes=antes.filter(a=>!D.adiados?.[a.key] && !feito(a.key) && a.ate>agora());
+    if(vigentes.length) gravarAdiamentos(vigentes);
   }}]);
 }
 function menuAdiar(el,i){

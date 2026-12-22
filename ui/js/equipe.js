@@ -467,7 +467,7 @@ function resumoHTML(t){
 }
 
 // Uma só mensagem pode pedir uma resposta e também dar origem a uma tarefa.
-// Mostre o trecho uma vez. As duas ações continuam independentes no painel.
+// Mostre o trecho uma vez, mesmo quando as duas continuam separadas na fila (ver juntarPedidos).
 function origensPessoa(p){
   if(!p) return '';
   const links=new Map(), dm=dmDe(p.id)?.id;

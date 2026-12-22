@@ -265,9 +265,11 @@ class Nucleo:
             else:
                 self._push()
                 self._resultado({"acao": a, "ok": True, "key": chave})
-        elif a in ("dispensar", "adiar"):
+        elif a in ("dispensar", "adiar", "etapa"):
             try:
-                if a == "dispensar":
+                if a == "etapa":
+                    self.store.etapa(msg.get("key", ""), bool(msg.get("fazendo")))
+                elif a == "dispensar":
                     self.store.dispensar(msg.get("key", ""), desfazer=bool(msg.get("desfazer")), titulo=msg.get("titulo"),
                                          lembrete=msg.get("lembrete"))
                 else:
@@ -364,6 +366,12 @@ class Nucleo:
         elif a == "buscar":
             if self.bridge and (msg.get("q") or "").strip():
                 _bg(self.bridge.buscar, msg["q"], int(msg.get("pagina") or 1))
+        elif a == "consultar":
+            if self.bridge:
+                _bg(self.bridge.consultar, msg.get("id"), str(msg.get("q") or ""), msg.get("historico") or [])
+        elif a == "consulta_parar":
+            if self.bridge:
+                self.bridge.parar_consulta(msg.get("id"))
         elif a == "agendar":
             if self.bridge:
                 def _ag(m=msg):
