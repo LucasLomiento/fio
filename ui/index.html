@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="conversa.css">
 <link rel="stylesheet" href="pessoas.css">
 <link rel="stylesheet" href="preferencias.css">
+<link rel="stylesheet" href="rotinas.css">
 </head>
 <body>
 <div id="app">
@@ -153,6 +154,64 @@
   </div>
 </dialog>
 
+<dialog class="editor-fio" id="editor-rotina" aria-labelledby="titulo-rotina">
+  <div class="cab-editor"><h2 id="titulo-rotina">Nova rotina</h2>
+    <button class="tbtn icon" id="fechar-rotina" aria-label="Fechar"></button></div>
+  <div class="corpo-editor">
+    <label for="rot-nome">O que você precisa mandar?</label>
+    <input id="rot-nome" maxlength="120" placeholder="Ex. Resumo da semana" autocomplete="off">
+    <div class="bloco"><label for="rot-busca">Para quem?</label>
+      <div id="rot-destino"></div>
+      <input id="rot-busca" type="search" placeholder="Pessoa, canal ou grupo" autocomplete="off">
+      <div id="rot-achados"></div></div>
+    <div class="bloco"><label id="rot-quando">Quando?</label>
+      <div class="row datas-rapidas" id="rot-cada" role="group" aria-labelledby="rot-quando"></div>
+      <div class="row datas-rapidas" id="rot-dias" role="group" aria-label="Dias da semana"></div>
+      <div class="campos-prazo">
+        <label>Hora do lembrete<input type="time" id="rot-hora" required></label>
+        <label id="campo-rot-dia">Dia do mês<select id="rot-dia"></select></label>
+      </div>
+      <p class="muted" id="rot-mes-curto">Nos meses mais curtos, vale o último dia.</p></div>
+    <div class="bloco"><label id="rot-como">Como fica a mensagem?</label>
+      <div class="row datas-rapidas" id="rot-tipo" role="group" aria-labelledby="rot-como"></div></div>
+    <div id="rot-parte-claude">
+      <div class="bloco"><label for="rot-contexto">Contexto <span>opcional</span></label>
+        <textarea id="rot-contexto" rows="3" maxlength="4000" placeholder="Para que serve, o que sempre entra e o que evitar"></textarea></div>
+      <div class="bloco"><label>Mensagens antigas para seguir o modelo <span>opcional</span></label>
+        <div id="rot-modelos"></div></div>
+      <div class="bloco"><label for="rot-pasta">Projetos neste computador <span>opcional</span></label>
+        <p class="muted">Para relatórios: o Claude parte do que você fez nestas pastas com o Claude Code desde o último envio.</p>
+        <div id="rot-projetos"></div>
+        <input id="rot-pasta" type="search" placeholder="Nome do projeto ou caminho da pasta" autocomplete="off" hidden>
+        <div id="rot-pastas"></div>
+        <div id="rot-ler"><span class="rotulo-ler" id="rot-ler-rotulo">Quanto o Claude lê</span>
+          <div class="row datas-rapidas" id="rot-fundo" role="group" aria-labelledby="rot-ler-rotulo"></div>
+          <p class="muted" id="rot-fundo-dica"></p></div></div>
+    </div>
+    <div class="bloco" id="rot-parte-texto"><label for="rot-texto">Texto da mensagem</label>
+      <textarea id="rot-texto" rows="5" maxlength="8000" placeholder="Você ainda revisa antes de enviar"></textarea></div>
+    <div id="rot-parte-titulo">
+      <label class="opcao-foco"><input type="checkbox" id="rot-na-thread"> Vai na thread de um título</label>
+      <div id="rot-campo-titulo"><input id="rot-titulo" maxlength="300" placeholder="Ex. [Relatório - 2026-12-22] @Ana" aria-label="Título que abre a thread" autocomplete="off">
+        <p class="muted">Ao enviar, o Fio usa a thread de hoje com este título. Se ninguém abriu, ele abre. A data muda sozinha.</p></div></div>
+    <div id="rot-parte-arquivos">
+      <label class="opcao-foco"><input type="checkbox" id="rot-arquivos"> Esta mensagem leva arquivos</label>
+      <input id="rot-quais" maxlength="300" placeholder="Quais? Ex. a planilha de horas" aria-label="Quais arquivos" autocomplete="off"></div>
+  </div>
+  <div class="rodape-editor">
+    <p id="erro-rotina" role="alert" class="err"></p>
+    <div class="row">
+      <button id="excluir-rotina" class="btn ghost sm">Excluir</button>
+      <span class="spacer"></span>
+      <button id="cancelar-rotina" class="btn ghost">Cancelar</button>
+      <button id="salvar-rotina" class="btn primary">Criar rotina</button>
+    </div>
+  </div>
+</dialog>
+
+<script src="idiomas/en.js"></script>
+<script src="idiomas/es.js"></script>
+<script src="js/idioma.js"></script>
 <script src="js/base.js"></script>
 <script src="js/lateral.js"></script>
 <script src="js/chat.js"></script>
@@ -168,6 +227,9 @@
 <script src="js/equipe.js"></script>
 <script src="js/extras.js"></script>
 <script src="js/consulta.js"></script>
+<script src="js/rotinas.js"></script>
+<script src="js/direito.js"></script>
+<script src="js/placar.js"></script>
 <script src="js/eventos.js"></script>
 </body>
 </html>

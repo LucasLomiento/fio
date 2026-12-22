@@ -9,15 +9,15 @@ function noFoco(i){
 function botaoFoco(i){
   if(i.tipo==='outros') return '';
   const sim=noFoco(i);
-  return `<button class="btn ghost sm btn-foco" data-it="foco" aria-pressed="${sim}" title="${sim?'Tirar do foco':'Priorizar hoje sem mudar o prazo'}">
-    ${ICON.flag}${sim?'Em foco':'Foco de hoje'}</button>`;
+  return `<button class="btn ghost sm btn-foco" data-it="foco" aria-pressed="${sim}" title="${sim?T`Tirar do foco`:T`Priorizar hoje sem mudar o prazo`}">
+    ${ICON.flag}${sim?T`Em foco`:T`Foco de hoje`}</button>`;
 }
 function botaoNovaTarefa(){
-  return `<button class="btn sm nova-tarefa" data-act="nova-tarefa">${ICON.plus} Nova tarefa</button>`;
+  return `<button class="btn sm nova-tarefa" data-act="nova-tarefa">${ICON.plus} ${T`Nova tarefa`}</button>`;
 }
 
 function tarefasPessoais(){
-  return Object.values(D.pessoais||{}).map(t=>({...t,kind:'pessoal',tipo:'minha',conv:t.origem?.conv||'Tarefa pessoal'}));
+  return Object.values(D.pessoais||{}).map(t=>({...t,kind:'pessoal',tipo:'minha',conv:t.origem?.conv||T`Tarefa pessoal`}));
 }
 function alvoTarefa(t){
   if(t.kind!=='pessoal') return alvoOrigem({...D.seguidas[t.chave],k:t.chave},t.origem);
@@ -31,9 +31,9 @@ function tarefaDaMensagem(channel,ts){
 function irTarefaExistente(t){
   if(adiado(t.key,0)){
     irAoResultado('achar-adiado',t.key);
-    toast('Essa tarefa está adiada.',[{t:'Trazer de volta',fn:()=>{desadiar(t.key);irItem(t.key);}}]);
+    toast(T`Essa tarefa está adiada.`,[{t:T`Trazer de volta`,fn:()=>{desadiar(t.key);irItem(t.key);}}]);
   }else if(feito(t.key)){
-    toast('Essa tarefa já foi concluída.',[{t:'Reabrir',fn:()=>{desfazer(t.key);irItem(t.key);}}]);
+    toast(T`Essa tarefa já foi concluída.`,[{t:T`Reabrir`,fn:()=>{desfazer(t.key);irItem(t.key);}}]);
   }else irItem(t.key);
 }
 function tarefaDeMensagem(o){
@@ -43,7 +43,7 @@ function tarefaDeMensagem(o){
 }
 function tarefaDoChat({m,ch,th}){
   tarefaDeMensagem({channel:ch,ts:m.ts,thread_ts:th||m.thread_ts,conv:nomeConversa(ch),
-    de:m.userName,uid:m.user,texto:textoPlano(m.text)||m.arquivos?.[0]?.nome||'Mensagem com anexo'});
+    de:m.userName,uid:m.user,texto:textoPlano(m.text)||m.arquivos?.[0]?.nome||T`Mensagem com anexo`});
 }
 function tarefaDoPedido(i){
   tarefaDeMensagem({channel:i.alvo.channel,ts:i.alvo.msg,thread_ts:i.alvo.thread,conv:i.onde,
@@ -52,7 +52,7 @@ function tarefaDoPedido(i){
 function botaoTarefaDoPedido(i){
   if(!i.alvo.msg || !i.o?.texto) return '';
   const t=tarefaDaMensagem(i.alvo.channel,i.alvo.msg);
-  return `<button class="btn" data-it="anotar">${t?ICON.tasks:ICON.plus}${t?'Ver tarefa':'Criar tarefa'}</button>`;
+  return `<button class="btn" data-it="anotar">${t?ICON.tasks:ICON.plus}${t?T`Ver tarefa`:T`Criar tarefa`}</button>`;
 }
 
 // O editor vive fora dos painéis para o texto sobreviver a uma sincronização.
@@ -62,9 +62,9 @@ let edicaoTarefa=null;
 function abrirEditorTarefa(t=null,origem=null){
   const o=t?.origem||origem;
   edicaoTarefa={key:t?.key,origem:o,salvando:false};
-  $('#titulo-editor').textContent=t?'Editar tarefa':'Nova tarefa';
+  $('#titulo-editor').textContent=t?T`Editar tarefa`:T`Nova tarefa`;
   $('#fechar-editor').innerHTML=ICON.x;
-  $('#fonte-tarefa').innerHTML=o?`<div class="muted">${esc([o.de,o.conv==='@'+o.de?'Mensagem direta':o.conv,quandoCurto(o.ts)].filter(Boolean).join(' · '))}</div>
+  $('#fonte-tarefa').innerHTML=o?`<div class="muted">${esc([o.de,o.conv==='@'+o.de?T`Mensagem direta`:o.conv,quandoCurto(o.ts)].filter(Boolean).join(' · '))}</div>
     <div class="trecho-tarefa">${esc(curto(textoPlano(o.texto),260))}</div>`:'';
   const titulo=$('#tarefa-texto');
   const fonte=textoPlano(o?.texto);
@@ -75,9 +75,9 @@ function abrirEditorTarefa(t=null,origem=null){
   marcarData();
   $('#tarefa-foco').checked=!!t && noFoco(t);
   $('#erro-tarefa').textContent='';
-  $('#salvar-tarefa').textContent=t?'Salvar':'Criar tarefa';
+  $('#salvar-tarefa').textContent=t?T`Salvar`:T`Criar tarefa`;
   $('#excluir-tarefa').hidden=!t;
-  $('#excluir-tarefa').textContent='Excluir';
+  $('#excluir-tarefa').textContent=T`Excluir`;
   editorTarefa.showModal();
   $('.corpo-editor',editorTarefa).scrollTop=0;
   titulo.focus({preventScroll:true}); titulo.select();
@@ -109,8 +109,8 @@ function mostrarHoraTarefa(){
   marcarVazio(dataTarefa,horaTarefa);
   const data=dataTarefa.value, hora=horaTarefa.value;
   const ts=Date.parse(data+'T'+(hora||'12:00'))/1000;
-  $('#prazo-local').textContent=!Number.isFinite(ts)?'':!hora?diaCurto(ts)+' · até o fim do dia':
-    hhmm(ts)!==hora?'Esse horário não existe neste dia no seu fuso.':
+  $('#prazo-local').textContent=!Number.isFinite(ts)?'':!hora?T`${diaCurto(ts)} · até o fim do dia`:
+    hhmm(ts)!==hora?T`Esse horário não existe neste dia no seu fuso.`:
     [diaCurto(ts)+' · '+cidadeFuso(fusoLocal())+' · '+hhmm(ts),compararHora(ts)].filter(Boolean).join(' / ');
 }
 function enviarTarefa(excluir=false){
@@ -118,15 +118,15 @@ function enviarTarefa(excluir=false){
   if(!e||e.salvando) return;
   const texto=$('#tarefa-texto').value.trim(), erro=$('#erro-tarefa');
   if(!excluir){
-    if(!texto){ erro.textContent='Escreva o que precisa fazer.'; $('#tarefa-texto').focus(); return; }
+    if(!texto){ erro.textContent=T`Escreva o que precisa fazer.`; $('#tarefa-texto').focus(); return; }
     if(dataTarefa.validity.badInput || (dataTarefa.value && !horaTarefa.checkValidity())){
       marcarVazio(dataTarefa,horaTarefa);
-      erro.textContent='Confira a data e a hora.'; return;
+      erro.textContent=T`Confira a data e a hora.`; return;
     }
     if(dataTarefa.value && horaTarefa.value){
       const data=new Date(dataTarefa.value+'T'+horaTarefa.value);
       if(diaLocal(data)!==dataTarefa.value || hhmm(data.getTime()/1000)!==horaTarefa.value){
-        erro.textContent='Esse horário não existe neste dia no seu fuso. Escolha outro.'; return;
+        erro.textContent=T`Esse horário não existe neste dia no seu fuso. Escolha outro.`; return;
       }
     }
   }
@@ -149,12 +149,12 @@ function resultadoPlanejamento(r){
   $('#salvar-tarefa').disabled=$('#excluir-tarefa').disabled=false;
   if(!r.ok){ $('#erro-tarefa').textContent=r.error; return; }
   editorTarefa.close();
-  if(r.acao==='tarefa_excluir'){ toast('Tarefa excluída'); return; }
+  if(r.acao==='tarefa_excluir'){ toast(T`Tarefa excluída`); return; }
   if(!e.key && (UI.sel==='lista:agora'||UI.sel==='lista:tarefas') && !UI.buscaFila){
     const linha=linhaAtual(r.key);
     if(linha){ escolherItem(r.key); linha.scrollIntoView({block:'nearest'}); }
   }
-  toast(e.key?'Alterações salvas':'Tarefa criada',[{t:'Ver pendência',fn:()=>irItem(r.key)}]);
+  toast(e.key?T`Alterações salvas`:T`Tarefa criada`,[{t:T`Ver pendência`,fn:()=>irItem(r.key)}]);
 }
 $('#cancelar-tarefa').onclick=$('#fechar-editor').onclick=()=>{if(!edicaoTarefa?.salvando) editorTarefa.close();};
 editorTarefa.oncancel=e=>{if(edicaoTarefa?.salvando) e.preventDefault();};
@@ -171,12 +171,12 @@ $('#salvar-tarefa').onclick=()=>enviarTarefa();
 $('#excluir-tarefa').onclick=()=>{
   if(edicaoTarefa?.excluir){ enviarTarefa(true); return; }
   edicaoTarefa.excluir=true;
-  $('#excluir-tarefa').textContent='Confirmar exclusão';
-  $('#erro-tarefa').textContent='A tarefa e as anotações serão apagadas do Fio.';
+  $('#excluir-tarefa').textContent=T`Confirmar exclusão`;
+  $('#erro-tarefa').textContent=T`A tarefa e as anotações serão apagadas do Fio.`;
 };
 editorTarefa.oninput=()=>{
   if(!edicaoTarefa) return;
   edicaoTarefa.excluir=false;
-  $('#excluir-tarefa').textContent='Excluir';
+  $('#excluir-tarefa').textContent=T`Excluir`;
   $('#erro-tarefa').textContent='';
 };

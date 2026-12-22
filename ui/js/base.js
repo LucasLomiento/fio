@@ -79,11 +79,12 @@ function irPara(v){
 }
 function lugarNome(v){
   const s=v&&v.sel;
-  if(!s) return 'Meu dia';
-  if(s.startsWith('c:')) return (v.thread?'a thread em ':'')+label(nomeConversa(s.slice(2)));
-  if(s.startsWith('p:')) return (pessoaPorId(s.slice(2))||{}).nome || 'a pessoa';
-  if(s.startsWith('lista:')){ const n={agora:'Pendências', precisa:'Responder', prometeu:'Prometi', outros:'Aguardando', tarefas:'Tarefas', adiados:'Adiados',rascunhos:'Rascunhos e agendadas'}[s.slice(6)]; return n||'a lista'; }
-  return {pessoas:'Pessoas', dia:'Fechar o dia', estilo:'Seu jeito', ajustes:'Ajustes', busca:'a busca'}[s] || 'a tela anterior';
+  if(!s) return T`Meu dia`;
+  if(s.startsWith('c:')) return (v.thread?T`a thread em `:'')+label(nomeConversa(s.slice(2)));
+  if(s.startsWith('rotina:')) return D.rotinas?.[s.slice(7)]?.nome || T`Rotinas`;
+  if(s.startsWith('p:')) return (pessoaPorId(s.slice(2))||{}).nome || T`a pessoa`;
+  if(s.startsWith('lista:')){ const n={agora:T`Pendências`, precisa:T`Responder`, prometeu:T`Prometi`, outros:T`Aguardando`, tarefas:T`Tarefas`, adiados:T`Adiados`,rotinas:T`Rotinas`,rascunhos:T`Rascunhos e agendadas`}[s.slice(6)]; return n||T`a lista`; }
+  return {pessoas:T`Pessoas`, dia:T`Fechar o dia`, estilo:T`Seu jeito`, ajustes:T`Ajustes`, busca:T`a busca`}[s] || T`a tela anterior`;
 }
 function voltar(){
   const v=UI.hist.pop(); if(!v) return;
@@ -159,6 +160,8 @@ const ICON = {
   stop:'<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M9 9l6 6M15 9l-6 6"/></svg>',
   pen:'<svg class="ic" viewBox="0 0 24 24"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>',
   moon:'<svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>',
+  repetir:'<svg class="ic" viewBox="0 0 24 24"><path d="M17 3l3.5 3.5L17 10"/><path d="M3.5 11.5v-1a4 4 0 0 1 4-4h13"/><path d="M7 21l-3.5-3.5L7 14"/><path d="M20.5 12.5v1a4 4 0 0 1-4 4h-13"/></svg>',
+  pausa:'<svg class="ic" viewBox="0 0 24 24"><path d="M9 7v10M15 7v10" stroke-width="2.4"/></svg>',
   clock:'<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>',
   home:'<svg class="ic" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></svg>',
   flag:'<svg class="ic" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></svg>',
@@ -195,47 +198,46 @@ const ICON = {
 // ======================================================================
 // tempo
 // ======================================================================
-const DIAS=['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
-const MESES=['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'];
 const cap = s => s ? s[0].toUpperCase()+s.slice(1) : s;
 function agora(){ return Date.now()/1000; }
 function rel(ts){
   if(!ts) return '';
   const d = agora() - Number(ts);
-  if(d < 50) return 'agora';
-  if(d < 3600) return Math.round(d/60)+' min';
+  if(d < 50) return T`agora`;
+  if(d < 3600) return T`${Math.round(d/60)} min`;   // haQuanto() conta com "min" e "h" no fim
   const dt=new Date(ts*1000), ont=new Date(); ont.setDate(ont.getDate()-1);
   if(dt.toDateString()===new Date().toDateString()) return Math.round(d/3600)+'h';
-  if(dt.toDateString()===ont.toDateString()) return 'ontem';
+  if(dt.toDateString()===ont.toDateString()) return T`ontem`;
   if(d < 6*86400) return DIAS[dt.getDay()];
-  return dt.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
+  return diaMes(dt);
 }
 function hhmm(ts){ return new Date(ts*1000).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}); }
 function diaRotulo(ts){
   const dt=new Date(ts*1000), hoje=new Date(), ont=new Date(); ont.setDate(hoje.getDate()-1);
-  if(dt.toDateString()===hoje.toDateString()) return 'Hoje';
-  if(dt.toDateString()===ont.toDateString()) return 'Ontem';
-  return cap(DIAS[dt.getDay()])+', '+dt.getDate()+' de '+MESES[dt.getMonth()];
+  if(dt.toDateString()===hoje.toDateString()) return T`Hoje`;
+  if(dt.toDateString()===ont.toDateString()) return T`Ontem`;
+  return cap(DIAS[dt.getDay()])+', '+diaPorExtenso(dt);
 }
-function dataLonga(){ const d=new Date(); return cap(DIAS[d.getDay()])+', '+d.getDate()+' de '+MESES[d.getMonth()]; }
+function dataLonga(){ const d=new Date(); return cap(DIAS[d.getDay()])+', '+diaPorExtenso(d); }
 function prazoInfo(p){
-  if(!p || typeof p!=='string') return {txt:'', cls:'', ord:9e15, grupo:'Sem prazo'};
+  if(!p || typeof p!=='string') return {txt:'', curto:'', cls:'', ord:9e15, grupo:T`Sem prazo`};
   const temHora = p.includes('T');
   const d = new Date(temHora ? p : p+'T23:59:59.999');
-  if(isNaN(d)) return {txt:p, cls:'', ord:9e15, grupo:'Sem prazo'};
+  if(isNaN(d)) return {txt:p, curto:p, cls:'', ord:9e15, grupo:T`Sem prazo`};
   const hoje=new Date(); const h0=new Date(hoje.getFullYear(),hoje.getMonth(),hoje.getDate());
   const dd=new Date(d.getFullYear(),d.getMonth(),d.getDate());
   const dias=Math.round((dd-h0)/86400000);
   const hora = temHora ? ' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}) : '';
-  let txt, cls='', grupo;
-  if(d < hoje){ txt='atrasada · '+(dias===0?'hoje':dd.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'}))+hora; cls='late'; grupo='Atrasadas'; }
-  else if(dias===0){ txt='hoje'+hora; cls='today'; grupo='Hoje'; }
-  else if(dias===1){ txt='amanhã'+hora; grupo='Amanhã'; }
-  else if(dias<7){ txt=DIAS[d.getDay()]+hora; grupo='Esta semana'; }
-  else { txt=dd.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})+hora; grupo='Depois'; }
-  return {txt, cls, ord:d.getTime(), grupo};
+  // curto: sem o "atrasada" ou o "hoje", para onde o grupo ou a cor já dizem
+  let txt, curto, cls='', grupo;
+  if(d < hoje){ curto=(dias===0?T`hoje`:diaMes(dd))+hora; txt=T`atrasada · ${curto}`; cls='late'; grupo=T`Atrasadas`; }
+  else if(dias===0){ txt=T`hoje`+hora; curto=hora.trim(); cls='today'; grupo=T`Hoje`; }
+  else if(dias===1){ txt=T`amanhã`+hora; grupo=T`Amanhã`; }
+  else if(dias<7){ txt=DIAS[d.getDay()]+hora; grupo=T`Esta semana`; }
+  else { txt=diaMes(dd)+hora; grupo=T`Depois`; }
+  return {txt, curto:curto??txt, cls, ord:d.getTime(), grupo};
 }
-function tamanho(b){ if(!b) return ''; if(b<1024) return b+' B'; if(b<1048576) return Math.round(b/1024)+' KB'; return (b/1048576).toFixed(b<10485760?1:0).replace('.',',')+' MB'; }
+function tamanho(b){ if(!b) return ''; if(b<1024) return b+' B'; if(b<1048576) return T`${Math.round(b/1024)} KB`; return T`${(b/1048576).toFixed(b<10485760?1:0).replace('.',IDIOMA==='en'?'.':',')} MB`; }
 
 // ======================================================================
 // emojis (os mais usados no Slack; os do espaço vêm de ESC.emojis)
@@ -281,10 +283,10 @@ function fmtSlack(t){
   s=s.replace(/```([\s\S]*?)```/g,(_,c)=>put('<pre>'+esc(decodeEnt(c.replace(/^\n/,'')))+'</pre>'));
   s=s.replace(/`([^`\n]+)`/g,(_,c)=>put('<code>'+esc(decodeEnt(c))+'</code>'));
   const me=meId();
-  s=s.replace(/<@([UW][A-Z0-9]+)(?:\|([^>]*))?>/g,(_,id,n)=>put(`<span class="men${id===me?' me':''}">@${esc(n||'alguém')}</span>`));
-  s=s.replace(/<#([CG][A-Z0-9]+)(?:\|([^>]*))?>/g,(_,id,n)=>put(`<a class="men" tabindex="0" role="link" data-canal="${esc(id)}">#${esc(n||'canal')}</a>`));
+  s=s.replace(/<@([UW][A-Z0-9]+)(?:\|([^>]*))?>/g,(_,id,n)=>put(`<span class="men${id===me?' me':''}">@${esc(n||T`alguém`)}</span>`));
+  s=s.replace(/<#([CG][A-Z0-9]+)(?:\|([^>]*))?>/g,(_,id,n)=>put(`<a class="men" tabindex="0" role="link" data-canal="${esc(id)}">#${esc(n||T`canal`)}</a>`));
   s=s.replace(/<!(here|channel|everyone)(?:\|[^>]*)?>/g,(_,n)=>put(`<span class="men me">@${n}</span>`));
-  s=s.replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g,(_,n)=>put(`<span class="men">${esc(n||'@grupo')}</span>`));
+  s=s.replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g,(_,n)=>put(`<span class="men">${esc(n||T`@grupo`)}</span>`));
   s=s.replace(/<!date\^[^|>]*\|([^>]*)>/g,(_,n)=>put(esc(n)));
   s=s.replace(/<((?:https?|mailto):[^|>]+)(?:\|([^>]+))?>/g,(_,u,l)=>{ const url=decodeEnt(u); return put(`<a tabindex="0" role="link" data-url="${esc(url)}" title="${esc(url)}">${esc(l?decodeEnt(l):encurta(u))}</a>`); });
   s=esc(decodeEnt(s));
@@ -377,21 +379,21 @@ function pedidoAdiado(i){ return adiado(i.key,i.n||0,ultimaCobranca(i)); }
 function okKey(x){ return 'ok:'+x.key+':'+(x.ultima_ts||x.ts||''); }
 function espera(desde){
   const d=agora()-desde;
-  if(d<60) return 'agora';
-  if(d<3600) return 'há '+Math.floor(d/60)+' min';
+  if(d<60) return T`agora`;
+  if(d<3600) return T`há ${Math.floor(d/60)} min`;
   // "há 2h05" (até 3 horas, com os minutos); depois "há 5h"
   if(d<86400){ let h=Math.floor(d/3600), m=Math.round((d%3600)/60); if(m===60){ h++; m=0; }
-    return 'há '+h+'h'+(h<3&&m?String(m).padStart(2,'0'):''); }
-  const dias=Math.round(d/86400); return 'há '+dias+' dia'+(dias>1?'s':'');
+    return T`há ${h}h${h<3&&m?String(m).padStart(2,'0'):''}`; }
+  const dias=Math.round(d/86400); return dias===1?T`há 1 dia`:T`há ${dias} dias`;
 }
 function calor(desde, n){ const h=(agora()-desde)/3600; if(h>=24||n>=3) return 'fervendo'; if(h>=2||n>=2) return 'quente'; return ''; }
 function cobrou(i){
   if(i.x?.tipo==='mencao'){
     const n=i.x.marcacoes?.length||i.n;
-    return n>1?n+' menções':'1 menção';
+    return n>1?T`${n} menções`:T`1 menção`;
   }
   if((i.n||1)<2) return '';
-  return (i.pessoas||[]).length>1 ? i.n+' pedidos' : 'cobrou '+i.n+'×';
+  return (i.pessoas||[]).length>1 ? T`${i.n} pedidos` : T`cobrou ${i.n}×`;
 }
 function esperaSeguida(c){
   const ms=c.mensagens||[]; let ult=-1; ms.forEach((m,i)=>{ if(m.eu) ult=i; });
@@ -419,11 +421,11 @@ function attrAlvo(al){ return al&&al.channel ? `data-abrir="${esc(al.channel)}"$
 function quandoCurto(ts){
   ts=Number(ts||0); if(!ts) return '';
   const dia=diaRotulo(ts);
-  return dia==='Hoje' ? hhmm(ts) : dia==='Ontem' ? 'ontem '+hhmm(ts) : new Date(ts*1000).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'});
+  return dia===T`Hoje` ? hhmm(ts) : dia===T`Ontem` ? T`ontem ${hhmm(ts)}` : diaMes(new Date(ts*1000));
 }
 function primeiroNome(n){ return String(n||'').replace(/^@/,'').trim().split(/\s+/)[0] || ''; }
 function ehEu(nome){ const me=(D&&D.me)||{}, n=semAcento(String(nome||'').replace(/^@/,'').trim()); return !!n && (n===semAcento(me.nomeCompleto) || n===semAcento(me.userName)); }
-function nomeCurtoDe(nome, maiuscula){ return ehEu(nome) ? (maiuscula?'Você':'você') : primeiroNome(nome); }
+function nomeCurtoDe(nome, maiuscula){ return ehEu(nome) ? (maiuscula?T`Você`:T`você`) : primeiroNome(nome); }
 // "Rui · 14:32" (ontem: "Rui · ontem 14:32")
 function quemQuando(o){ return o ? [nomeCurtoDe(o.de, true), quandoCurto(o.ts)].filter(Boolean).join(' · ') : ''; }
 // texto do Slack sem marcação, para citar numa linha. Só as sequências do Slack saem: o texto que a ponte
@@ -431,9 +433,9 @@ function quemQuando(o){ return o ? [nomeCurtoDe(o.de, true), quandoCurto(o.ts)].
 function textoPlano(t){
   const cod=[]; const guardar=c=>{ cod.push(c); return '\u0001'+(cod.length-1)+'\u0002'; };
   const s=String(t||'').replace(/```([\s\S]*?)```/g,(_,c)=>' '+guardar(c)+' ').replace(/`([^`\n]+)`/g,(_,c)=>guardar(c))
-    .replace(/<@[UW][A-Z0-9]+\|([^>]*)>/g,'@$1').replace(/<@[UW][A-Z0-9]+>/g,'@alguém')
+    .replace(/<@[UW][A-Z0-9]+\|([^>]*)>/g,'@$1').replace(/<@[UW][A-Z0-9]+>/g,T`@alguém`)
     .replace(/<#[CG][A-Z0-9]+(?:\|([^>]*))?>/g,(_,n)=>'#'+(n||'canal'))
-    .replace(/<!(here|channel|everyone)(?:\|[^>]*)?>/g,'@$1').replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g,(_,n)=>n||'@grupo')
+    .replace(/<!(here|channel|everyone)(?:\|[^>]*)?>/g,'@$1').replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g,(_,n)=>n||T`@grupo`)
     .replace(/<![a-z]+(?:\^[^|>]*)?(?:\|([^>]*))?>/g,(_,n)=>n||'')
     .replace(/<([a-z][a-z0-9+.\-]*:[^\s|>]+)(?:\|([^>]+))?>/gi,(_,u,l)=>l||u.replace(/^mailto:/i,''))
     // *negrito*, _itálico_ e ~riscado~, também um dentro do outro (o snake_case fica); como no
@@ -457,42 +459,42 @@ function emojiTexto(t){
 // texto do Slack para copiar: sem marcação, com as quebras de linha e o endereço de cada link
 function textoCopiar(t){
   const link=(u,l)=>{ const e=u.replace(/^mailto:/,''); return !l||l===e||l===u ? e : l+' ('+e+')'; };
-  return decodeEnt(String(t||'').replace(/<@[UW][A-Z0-9]+\|([^>]*)>/g,'@$1').replace(/<@[UW][A-Z0-9]+>/g,'@alguém')
-    .replace(/<#[CG][A-Z0-9]+\|([^>]*)>/g,'#$1').replace(/<#[CG][A-Z0-9]+>/g,'#canal')
-    .replace(/<!(here|channel|everyone)(?:\|[^>]*)?>/g,'@$1').replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g,(_,n)=>n||'@grupo')
+  return decodeEnt(String(t||'').replace(/<@[UW][A-Z0-9]+\|([^>]*)>/g,'@$1').replace(/<@[UW][A-Z0-9]+>/g,T`@alguém`)
+    .replace(/<#[CG][A-Z0-9]+\|([^>]*)>/g,'#$1').replace(/<#[CG][A-Z0-9]+>/g,T`#canal`)
+    .replace(/<!(here|channel|everyone)(?:\|[^>]*)?>/g,'@$1').replace(/<!subteam\^[A-Z0-9]+(?:\|([^>]*))?>/g,(_,n)=>n||T`@grupo`)
     .replace(/<![a-z]+(?:\^[^|>]*)?(?:\|([^>]*))?>/g,(_,n)=>n||'').replace(/<([^|>]+)(?:\|([^>]*))?>/g,(_,u,l)=>link(u,l)));
 }
 // Códigos de erro do Slack (is_archived, not_in_channel…) em frase simples. O que já
 // vem em português (do próprio Fio) só ganha a maiúscula e o ponto final.
 const ERROS_SLACK={
-  not_in_channel:'Você não está nesta conversa.', channel_not_found:'O Slack não achou esta conversa.',
-  is_archived:'A conversa foi arquivada.', msg_too_long:'A mensagem é longa demais.', no_text:'A mensagem está vazia.',
-  edit_window_closed:'O prazo para editar esta mensagem acabou.', cant_update_message:'O Slack não deixa editar esta mensagem.',
-  cant_delete_message:'O Slack não deixa apagar esta mensagem.', message_not_found:'A mensagem não existe mais.',
-  ratelimited:'O Slack pediu uma pausa. Tente de novo daqui a pouco.', restricted_action:'O Slack não permite isso neste espaço.',
-  no_permission:'Você não tem permissão para isso.', already_reacted:'Você já reagiu com este emoji.',
-  no_reaction:'Esta reação já tinha saído.', too_many_reactions:'A mensagem chegou ao limite de reações.',
-  invalid_name:'O Slack não conhece este emoji.', time_in_past:'O horário já passou.', time_too_far:'O horário está longe demais.',
-  invalid_time:'O Slack não aceitou o horário.', not_authed:'O Slack desconectou. Abra o Slack e tente de novo.',
-  invalid_auth:'O Slack desconectou. Abra o Slack e tente de novo.', token_revoked:'O Slack desconectou. Abra o Slack e tente de novo.',
-  file_too_large:'O arquivo é grande demais para o Slack.',
+  not_in_channel:T`Você não está nesta conversa.`, channel_not_found:T`O Slack não achou esta conversa.`,
+  is_archived:T`A conversa foi arquivada.`, msg_too_long:T`A mensagem é longa demais.`, no_text:T`A mensagem está vazia.`,
+  edit_window_closed:T`O prazo para editar esta mensagem acabou.`, cant_update_message:T`O Slack não deixa editar esta mensagem.`,
+  cant_delete_message:T`O Slack não deixa apagar esta mensagem.`, message_not_found:T`A mensagem não existe mais.`,
+  ratelimited:T`O Slack pediu uma pausa. Tente de novo daqui a pouco.`, restricted_action:T`O Slack não permite isso neste espaço.`,
+  no_permission:T`Você não tem permissão para isso.`, already_reacted:T`Você já reagiu com este emoji.`,
+  no_reaction:T`Esta reação já tinha saído.`, too_many_reactions:T`A mensagem chegou ao limite de reações.`,
+  invalid_name:T`O Slack não conhece este emoji.`, time_in_past:T`O horário já passou.`, time_too_far:T`O horário está longe demais.`,
+  invalid_time:T`O Slack não aceitou o horário.`, not_authed:T`O Slack desconectou. Abra o Slack e tente de novo.`,
+  invalid_auth:T`O Slack desconectou. Abra o Slack e tente de novo.`, token_revoked:T`O Slack desconectou. Abra o Slack e tente de novo.`,
+  file_too_large:T`O arquivo é grande demais para o Slack.`,
 };
 // Erros técnicos da ligação com o Slack (cdp.py), da rede e do disco: a frase simples no lugar do jargão
 const ERROS_TECNICOS=[
-  [/^(timeout em |timed out$)/,'O Slack demorou para responder. Tente de novo.'],
-  [/^(não conectado$|conexão fechada|handshake|ws_url)/,'O Slack não está conectado ao Fio.'],
-  [/^net::/,'A conexão falhou. Confira a internet e tente de novo.'],
-  [/^http 40[13]$/,'O Slack não liberou este arquivo.'],
-  [/^http /,'O Slack não entregou o arquivo. Tente de novo.'],
+  [/^(timeout em |timed out$)/,T`O Slack demorou para responder. Tente de novo.`],
+  [/^(não conectado$|conexão fechada|handshake|ws_url)/,T`O Slack não está conectado ao Fio.`],
+  [/^net::/,T`A conexão falhou. Confira a internet e tente de novo.`],
+  [/^http 40[13]$/,T`O Slack não liberou este arquivo.`],
+  [/^http /,T`O Slack não entregou o arquivo. Tente de novo.`],
   // a resposta da API que não veio em JSON (agent.js: "http_502"), como numa queda do Slack
-  [/^http_429$/,'O Slack pediu uma pausa. Tente de novo daqui a pouco.'],
-  [/^http_\d+$/,'O Slack não respondeu direito. Tente de novo daqui a pouco.'],
-  [/^(JS: |[A-Z]\w*\.\w+: |\[Errno|['"])|line \d+ column \d+ \(char \d+\)$/,'Algo deu errado. Tente de novo.'],
+  [/^http_429$/,T`O Slack pediu uma pausa. Tente de novo daqui a pouco.`],
+  [/^http_\d+$/,T`O Slack não respondeu direito. Tente de novo daqui a pouco.`],
+  [/^(JS: |[A-Z]\w*\.\w+: |\[Errno|['"])|line \d+ column \d+ \(char \d+\)$/,T`Algo deu errado. Tente de novo.`],
 ];
 function erroSlack(cod){
   const c=String(cod||'').trim();
-  if(!c) return 'Confira a conexão.';
-  if(/^[a-z_]+$/.test(c)) return (Object.hasOwn(ERROS_SLACK,c)&&ERROS_SLACK[c])||'O Slack recusou o pedido.';
+  if(!c) return T`Confira a conexão.`;
+  if(/^[a-z_]+$/.test(c)) return (Object.hasOwn(ERROS_SLACK,c)&&ERROS_SLACK[c])||T`O Slack recusou o pedido.`;
   for(const [re,txt] of ERROS_TECNICOS) if(re.test(c)) return txt;
   // "o Slack recusou foto.png (file_too_large)": a frase do Fio, com o código traduzido quando conhecido
   const m=/^(.+?) \(([A-Za-z_]+)\)$/.exec(c);
@@ -501,12 +503,12 @@ function erroSlack(cod){
 }
 function curto(t, n){ t=String(t||''); return t.length>n ? t.slice(0,n-1).trimEnd()+'…' : t; }
 // "Rui: “subi o hotfix” · 14:32": a mensagem que mostrou que a tarefa foi feita
-function provaTxt(p){ return p ? `${nomeCurtoDe(p.de,true)||'Alguém'}: “${curto(textoPlano(p.texto),70)}”`+(p.ts?' · '+quandoCurto(p.ts):'') : ''; }
+function provaTxt(p){ return p ? `${nomeCurtoDe(p.de,true)||T`Alguém`}: “${curto(textoPlano(p.texto),70)}”`+(p.ts?' · '+quandoCurto(p.ts):'') : ''; }
 // quem pode ser arrastado para Pessoas (só com o modo líder ligado)
 function attrPessoa(uid, nome, av){
   if(!uid || !/^[UW]/.test(uid) || uid===meId() || !cfg().modo_lider) return '';
   const ja=(D.equipe||[]).some(p=>p.id===uid);
-  return `draggable="true" data-arr-id="${esc(uid)}" data-arr-nome="${esc(nome||'')}" data-arr-av="${esc(av||'')}"`+(ja?'':` title="Arraste para “Pessoas”, na lateral"`);
+  return `draggable="true" data-arr-id="${esc(uid)}" data-arr-nome="${esc(nome||'')}" data-arr-av="${esc(av||'')}"`+(ja?'':' title="'+T`Arraste para “Pessoas”, na lateral`+'"');
 }
 // pessoas do Slack: da equipe, da lista do espaço (ESC.usuarios) ou do que o Fio já leu dela
 function pessoaPorId(uid){
@@ -522,7 +524,7 @@ function precisaTodos(){
   for(const x of P().voce||[]){
     if(feito(okKey(x))) continue;
     out.push({kind:'aw', key:x.key, ok:okKey(x), desde:Number(x.desde), n:x.n||1, pessoas:x.pessoas||[], de:x.de||'?', avatar:x.avatar,
-      onde: x.tipo==='dm'?'mensagem direta':label(x.label), titulo:x.titulo, texto:x.texto||'', alvo:alvoAw(x), x});
+      onde: x.tipo==='dm'?T`mensagem direta`:label(x.label), titulo:x.titulo, texto:x.texto||'', alvo:alvoAw(x), x});
   }
   // conversa acompanhada em que a última mensagem é sua: você já respondeu (o Claude confirma na próxima leitura)
   const respondeu=c=>{ const u=(c.mensagens||[]).slice(-1)[0]; return !!(u && u.eu); };
@@ -537,9 +539,9 @@ function precisaTodos(){
 // quem espera: quem pediu (não quem escreveu por último)
 function quemEspera(i){
   const ps=(i.pessoas||[]).filter(Boolean);
-  if(ps.length>2) return {nome:ps[0]+' e mais '+(ps.length-1), plural:true};
+  if(ps.length>2) return {nome:T`${ps[0]} e mais ${ps.length-1}`, plural:true};
   if(ps.length===2) return {nome:ps[0]+' e '+ps[1], plural:true};
-  return {nome:ps[0]||i.de||'Alguém', plural:false};
+  return {nome:ps[0]||i.de||T`Alguém`, plural:false};
 }
 function precisaItens(){ return precisaTodos().filter(i=>!pedidoAdiado(i)); }
 function promessasTodas(){
@@ -556,7 +558,7 @@ function outrosTodos(){
   const out=[];
   for(const x of P().outros||[]){ const ok='ok:'+x.key+':'+x.ts; if(feito(ok)) continue;
     out.push({kind:'ao', key:x.key, ok, quem:x.quem||'', avatar:x.avatar, texto:x.texto||'', desde:Number(x.ts),
-      onde:x.tipo==='dm'?'mensagem direta':label(x.label), alvo:{channel:x.channel, thread:x.thread_ts||null}, x}); }
+      onde:x.tipo==='dm'?T`mensagem direta`:label(x.label), alvo:{channel:x.channel, thread:x.thread_ts||null}, x}); }
   for(const c of seguidas()) for(const a of ((c.analise||{}).aguardando_de||[])){
     const key=chaveAg(c.k,a); if(feito(key)) continue;
     const u=a.quem_id && pessoaPorId(a.quem_id);
@@ -578,18 +580,18 @@ function tarefasAbertas(){
     .map(t=>({...t,pi:prazoInfo(t.prazo),alvo:alvoTarefa(t)})).sort((a,b)=>a.pi.ord-b.pi.ord);
 }
 function contagem(prazo){
-  if(!prazo) return {txt:'sem prazo', cls:''};
+  if(!prazo) return {txt:T`sem prazo`, cls:''};
   const pi=prazoInfo(prazo);
   if(prazo.includes('T')){
     const t=new Date(prazo).getTime()/1000, d=t-agora();
-    if(d<0){ const h=-d/3600; return {txt:'atrasada '+(h<1?Math.max(1,Math.round(-d/60))+' min':h<48?Math.round(h)+'h':Math.round(h/24)+' dias'), cls:'fervendo'}; }
+    if(d<0){ const h=-d/3600; return {txt:T`atrasada ${h<1?T`${Math.max(1,Math.round(-d/60))} min`:h<48?Math.round(h)+'h':T`${Math.round(h/24)} dias`}`, cls:'fervendo'}; }
     // hoje: "hoje às 16:00"; na última hora, quanto falta
-    if(pi.grupo==='Hoje') return {txt:d<3600?'em '+Math.max(1,Math.round(d/60))+' min · '+hhmm(t):'hoje às '+hhmm(t), cls:d<7200?'fervendo':'quente'};
+    if(pi.grupo===T`Hoje`) return {txt:d<3600?T`em ${Math.max(1,Math.round(d/60))} min · ${hhmm(t)}`:T`hoje às ${hhmm(t)}`, cls:d<7200?'fervendo':'quente'};
   }
-  if(pi.cls==='late') return {txt:'atrasada · '+pi.txt.replace(/^atrasada · /,''), cls:'fervendo'};
+  if(pi.cls==='late') return {txt:pi.txt, cls:'fervendo'};
   return {txt:pi.txt, cls:pi.cls==='today'?'quente':''};
 }
-function paraHoje(g){ return g==='Hoje'||g==='Atrasadas'; }
+function paraHoje(g){ return g===T`Hoje`||g===T`Atrasadas`; }
 function hoje0(){ const x=new Date(); x.setHours(0,0,0,0); return x.getTime()/1000; }
 function ultimaAtividade(c){ const u=(c.mensagens||[]).slice(-1)[0]; return Number(u?u.ts:c.adicionado||0); }
 // a conversa acompanhada que corresponde a um chat aberto (thread primeiro)

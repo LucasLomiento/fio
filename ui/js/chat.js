@@ -7,7 +7,8 @@ const ENVIOS = {};       // pedido -> {k, texto, arquivos, onde}  (mensagem "env
 const MAX_ARQ = 50*1048576;
 function chaveCH(ch, th){ return th ? ch+':'+th : ch; }
 function chaveRasc(ch, th){ return th ? 't:'+ch+':'+th : 'c:'+ch; }
-function haQuanto(ts){ const r=rel(ts); return r==='agora'?'agora':/(min|h)$/.test(r)?'há '+r:r; }
+function chaveCaixa(c){ return c.rotina ? 'r:'+c.rotina : chaveRasc(c.ch,c.th); }   // a rotina tem o rascunho dela
+function haQuanto(ts){ const r=rel(ts); return /\d ?(min|h)$/.test(r)?T`há ${r}`:r; }
 function chatAberto(){ return UI.sel && UI.sel.startsWith('c:') ? UI.sel.slice(2) : null; }
 
 function abrirChat(ch, opts={}){
@@ -72,7 +73,7 @@ function renderChat(M, ch, forcar){
   const assinatura=assinaturaDaFila(ch), nova=chatMontado!==ch || !$('#msgs');
   if(nova){
     M.innerHTML=`<div class="head" id="chead"></div><div id="cav"></div><div id="msgs" role="region" aria-labelledby="nome-chat"></div>${barraNovas('main')}${composerHTML('main')}
-      <div class="solta" id="solta-main">${ICON.upload}<div class="big">Solte para anexar</div><div class="muted">Os arquivos vão junto com a próxima mensagem</div></div>`;
+      <div class="solta" id="solta-main">${ICON.upload}<div class="big">${T`Solte para anexar`}</div><div class="muted">${T`Os arquivos vão junto com a próxima mensagem`}</div></div>`;
     chatMontado=ch;
     prepararComposer('main', ch, null);
     $('#msgs').addEventListener('scroll', ()=>rolouChat(ch), {passive:true});
@@ -99,7 +100,7 @@ function carregarAntigas(ch){
   c.antigas=true; send({action:'chat_antigas', channel:ch, antes:c.mensagens[0].ts});
   const t=$('#mais-topo');
   if(t){
-    t.innerHTML='<span class="spin"></span>Carregando mensagens anteriores…';
+    t.innerHTML=`<span class="spin"></span>${T`Carregando mensagens anteriores…`}`;
     t._assinatura=null;
   }
 }
@@ -158,7 +159,7 @@ function conferirNovas(P,onde,ms,seguirFim){
   P._desdeNova=desde;
   const b=$('#novas-'+onde);
   b.dataset.primeira=novas[0].ts;
-  b.innerHTML=ICON.chev+(novas.length===1?'1 nova mensagem':novas.length+' novas mensagens');
+  b.innerHTML=ICON.chev+(novas.length===1?T`1 nova mensagem`:T`${novas.length} novas mensagens`);
   b.hidden=false;
 }
 function irAteNovas(b){
@@ -217,18 +218,18 @@ function pintarCabecalho(ch){
   const seg=(D.seguidas||{})[ch], segTh=seg?[]:threadsSeguidas(ch);
   const av = r.tipo==='dm' ? avatar(r.avatar||(so.pessoa&&so.pessoa.avatar), r.label, 'lg') : avatar(null, r.label, 'lg', r.tipo);
   const tema=(so.tema||so.descricao||'').replace(/\n+/g,' ');
-  const tipo=so.dm || r.tipo==='dm'?'Mensagem direta':r.tipo==='grupo'?'Conversa em grupo':r.tipo==='privado'?'Canal privado':'Canal';
-  const sub=[so.membros&&!so.dm?so.membros+(so.membros===1?' pessoa':' pessoas'):'',tema?fmtSlack(tema):''].filter(Boolean).join(' · ');
+  const tipo=so.dm || r.tipo==='dm'?T`Mensagem direta`:r.tipo==='grupo'?T`Conversa em grupo`:r.tipo==='privado'?T`Canal privado`:T`Canal`;
+  const sub=[so.membros&&!so.dm?so.membros+(so.membros===1?T` pessoa`:T` pessoas`):'',tema?fmtSlack(tema):''].filter(Boolean).join(' · ');
   const titulo=String(r.label||ch).replace(/^[#@]/,'');
   const html=`${av}<div class="tx"><h1 id="nome-chat" title="${esc(r.label)}">${esc(titulo)}</h1>
     <div class="sub" title="${esc(textoPlano(tema)||tipo)}">${sub||tipo}</div></div>
     <div class="acts">
-      ${seg?`<button class="btn ghost sm seguido" data-rtab="claude" title="Ver o resumo e as tarefas que o Claude acompanha">${ICON.check} Acompanhando</button>`
-        : segTh.length===1 ? `<button class="btn ghost sm seguido" data-thread="${esc(segTh[0].thread_ts)}" title="Abrir a thread que o Claude acompanha">${ICON.thread} 1 thread</button>`
-        : segTh.length ? `<button class="btn ghost sm seguido" data-x="threads-seg" data-ch="${esc(ch)}" title="Escolher uma thread que o Claude acompanha">${ICON.thread} ${segTh.length} threads</button>`
-        :`<button class="btn sm" data-seguir="${esc(ch)}" aria-label="Acompanhar com o Claude" title="O Claude lê as novidades, resume e separa suas tarefas">${ICON.plus}<span>Acompanhar<span class="opc"> com o Claude</span></span></button>`}
-      <button class="btn ghost sm" data-fav="${esc(ch)}" aria-pressed="${fav}" aria-label="Favorita" title="${fav?'Tirar dos favoritos':'Fixar nos favoritos do Fio'}">${fav?ICON.starOn:ICON.star}</button>
-      <button class="btn ghost sm" data-noslack="${esc(ch)}" title="Abrir esta conversa no Slack" aria-label="Abrir no Slack">${ICON.ext}<span>Slack</span></button>
+      ${seg?`<button class="btn ghost sm seguido" data-rtab="claude" title="${T`Ver o resumo e as tarefas que o Claude acompanha`}">${ICON.check} ${T`Acompanhando`}</button>`
+        : segTh.length===1 ? `<button class="btn ghost sm seguido" data-thread="${esc(segTh[0].thread_ts)}" title="${T`Abrir a thread que o Claude acompanha`}">${ICON.thread} ${T`1 thread`}</button>`
+        : segTh.length ? `<button class="btn ghost sm seguido" data-x="threads-seg" data-ch="${esc(ch)}" title="${T`Escolher uma thread que o Claude acompanha`}">${ICON.thread} ${T`${segTh.length} threads`}</button>`
+        :`<button class="btn sm" data-seguir="${esc(ch)}" aria-label="${T`Acompanhar com o Claude`}" title="${T`O Claude lê as novidades, resume e separa suas tarefas`}">${ICON.plus}<span>${T`Acompanhar`}<span class="opc"> ${T`com o Claude`}</span></span></button>`}
+      <button class="btn ghost sm" data-fav="${esc(ch)}" aria-pressed="${fav}" aria-label="${T`Favorita`}" title="${fav?T`Tirar dos favoritos`:T`Fixar nos favoritos do Fio`}">${fav?ICON.starOn:ICON.star}</button>
+      <button class="btn ghost sm" data-noslack="${esc(ch)}" title="${T`Abrir esta conversa no Slack`}" aria-label="${T`Abrir no Slack`}">${ICON.ext}<span>Slack</span></button>
     </div>`;
   atualizarTrecho(el,html);
   indicarDestino('main',ch);
@@ -244,7 +245,7 @@ function pintarAviso(ch){
   UI.avisoItem=null;
   const el=$('#cav'); if(!el) return;
   if(!D.slack_ok){
-    atualizarTrecho(el,`<div class="aviso"><span class="dot err"></span><div class="tx"><div class="a">Slack desconectado</div><div class="b">O envio e as atualizações estão pausados.</div></div><div class="acts"><button class="btn sm" data-sel="ajustes">Como conectar</button></div></div>`);
+    atualizarTrecho(el,`<div class="aviso"><span class="dot err"></span><div class="tx"><div class="a">${T`Slack desconectado`}</div><div class="b">${T`O envio e as atualizações estão pausados.`}</div></div><div class="acts"><button class="btn sm" data-sel="ajustes">${T`Como conectar`}</button></div></div>`);
     return;
   }
   const i=pendenciaDoChat(ch,painelVisivel() && UI.rtab==='thread'?UI.thread?.ts:null);
@@ -254,13 +255,13 @@ function pintarAviso(ch){
   const naThread = i.alvo.thread && !(painelVisivel() && UI.rtab==='thread' && UI.thread?.ts===i.alvo.thread);
   const qe=quemEspera(i), origem=dadosOrigem(i,i.c);
   const link=origem?.ts?attrAlvo({...i.alvo,thread:i.alvo.thread||origem.thread_ts,msg:origem.ts}):'';
-  const previa=(i.alvo.thread?'Na thread · ':'')+(textoPlano(i.texto)||'Mensagem sem texto');
-  atualizarTrecho(el,`<div class="aviso pedido-chat"><div class="tx"><div class="a">${esc(qe.nome)} ${qe.plural?'esperam':'espera'} sua resposta <span class="${cl||'warn'}">${espera(i.desde)}</span>${cb?` · <span class="${cl}">${cb}</span>`:''}</div>
-    ${link?`<button class="b" ${link} title="Ir à mensagem · ${esc(previa)}">${esc(curto(previa,160))}</button>`:`<div class="b" title="${esc(previa)}">${esc(curto(previa,160))}</div>`}</div>
-    <div class="acts">${naThread?`<button class="btn sm" data-thread="${esc(i.alvo.thread)}">${ICON.thread} Abrir thread</button>`:''}
-      <button class="btn sm ghost" data-av="escrever" title="Pedir ao Claude uma sugestão de resposta">${ICON.spark} Rascunhar</button>
-      <button class="btn sm ghost" data-av="resolvido" title="Já respondi ou não precisa de resposta">${ICON.check} Já resolvi</button>
-      <button class="btn sm ghost" data-av="adiar">${ICON.clock} Adiar</button></div></div>`);
+  const previa=(i.alvo.thread?T`Na thread · `:'')+(textoPlano(i.texto)||T`Mensagem sem texto`);
+  atualizarTrecho(el,`<div class="aviso pedido-chat"><div class="tx"><div class="a">${qe.plural?T`${esc(qe.nome)} esperam sua resposta`:T`${esc(qe.nome)} espera sua resposta`} <span class="${cl||'warn'}">${espera(i.desde)}</span>${cb?` · <span class="${cl}">${cb}</span>`:''}</div>
+    ${link?`<button class="b" ${link} title="${T`Ir à mensagem · ${esc(previa)}`}">${esc(curto(previa,160))}</button>`:`<div class="b" title="${esc(previa)}">${esc(curto(previa,160))}</div>`}</div>
+    <div class="acts">${naThread?`<button class="btn sm" data-thread="${esc(i.alvo.thread)}">${ICON.thread} ${T`Abrir thread`}</button>`:''}
+      <button class="btn sm ghost" data-av="escrever" title="${T`Pedir ao Claude uma sugestão de resposta`}">${ICON.spark} ${T`Rascunhar`}</button>
+      <button class="btn sm ghost" data-av="resolvido" title="${T`Já respondi ou não precisa de resposta`}">${ICON.check} ${T`Já resolvi`}</button>
+      <button class="btn sm ghost" data-av="adiar">${ICON.clock} ${T`Adiar`}</button></div></div>`);
 }
 
 // Ao mudar de thread a mensagem original continua no lugar, inclusive durante a leitura.
@@ -302,12 +303,12 @@ function pintarMensagens(onde, irFim){
   }
   let h='';
   if(c.erro && !c.mensagens.length){
-    h=`<div class="center-msg"><div class="big">Não consegui abrir esta conversa</div><div>${c.erro==='slack'?'O Slack não está conectado ao Fio.':esc(erroSlack(c.erro))}</div>
-      <div style="margin-top:12px"><button class="btn" data-recarregar="${esc(k)}">${ICON.refresh} Tentar de novo</button></div></div>`;
+    h=`<div class="center-msg"><div class="big">${T`Não consegui abrir esta conversa`}</div><div>${c.erro==='slack'?T`O Slack não está conectado ao Fio.`:esc(erroSlack(c.erro))}</div>
+      <div style="margin-top:12px"><button class="btn" data-recarregar="${esc(k)}">${ICON.refresh} ${T`Tentar de novo`}</button></div></div>`;
   } else if(c.carregando && !c.mensagens.length){
-    h='<div class="carregando" style="padding-top:40px"><span class="spin"></span>Carregando a conversa…</div>';
+    h=`<div class="carregando" style="padding-top:40px"><span class="spin"></span>${T`Carregando a conversa…`}</div>`;
   } else {
-    if(isMain) h+= c.mais ? `<div class="carregando" id="mais-topo">${c.antigas?'<span class="spin"></span>Carregando mensagens anteriores…':`<button class="btn sm ghost" data-antigas="${esc(ch)}">Ver mensagens anteriores</button>`}</div>` : topoChat(ch, c);
+    if(isMain) h+= c.mais ? `<div class="carregando" id="mais-topo">${c.antigas?`<span class="spin"></span>${T`Carregando mensagens anteriores…`}`:`<button class="btn sm ghost" data-antigas="${esc(ch)}">${T`Ver mensagens anteriores`}</button>`}</div>` : topoChat(ch, c);
   }
   if(h) linha('topo',h);
   if(c.mensagens.length) linhasMensagens(c.mensagens, {ch, th, onde, lido:isMain?c.lidoAoAbrir:null},linha);
@@ -356,15 +357,15 @@ function irParaMensagem(P, onde, c, ch){
     // mensagem mais antiga do que o carregado: busca as anteriores (até 8 vezes, 400 mensagens)
     if(onde==='main' && c.mais && Number(ir.ts)<Number(c.mensagens[0].ts) && (ir.voltas||0)<8){ ir.voltas=(ir.voltas||0)+1; carregarAntigas(ch); return; }
     UI.irMsg=null;
-    if(ir.voltas) toast('A mensagem é antiga demais para o Fio carregar aqui', [{t:'Abrir no Slack', fn:()=>send({action:'abrir_conversa', channel:ch, ts:ir.ts})}]);
+    if(ir.voltas) toast(T`A mensagem é antiga demais para o Fio carregar aqui`, [{t:T`Abrir no Slack`, fn:()=>send({action:'abrir_conversa', channel:ch, ts:ir.ts})}]);
   }
 }
 function topoChat(ch, c){
   const r=conversa(ch)||{label:nomeConversa(ch), tipo:tipoDe(nomeConversa(ch))}, so=c.sobre||{};
-  const data=so.criado && !so.dm && r.tipo!=='dm'?' · '+new Date(so.criado*1000).toLocaleDateString('pt-BR'):'';
+  const data=so.criado && !so.dm && r.tipo!=='dm'?' · '+diaMesAno(new Date(so.criado*1000)):'';
   const detalhe=so.tema && so.descricao && so.descricao!==so.tema?`<p>${fmtSlack(so.descricao)}</p>`:'';
   if(c.mensagens.length && !data && !detalhe) return '';
-  return `<div class="topo-chat">Início da conversa${data}${detalhe}</div>`;
+  return `<div class="topo-chat">${T`Início da conversa${data}${detalhe}`}</div>`;
 }
 // Caminho de volta para a fila. Só associa pelo canal e timestamp de origem.
 function pendenciasDaMensagem(ch){
@@ -377,7 +378,7 @@ function linhasMensagens(ms, ctx, linha){
   const porMensagem=new Map();
   for(const i of pendenciasDaMensagem(ctx.ch)){
     const ts=String(i.alvo.msg);
-    const html=`<button class="ref-fila" data-ir-item="${esc(i.key)}" title="Ver em Pendências · ${esc(i.texto)}">${forma(i.tipo)}<span>${esc(curto(i.texto,160))}</span><time class="${i.pi.cls}">${esc(i.rotulo)}</time></button>`;
+    const html=`<button class="ref-fila" data-ir-item="${esc(i.key)}" title="${T`Ver em Pendências · ${esc(i.texto)}`}">${forma(i.tipo)}<span>${esc(curto(i.texto,160))}</span><time class="${i.pi.cls}">${esc(i.rotulo)}</time></button>`;
     porMensagem.set(ts,(porMensagem.get(ts)||'')+html);
   }
   ctx.porMensagem=porMensagem;
@@ -387,7 +388,7 @@ function linhasMensagens(ms, ctx, linha){
   for(const m of ms){
     const dr=ctx.th?'':new Date(m.ts*1000).toDateString();
     if(dr!==dia){ linha('dia:'+dr,`<div class="day">${diaRotulo(m.ts)}</div>`); dia=dr; ant=null; }
-    if(lido && !sep && Number(m.ts)>lido && !m.eu){ linha('novas','<div class="newsep">Novas mensagens<button class="btn sm ghost" data-act="fim-chat">Ir ao fim</button></div>'); sep=true; ant=null; }
+    if(lido && !sep && Number(m.ts)>lido && !m.eu){ linha('novas',`<div class="newsep">${T`Novas mensagens`}<button class="btn sm ghost" data-act="fim-chat">${T`Ir ao fim`}</button></div>`); sep=true; ant=null; }
     const cont = ant && !ant.sistema && !m.sistema && ant.user===m.user && ant.userName===m.userName && Number(m.ts)-Number(ant.ts)<300 && !ant.respostas;
     const editando=UI.editando?.onde===ctx.onde && UI.editando.ts===m.ts;
     const assinatura=editando?'editar':JSON.stringify([m,!!cont,meId(),D.me?.nomeCompleto,time?.has(m.user),
@@ -395,35 +396,35 @@ function linhasMensagens(ms, ctx, linha){
     linha('msg:'+m.ts,assinatura,()=>msgHTML(m,ctx,cont));
     // thread longa: só as últimas 200 respostas vêm, o número é o do Slack
     if(ctx.th && m.ts===ctx.th){ const nr=Math.max(ms.length-1, m.respostas||0);
-      linha('respostas',`<div class="day">${nr?nr+' resposta'+(nr>1?'s':''):'Ainda sem respostas'}</div>`); }
+      linha('respostas',`<div class="day">${nr>1?T`${nr} respostas`:nr?T`1 resposta`:T`Ainda sem respostas`}</div>`); }
     ant=ctx.th && m.ts===ctx.th?null:m;
   }
 }
 function msgHTML(m, ctx, cont){
   const onde=ctx.onde;
-  if(m.sistema) return `<div class="msg sis" data-ts="${esc(m.ts)}" data-onde="${onde}">${esc(m.userName||'')} ${esc(m.sistema)} · ${hhmm(m.ts)}${m.respostas&&!ctx.th?` · <a class="lk" tabindex="0" role="link" data-thread="${esc(m.ts)}">${m.respostas} respostas</a>`:''}</div>`;
+  if(m.sistema) return `<div class="msg sis" data-ts="${esc(m.ts)}" data-onde="${onde}">${esc(m.userName||'')} ${esc(sistemaTxt(m.sistema))} · ${hhmm(m.ts)}${m.respostas&&!ctx.th?` · <a class="lk" tabindex="0" role="link" data-thread="${esc(m.ts)}">${T`${m.respostas} respostas`}</a>`:''}</div>`;
   const ed = UI.editando && UI.editando.ts===m.ts && UI.editando.onde===onde;
   let corpo;
-  if(ed) corpo=`<div class="editbox"><div class="cbox"><textarea id="edit-${onde}" class="edt" data-onde="${onde}" aria-label="Editar mensagem">${esc(UI.editando.texto)}</textarea></div>
-      <div class="row"><button class="btn sm primary" data-edsalvar="${onde}">Salvar</button><button class="btn sm ghost" data-edcancelar="1">Cancelar</button></div></div>`;
-  else corpo=(m.text?`<div class="body${soEmoji(m.text)?' so-emoji':''}">${fmtSlack(m.text)}${m.editada?'<span class="editada">(editada)</span>':''}</div>`:'')
+  if(ed) corpo=`<div class="editbox"><div class="cbox"><textarea id="edit-${onde}" class="edt" data-onde="${onde}" aria-label="${T`Editar mensagem`}">${esc(UI.editando.texto)}</textarea></div>
+      <div class="row"><button class="btn sm primary" data-edsalvar="${onde}">${T`Salvar`}</button><button class="btn sm ghost" data-edcancelar="1">${T`Cancelar`}</button></div></div>`;
+  else corpo=(m.text?`<div class="body${soEmoji(m.text)?' so-emoji':''}">${fmtSlack(m.text)}${m.editada?`<span class="editada">${T`(editada)`}</span>`:''}</div>`:'')
     +anexosHTML(m)+arquivosHTML(m)+reacoesHTML(m)+respostasHTML(m, ctx)+marcaCobrar(ctx.ch, m)+(ctx.porMensagem?.get(String(m.ts))||'');
   const who = cont ? `<span class="htm">${hhmm(m.ts)}</span>` : '';
   // No modo líder, a pessoa pode ser arrastada para a lateral.
   const arr = m.bot ? '' : attrPessoa(m.user, m.userName, m.avatar);
-  const cab = cont ? '' : `<div class="who"><b ${arr}>${esc(m.userName||'?')}</b>${m.bot?'<span class="app">APP</span>':''}<span class="tm" title="${new Date(m.ts*1000).toLocaleString('pt-BR')}">${hhmm(m.ts)}</span>${m.broadcast?'<span class="th">também mandada no canal</span>':''}</div>`;
-  const barra = ed ? '' : `<div class="acoes-msg"><div class="mbar" role="group" aria-label="Ações da mensagem">
-    <button data-mact="tarefa" title="Criar ou ver tarefa no Fio" aria-label="Criar ou ver tarefa no Fio">${ICON.tasks}<span>Tarefa</span></button>
-    ${ctx.th?'':`<button data-mact="thread" title="Responder na thread">${ICON.thread}</button>`}
-    <button data-mact="reagir" title="Reagir">${ICON.smilePlus}</button>
-    <button data-mact="copiar" title="Copiar o texto">${ICON.copy}</button>
-    <button data-mact="mais" title="Mais opções">${ICON.dots}</button></div></div>`;
+  const cab = cont ? '' : `<div class="who"><b ${arr}>${esc(m.userName||'?')}</b>${m.bot?`<span class="app">${T`APP`}</span>`:''}<span class="tm" title="${new Date(m.ts*1000).toLocaleString(LOCALE,{hourCycle:'h23'})}">${hhmm(m.ts)}</span>${m.broadcast?`<span class="th">${T`também mandada no canal`}</span>`:''}</div>`;
+  const barra = ed ? '' : `<div class="acoes-msg"><div class="mbar" role="group" aria-label="${T`Ações da mensagem`}">
+    <button data-mact="tarefa" title="${T`Criar ou ver tarefa no Fio`}" aria-label="${T`Criar ou ver tarefa no Fio`}">${ICON.tasks}<span>${T`Tarefa`}</span></button>
+    ${ctx.th?'':`<button data-mact="thread" title="${T`Responder na thread`}">${ICON.thread}</button>`}
+    <button data-mact="reagir" title="${T`Reagir`}">${ICON.smilePlus}</button>
+    <button data-mact="copiar" title="${T`Copiar o texto`}">${ICON.copy}</button>
+    <button data-mact="mais" title="${T`Mais opções`}">${ICON.dots}</button></div></div>`;
   const fl = UI.flash && UI.flash.ts===m.ts && Date.now()<UI.flash.ate ? ' flash' : '';
-  return `<div class="msg${cont?' cont':''}${fl}" data-ts="${esc(m.ts)}" data-onde="${onde}" tabindex="0" role="group" aria-label="Mensagem de ${esc(m.userName||'alguém')}">${who}${avatar(m.avatar,m.userName,'',null,cont?'':arr)}<div class="tx">${cab}${corpo}</div>${barra}</div>`;
+  return `<div class="msg${cont?' cont':''}${fl}" data-ts="${esc(m.ts)}" data-onde="${onde}" tabindex="0" role="group" aria-label="${T`Mensagem de ${esc(m.userName||T`alguém`)}`}">${who}${avatar(m.avatar,m.userName,'',null,cont?'':arr)}<div class="tx">${cab}${corpo}</div>${barra}</div>`;
 }
 function envioHTML(e){
   const me=D.me||{};
-  return `<div class="msg pend">${avatar(me.avatar,me.nomeCompleto||'você')}<div class="tx"><div class="who"><b>${esc(me.nomeCompleto||'Você')}</b><span class="tm"><span class="spin" style="width:10px;height:10px"></span> enviando…</span></div>
+  return `<div class="msg pend">${avatar(me.avatar,me.nomeCompleto||T`você`)}<div class="tx"><div class="who"><b>${esc(me.nomeCompleto||T`Você`)}</b><span class="tm"><span class="spin" style="width:10px;height:10px"></span> ${T`enviando…`}</span></div>
     ${e.texto?`<div class="body">${esc(e.texto)}</div>`:''}${e.arquivos.length?`<div class="muted envio-arq">${ICON.clip} ${esc(e.arquivos.join(', '))}</div>`:''}</div></div>`;
 }
 // Link de anexo vem de apps do espaço: só endereços da web, e-mail e o próprio Slack abrem.
@@ -455,27 +456,32 @@ function arquivosHTML(m){
   let h='';
   if(imgs.length) h+='<div class="imgs">'+imgs.map(f=>{
     const w=f.largura||360, hh=f.altura||240, k=Math.min(1, (imgs.length>1?220:360)/w, (imgs.length>1?180:260)/hh);
-    return `<button class="img" data-ver="${esc(f.id)}" data-fid="${esc(f.id)}" data-thumb="${esc(f.thumb)}" style="width:${Math.max(60,Math.round(w*k))}px;height:${Math.max(48,Math.round(hh*k))}px" title="${esc(f.nome)}" aria-label="Ampliar ${esc(f.nome)}">${IMG[f.id]?`<img src="${IMG[f.id]}" alt="">`:`<span class="ph">${ICON.img}</span>`}</button>`;
+    return `<button class="img" data-ver="${esc(f.id)}" data-fid="${esc(f.id)}" data-thumb="${esc(f.thumb)}" style="width:${Math.max(60,Math.round(w*k))}px;height:${Math.max(48,Math.round(hh*k))}px" title="${esc(f.nome)}" aria-label="${T`Ampliar ${esc(f.nome)}`}">${IMG[f.id]?`<img src="${IMG[f.id]}" alt="">`:`<span class="ph">${ICON.img}</span>`}</button>`;
   }).join('')+'</div>';
   if(outros.length) h+='<div class="arqs">'+outros.map(f=> f.oculto
-    ? `<div class="arq"><div class="ext">—</div><div class="tx"><div class="t muted">Arquivo indisponível</div><div class="s">apagado ou fora do limite do plano</div></div></div>`
+    ? `<div class="arq"><div class="ext">—</div><div class="tx"><div class="t muted">${T`Arquivo indisponível`}</div><div class="s">${T`apagado ou fora do limite do plano`}</div></div></div>`
     : `<div class="arq"><div class="ext ${extClasse(f)}">${esc(extDe(f.arquivo||f.nome, f.tipo))}</div><div class="tx"><div class="t" title="${esc(f.nome)}">${esc(f.nome)}</div><div class="s">${esc([tamanho(f.tamanho), f.tipo?String(f.tipo).toUpperCase():''].filter(Boolean).join(' · '))}</div></div>
-       <button class="ia" data-baixar="${esc(f.id)}" title="Baixar para a pasta Downloads">${ICON.down}</button><button class="ia" data-arqslack="${esc(f.id)}" title="Abrir no Slack">${ICON.ext}</button></div>`).join('')+'</div>';
+       <button class="ia" data-baixar="${esc(f.id)}" title="${T`Baixar para a pasta Downloads`}">${ICON.down}</button><button class="ia" data-arqslack="${esc(f.id)}" title="${T`Abrir no Slack`}">${ICON.ext}</button></div>`).join('')+'</div>';
   return h;
 }
 function reacoesHTML(m){
   const rs=m.reacoes||[]; if(!rs.length) return '';
-  return '<div class="reacoes">'+rs.map(r=>{
+  return `<div class="reacoes">${rs.map(r=>{
     const quem=(r.quem||[]).join(', ');
     return `<button class="rc${r.eu?' eu':''}" data-reacao="${esc(r.nome)}" aria-pressed="${!!r.eu}" title="${esc(quem?quem+' · :'+r.nome+':':':'+r.nome+':')}">${emojiHTML(r.nome)||`<span>:${esc(r.nome)}:</span>`}<span>${r.n}</span></button>`;
-  }).join('')+`<button class="rc add" data-mact="reagir" title="Adicionar reação">${ICON.smilePlus}</button></div>`;
+  }).join('')}<button class="rc add" data-mact="reagir" title="${T`Adicionar reação`}">${ICON.smilePlus}</button></div>`;
+}
+// "mudou o tema para “…”": a frase vem pronta do agente (fio/pagejs/agent.js)
+function sistemaTxt(s){
+  const [,frase,valor]=s.match(/^(.*?)(?: para “([^]*)”)?$/);
+  return valor===undefined?T(frase):T`${T(frase)} para “${valor}”`;
 }
 function respostasHTML(m, ctx){
   if(ctx.th || !m.respostas) return '';
   const pessoas=(m.quemRespondeu||[]).slice(0,3);
-  return `<button class="resumo-thread" data-thread="${esc(m.ts)}" aria-expanded="false" title="Ver respostas na thread">
+  return `<button class="resumo-thread" data-thread="${esc(m.ts)}" aria-expanded="false" title="${T`Ver respostas na thread`}">
     ${pessoas.length?`<span class="avs">${pessoas.map(p=>avatar(p.avatar,p.nome,'xs')).join('')}</span>`:ICON.thread}
-    <b>${m.respostas} resposta${m.respostas>1?'s':''}</b>${m.ultimaResposta?`<span class="q">última ${haQuanto(m.ultimaResposta)}</span>`:''}</button>`;
+    <b>${m.respostas>1?T`${m.respostas} respostas`:T`1 resposta`}</b>${m.ultimaResposta?`<span class="q">${T`última ${haQuanto(m.ultimaResposta)}`}</span>`:''}</button>`;
 }
 // miniaturas: pede as que ainda não chegaram
 function pedirImagens(P){
@@ -500,7 +506,7 @@ function alternarReacao(alvo, nome){
   const r=(m.reacoes||(m.reacoes=[])).find(x=>x.nome===nome);
   const tirar = !!(r && r.eu);
   if(r){ r.eu=!tirar; r.n+=tirar?-1:1; if(r.n<=0) m.reacoes=m.reacoes.filter(x=>x!==r); }
-  else m.reacoes.push({nome, n:1, eu:true, quem:[(D.me&&D.me.nomeCompleto)||'você']});
+  else m.reacoes.push({nome, n:1, eu:true, quem:[(D.me&&D.me.nomeCompleto)||T`você`]});
   repintarOnde(onde);
   send({action:'reagir', channel:ch, ts:m.ts, nome:r?r.nome:emojiNome(nome), tirar, thread_ts:th});
 }
@@ -521,7 +527,7 @@ function comecarEdicao(alvo){
 function salvarEdicao(){
   const e=UI.editando; if(!e) return;
   const t=$('#edit-'+e.onde); const novo=(t?t.value:e.texto).trim();
-  if(!novo){ toast('A mensagem não pode ficar vazia (use Apagar)'); return; }
+  if(!novo){ toast(T`A mensagem não pode ficar vazia (use Apagar)`); return; }
   const texto=paraSlack(novo, e.mapa, e.seqs);
   const c=CH[chaveCH(e.ch,e.th)], m=c&&c.mensagens.find(x=>x.ts===e.ts);
   if(m){ m.text=texto.replace(/<@([UW][A-Z0-9]+)>/g,(x,id)=>{ const n=Object.keys(e.mapa).find(k=>e.mapa[k]===id); return n?`<@${id}|${n}>`:x; }); m.editada=true; }
@@ -532,21 +538,22 @@ function cancelarEdicao(){ const e=UI.editando; UI.editando=null; if(e) repintar
 function menuMensagem(alvo, el){
   const {m, ch, th, onde}=alvo;
   const itens=[
-    {t:tarefaDaMensagem(ch,m.ts)?'Ver tarefa no Fio':'Criar tarefa no Fio', ic:ICON.tasks, fn:()=>tarefaDoChat(alvo)},
-    {t:'Copiar o texto', ic:ICON.copy, fn:()=>{ send({action:'copiar', texto:textoCopiar(m.text)}); toast('Texto copiado'); }},
-    {t:'Abrir no Slack', ic:ICON.ext, fn:()=>send({action:'abrir_conversa', channel:ch, ts:m.ts, thread_ts:th||m.thread_ts||null})},
+    {t:tarefaDaMensagem(ch,m.ts)?T`Ver tarefa no Fio`:T`Criar tarefa no Fio`, ic:ICON.tasks, fn:()=>tarefaDoChat(alvo)},
+    {t:T`Copiar o texto`, ic:ICON.copy, fn:()=>{ send({action:'copiar', texto:textoCopiar(m.text)}); toast(T`Texto copiado`); }},
+    {t:T`Abrir no Slack`, ic:ICON.ext, fn:()=>send({action:'abrir_conversa', channel:ch, ts:m.ts, thread_ts:th||m.thread_ts||null})},
   ];
-  if(!th) itens.push({t:'Responder na thread', ic:ICON.thread, fn:()=>abrirThread(ch, m.ts)});
-  if(!seguidaDoChat(ch, th||m.ts) && (th || m.respostas)) itens.push({t:'Acompanhar esta thread com o Claude', ic:ICON.spark, fn:()=>{ send({action:'seguir', channel:ch, ts:m.ts, thread_ts:th||m.ts}); toast('O Claude vai ler esta thread'); }});
+  if(!th) itens.push({t:T`Responder na thread`, ic:ICON.thread, fn:()=>abrirThread(ch, m.ts)});
+  if(!seguidaDoChat(ch, th||m.ts) && (th || m.respostas)) itens.push({t:T`Acompanhar esta thread com o Claude`, ic:ICON.spark, fn:()=>{ send({action:'seguir', channel:ch, ts:m.ts, thread_ts:th||m.ts}); toast(T`O Claude vai ler esta thread`); }});
   if(m.eu){
     itens.push('-');
     const cb=cobrancaDe(ch, m.ts);
-    if(cb) itens.push({t:cb.avisado||Number(cb.ate)<=agora()?'Tirar o lembrete':'Cancelar o lembrete', d:cb.avisado?'':hhmm(Number(cb.ate)), ic:ICON.clock, fn:()=>descobrar(ch+':'+m.ts)});
-    else itens.push({t:'Lembrar se ninguém responder', ic:ICON.clock, fn:()=>menuCobrar(alvo)});
-    itens.push({t:'Editar mensagem', ic:ICON.pen, fn:()=>comecarEdicao(alvo)});
-    itens.push({t:'Apagar mensagem', ic:ICON.trash, perigo:true, confirmar:'Clique de novo para apagar', fn:()=>{
+    if(cb) itens.push({t:cb.avisado||Number(cb.ate)<=agora()?T`Tirar o lembrete`:T`Cancelar o lembrete`, d:cb.avisado?'':hhmm(Number(cb.ate)), ic:ICON.clock, fn:()=>descobrar(ch+':'+m.ts)});
+    else itens.push({t:T`Lembrar se ninguém responder`, ic:ICON.clock, fn:()=>menuCobrar(alvo)});
+    itens.push({t:T`Criar rotina com esta mensagem`, ic:ICON.repetir, fn:()=>rotinaDaMensagem(alvo)});
+    itens.push({t:T`Editar mensagem`, ic:ICON.pen, fn:()=>comecarEdicao(alvo)});
+    itens.push({t:T`Apagar mensagem`, ic:ICON.trash, perigo:true, confirmar:T`Clique de novo para apagar`, fn:()=>{
       const c=CH[chaveCH(ch,th)]; if(c) c.mensagens=c.mensagens.filter(x=>x.ts!==m.ts); repintarOnde(onde);
-      send({action:'apagar_msg', channel:ch, ts:m.ts, thread_ts:th}); toast('Mensagem apagada'); }});
+      send({action:'apagar_msg', channel:ch, ts:m.ts, thread_ts:th}); toast(T`Mensagem apagada`); }});
   }
   abrirMenu(el, itens);
 }
@@ -555,10 +562,10 @@ function menuMensagem(alvo, el){
 // caixa de escrever (a do centro e a da thread)
 // ======================================================================
 const FORMATOS=[
-  ['b','Negrito','<b>B</b>'],['i','Itálico','<i>I</i>'],['s','Riscado','<s>S</s>'],
-  ['code','Código',ICON.code],['lista','Lista',ICON.list],['cit','Citação',ICON.quote]
+  ['b',T`Negrito`,'<b>B</b>'],['i',T`Itálico`,'<i>I</i>'],['s',T`Riscado`,'<s>S</s>'],
+  ['code',T`Código`,ICON.code],['lista',T`Lista`,ICON.list],['cit',T`Citação`,ICON.quote]
 ];
-const ROT_TARDE=ICON.clock+'<span>Mais tarde</span>';
+const ROT_TARDE=`${ICON.clock}<span>${T`Mais tarde`}</span>`;
 function composerHTML(onde){
   return `<div class="composer" id="comp-${onde}">
     <div class="agds" id="agd-${onde}"></div>
@@ -567,17 +574,17 @@ function composerHTML(onde){
       <textarea id="resp-${onde}" class="resp" data-onde="${onde}" aria-describedby="nota-${onde}" rows="1" spellcheck="true"></textarea>
       <div class="cfer">
         <div class="recursos-chat">
-          <button class="fb" data-fer="anexar" data-onde="${onde}" title="Anexar arquivos ou arrastar para cá">${ICON.clip}</button>
-          <button class="fb" data-fer="emoji" data-onde="${onde}" title="Emoji">${ICON.smile}</button>
-          <button class="fb" data-fer="mencao" data-onde="${onde}" title="Mencionar alguém">${ICON.at}</button>
-          <button class="fb abrir-formatos" id="fmt-${onde}" title="Formatar texto" aria-label="Formatar texto">Aa</button>
+          <button class="fb" data-fer="anexar" data-onde="${onde}" title="${T`Anexar arquivos ou arrastar para cá`}">${ICON.clip}</button>
+          <button class="fb" data-fer="emoji" data-onde="${onde}" title="${T`Emoji`}">${ICON.smile}</button>
+          <button class="fb" data-fer="mencao" data-onde="${onde}" title="${T`Mencionar alguém`}">${ICON.at}</button>
+          <button class="fb abrir-formatos" id="fmt-${onde}" title="${T`Formatar texto`}" aria-label="${T`Formatar texto`}">${T`Aa`}</button>
           <span class="formatos">${FORMATOS.map(([f,t,ic])=>`<button class="fb" data-fer="${f}" data-onde="${onde}" title="${t}" aria-label="${t}">${ic}</button>`).join('')}</span>
-          <button class="fb" data-x="prontas" data-onde="${onde}" title="Respostas prontas">${ICON.pronta}<span>Prontas</span></button>
+          <button class="fb" data-x="prontas" data-onde="${onde}" title="${T`Respostas prontas`}">${ICON.pronta}<span>${T`Prontas`}</span></button>
         </div>
         <span id="cl-${onde}"></span>
         <div class="envio-chat">
-          <button class="fb tarde" data-x="mais-tarde" data-onde="${onde}" title="Escolher quando enviar pelo Slack" aria-label="Enviar mais tarde">${ROT_TARDE}</button>
-          <button class="btn primary sm enviar" id="env-${onde}" data-enviar="${onde}">${ICON.send} Enviar</button>
+          <button class="fb tarde" data-x="mais-tarde" data-onde="${onde}" title="${T`Escolher quando enviar pelo Slack`}" aria-label="${T`Enviar mais tarde`}">${ROT_TARDE}</button>
+          <button class="btn primary sm enviar" id="env-${onde}" data-enviar="${onde}">${ICON.send} ${T`Enviar`}</button>
         </div>
       </div>
     </div>
@@ -590,8 +597,7 @@ function composerPara(ch,th){
   const k=chaveRasc(ch,th);
   return COMP[k]??={ch,th,arquivos:[],mencoes:{},armado:false,enviando:false};
 }
-function prepararComposer(onde, ch, th){
-  const c=composerPara(ch,th);
+function prepararComposer(onde, ch, th, c=composerPara(ch,th)){
   UI.comp[onde]=c;
   const ta=$('#resp-'+onde); if(!ta) return;
   const rs=rascunhoDe(c);
@@ -599,22 +605,22 @@ function prepararComposer(onde, ch, th){
   c.armado=false;
   c.mencoes={...rs?.mencoes};
   indicarDestino(onde,ch);
-  ta.placeholder=th?'Responder na thread…':'Escreva uma mensagem…';
+  ta.placeholder=th?T`Responder na thread…`:T`Escreva uma mensagem…`;
   const fmt=$('#fmt-'+onde);
   fmt.onclick=()=>{
     abrirMenu(fmt,FORMATOS.map(([f,t,ic])=>({t,ic:`<span class="simbolo-formato" aria-hidden="true">${ic}</span>`,
       fn:()=>{ if(ta.isConnected) formatar(onde,f); }
-    })),'Formatar texto');
+    })),T`Formatar texto`);
   };
   autoAltura(ta); pintarAnexos(onde);
 }
 function indicarDestino(onde,ch){
-  const rotulo=$('#destino-'+onde), destino=(onde==='thread'?'Thread em ':'Para ')+nomeConversa(ch);
+  const rotulo=$('#destino-'+onde), destino=(onde==='thread'?T`Thread em `:T`Para `)+nomeConversa(ch);
   if(rotulo && rotulo.title!==destino) rotulo.textContent=rotulo.title=destino;
 }
 function pintarComposer(onde){
   const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta) return;
-  const k=chaveRasc(c.ch,c.th),rs=rascunhoDe(c),serv=rs?.texto||'';
+  const k=chaveCaixa(c),rs=rascunhoDe(c),serv=rs?.texto||'';
   if(!c.edicao && c.servidor!==serv){
     if(!ta.value || ta.value===(c.servidor||'')){
       ta.value=serv;
@@ -627,28 +633,29 @@ function pintarComposer(onde){
   c.doClaude = !!(rs && rs.do_claude && serv && ta.value===serv);
   const oc=(D.ocupado||{})[k];
   const cl=$('#cl-'+onde);
-  const sugestao=oc==='escrevendo'?'<span class="fb claude"><span class="spin"></span><span>Escrevendo…</span></span>'
-    : ta.value.trim() ? `<button class="fb claude" data-claude="ajustar" data-onde="${onde}" aria-label="Ajustar com o Claude" title="Pedir ao Claude para mudar o texto">${ICON.spark}<span>Ajustar</span></button>`
-    : `<button class="fb claude" data-claude="escrever" data-onde="${onde}" aria-label="Rascunhar com o Claude" title="O Claude escreve uma sugestão${D.estilo&&D.estilo.guia?' no seu jeito':''}">${ICON.spark}<span>Rascunhar</span></button>`;
+  const sugestao=oc==='escrevendo'?`<span class="fb claude"><span class="spin"></span><span>${T`Escrevendo…`}</span></span>`
+    : c.rotina && !ta.value.trim() ? ''   // o botão grande da rotina já escreve
+    : ta.value.trim() ? `<button class="fb claude" data-claude="ajustar" data-onde="${onde}" aria-label="${T`Ajustar com o Claude`}" title="${T`Pedir ao Claude para mudar o texto`}">${ICON.spark}<span>${T`Ajustar`}</span></button>`
+    : `<button class="fb claude" data-claude="escrever" data-onde="${onde}" aria-label="${T`Rascunhar com o Claude`}" title="${T`O Claude escreve uma sugestão${D.estilo&&D.estilo.guia?T` no seu jeito`:''}`}">${ICON.spark}<span>${T`Rascunhar`}</span></button>`;
   atualizarTrecho(cl,sugestao);
   const b=$('#env-'+onde);
   if(b){
     b.disabled = c.enviando || !!c.agendando || (!ta.value.trim() && !c.arquivos.length) || !D.slack_ok;
     b.className = 'btn sm enviar '+(c.armado?'confirm':'primary');
-    atualizarTrecho(b,c.enviando ? '<span class="spin"></span> Enviando'
-      : c.armado ? `${ICON.check}<span>Revisei, enviar</span><span class="breve">Confirmar</span>`
-      : ICON.send+(c.th?' Responder':' Enviar'));
+    atualizarTrecho(b,c.enviando ? `<span class="spin"></span> ${T`Enviando`}`
+      : c.armado ? `${ICON.check}<span>${T`Revisei, enviar`}</span><span class="breve">${T`Confirmar`}</span>`
+      : ICON.send+(c.th?T` Responder`:T` Enviar`));
   }
   const tb=$('#comp-'+onde+' [data-x="mais-tarde"]');
-  if(tb){ tb.disabled=!!c.agendando || c.enviando; atualizarTrecho(tb,c.agendando?'<span class="spin"></span><span>Agendando</span>':ROT_TARDE); }
+  if(tb){ tb.disabled=!!c.agendando || c.enviando; atualizarTrecho(tb,c.agendando?`<span class="spin"></span><span>${T`Agendando`}</span>`:ROT_TARDE); }
   pintarAgendadas(onde);
   const nota=$('#nota-'+onde);
   const status=infoRascunho(c);
-  const aviso = !D.slack_ok ? '<span class="err">Slack desconectado</span>'+(status?' · '+status:'')
-    : c.agendando ? `<span class="st"><span class="spin"></span>Agendando para ${esc(quandoFuturo(c.agendando.quando))}…</span>`
-    : oc==='escrevendo' ? '<span class="st"><span class="spin"></span>O Claude está escrevendo a resposta…</span>'
-    : c.armado ? '<span class="warn">Revise o texto do Claude e confirme o envio.</span>'
-    : c.doClaude ? '<span>Sugestão do Claude. Revise antes de enviar.</span>'
+  const aviso = !D.slack_ok ? `<span class="err">${T`Slack desconectado`}</span>${status?' · '+status:''}`
+    : c.agendando ? `<span class="st"><span class="spin"></span>${T`Agendando para ${esc(quandoFuturo(c.agendando.quando))}…`}</span>`
+    : oc==='escrevendo' ? `<span class="st"><span class="spin"></span>${T`O Claude está escrevendo a resposta…`}</span>`
+    : c.armado ? `<span class="warn">${T`Revise o texto do Claude e confirme o envio.`}</span>`
+    : c.doClaude ? `<span>${T`Sugestão do Claude. Revise antes de enviar.`}</span>`
     : status;
   atualizarTrecho(nota,aviso);
 }
@@ -658,6 +665,7 @@ function digitou(onde){
   autoAltura(ta); c.armado=false;
   iniciarRascunho(c,ta.value);
   pintarComposer(onde);
+  if(c.rotina && D.rotinas?.[c.rotina]) pedirNaRotina(D.rotinas[c.rotina]);
   sugerirMencao(onde);
 }
 function formatar(onde, f){
@@ -700,15 +708,16 @@ function paraSlack(txt, mapa, seqs){
 
 // ---------- anexos ----------
 function adicionarArquivos(onde, files){
-  const c=UI.comp[onde]; if(!c){ toast('Abra uma conversa para mandar arquivos'); return; }
+  const c=UI.comp[onde]; if(!c){ toast(T`Abra uma conversa para mandar arquivos`); return; }
   for(const f of files){
-    if(f.size>MAX_ARQ){ toast(`${f.name} passa de 50 MB: mande pelo Slack`); continue; }
-    if(c.arquivos.length>=10){ toast('No máximo 10 arquivos por mensagem'); break; }
-    const nome=f.name || ('imagem colada '+new Date().toLocaleTimeString('pt-BR').replace(/:/g,'-')+'.png');
+    if(f.size>MAX_ARQ){ toast(T`${f.name} passa de 50 MB: mande pelo Slack`); continue; }
+    if(c.arquivos.length>=10){ toast(T`No máximo 10 arquivos por mensagem`); break; }
+    const nome=f.name || (T`imagem colada ${new Date().toLocaleTimeString('pt-BR').replace(/:/g,'-')}.png`);
     c.arquivos.push({id:'a'+Math.random().toString(36).slice(2), file:f, nome, mime:f.type||'application/octet-stream', tamanho:f.size,
       url:/^image\//.test(f.type)?URL.createObjectURL(f):null});
   }
-  c.anexado=agora();
+  c.anexado=agora(); c.semArquivo=false;
+  if(c.rotina) renderMain();
   pintarAnexos(onde); pintarComposer(onde); focarComposer(onde); renderSide();
 }
 function pintarAnexos(onde){
@@ -716,7 +725,7 @@ function pintarAnexos(onde){
   el.style.display=c.arquivos.length?'flex':'none';
   el.innerHTML=c.arquivos.map(a=>`<div class="anx">${a.url?`<img class="thumb" src="${a.url}" alt="">`:`<div class="ext">${esc(extDe(a.nome))}</div>`}
     <div class="tx"><div class="t" title="${esc(a.nome)}">${esc(a.nome)}</div><div class="s">${tamanho(a.tamanho)}</div></div>
-    <button class="rm" data-rmanx="${a.id}" data-onde="${onde}" title="Tirar este arquivo">×</button></div>`).join('');
+    <button class="rm" data-rmanx="${a.id}" data-onde="${onde}" title="${T`Tirar este arquivo`}">×</button></div>`).join('');
 }
 function lerArquivo(a){
   return new Promise((ok, erro)=>{ const fr=new FileReader(); fr.onload=()=>ok({nome:a.nome, mime:a.mime, b64:String(fr.result).split(',')[1]||''}); fr.onerror=erro; fr.readAsDataURL(a.file); });
@@ -724,8 +733,9 @@ function lerArquivo(a){
 async function enviar(onde){
   const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta||c.enviando||c.agendando) return;
   const txt=ta.value.trim();
-  if(!txt && !c.arquivos.length){ toast('Escreva algo ou anexe um arquivo'); return; }
-  if(!D.slack_ok){ toast('O Slack não está conectado ao Fio'); return; }
+  if(!txt && !c.arquivos.length){ toast(T`Escreva algo ou anexe um arquivo`); return; }
+  if(!D.slack_ok){ toast(T`O Slack não está conectado ao Fio`); return; }
+  if(c.rotina && !conferirRotina(c,txt)) return;
   if(c.doClaude && !c.armado){
     c.armado=true; pintarComposer(onde); clearTimeout(c._t);
     c._t=setTimeout(()=>{ c.armado=false; pintarComposer(onde); }, 6000); return;
@@ -736,12 +746,12 @@ async function enviar(onde){
   c.armado=false; c.enviando=true; pintarComposer(onde);
   let arquivos=[];
   try{ arquivos=await Promise.all(anexos.map(lerArquivo)); }
-  catch(e){ c.enviando=false; pintarComposer(onde); toast('Não consegui ler um dos arquivos'); return; }
+  catch(e){ c.enviando=false; pintarComposer(onde); toast(T`Não consegui ler um dos arquivos`); return; }
   const pedido='p'+Date.now()+'-'+(++seqRascunho), k=chaveCH(c.ch,c.th);
   // depois: a última mensagem antes do envio (para reconhecer a enviada sem o ts do Slack)
   ENVIOS[pedido]={c,revisao,anexos,k, texto:txt, arquivos:anexos.map(a=>a.nome), onde, depois:CH[k]?.mensagens.at(-1)?.ts||0};
   if(caixaDe(c)) pintarMensagens(onde, true);
-  send({action:'enviar_chat',pedido,channel:c.ch,thread_ts:c.th,texto,arquivos,revisao});
+  send({action:'enviar_chat',pedido,channel:c.ch,thread_ts:c.th,texto,arquivos,revisao,...(c.rotina?{rotina:c.rotina,data:c.data,exibicao:txt}:{})});
 }
 // A mensagem enviada chegou na releitura: pelo ts que o Slack devolveu ou, com arquivos
 // (sem ts), por uma mensagem sua mais nova que a última de antes do envio.
@@ -772,12 +782,13 @@ function enviou(r){
     c.arquivos=c.arquivos.filter(a=>!e.anexos.includes(a));
     if(onde) pintarAnexos(onde);
     if(r.aviso_local) toast(r.aviso_local);
+    else if(c.rotina) toast(T`Mensagem enviada para ${nomeConversa(c.ch)}`,[{t:T`Ver conversa`,fn:()=>abrirChat(c.ch)}]);
   } else{
     delete ENVIOS[r.pedido];
     const mesmo=(rascunhoDe(c)?.revisao||'')===e.revisao;
     // incerto: o tempo acabou, mas a mensagem pode ter ido (dizer "não foi" levaria a mandar duas vezes)
-    toast((r.incerto?'':'Não foi enviada. ')+erroSlack(r.error),[{t:mesmo&&!r.incerto?'Revisar rascunho':'Ver conversa',
-      fn:()=>abrirChat(c.ch,{thread:c.th})}]);
+    toast((r.incerto?'':T`Não foi enviada. `)+erroSlack(r.error),[{t:mesmo&&!r.incerto?T`Revisar rascunho`:T`Ver conversa`,
+      fn:()=>c.rotina&&!r.incerto?selecionar('rotina:'+c.rotina):abrirChat(c.ch,{thread:c.th})}]);
   }
   if(onde){ pintarComposer(onde); pintarMensagens(onde); }
   atualizarRascunhos();
@@ -793,10 +804,10 @@ function sugerirMencao(onde){
   if(D.slack_ok && !ESC.usuarios.length && !ESC.pedido){ ESC.pedido=true; send({action:'escrita'}); }
   const q=semAcento(m[2]);
   let lista=ESC.usuarios.filter(u=>!q || semAcento(u.nome).split(/\s+/).some(p=>p.startsWith(q)) || semAcento(u.apelido).startsWith(q) || semAcento(u.nome).startsWith(q)).slice(0,7);
-  const esp=['here','channel'].filter(x=>x.startsWith(q)).map(x=>({id:'!'+x, nome:x, apelido:x==='here'?'avisa quem está online':'avisa todo mundo do canal', esp:true}));
+  const esp=['here','channel'].filter(x=>x.startsWith(q)).map(x=>({id:'!'+x, nome:x, apelido:x==='here'?T`avisa quem está online`:T`avisa todo mundo do canal`, esp:true}));
   lista=lista.concat(onde==='main'&&q.length?esp:[]);
   const M=$('#men');
-  if(!lista.length){ M.innerHTML=`<div class="t">${ESC.usuarios.length?'Ninguém com esse nome':D.slack_ok?'Carregando as pessoas do Slack…':'O Slack não está conectado ao Fio'}</div>`; }
+  if(!lista.length){ M.innerHTML=`<div class="t">${ESC.usuarios.length?T`Ninguém com esse nome`:D.slack_ok?T`Carregando as pessoas do Slack…`:T`O Slack não está conectado ao Fio`}</div>`; }
   else M.innerHTML=lista.map((u,i)=>`<button class="it${i===0?' cur':''}" data-mencao="${esc(u.id)}" data-nome="${esc(u.nome)}" data-onde="${onde}">${u.esp?`<div class="av">@</div>`:avatar(u.avatar,u.nome)}<span>${esc(u.esp?'@'+u.nome:u.nome)}</span><span class="d">${esc(u.esp?u.apelido:'@'+u.apelido)}</span></button>`).join('');
   M._onde=onde; M._q=m[2];
   posicionarAcima(M, ta);
@@ -818,7 +829,7 @@ function abrirEmojis(el, alvo){
   emoAlvo=alvo;
   if(D.slack_ok && !Object.keys(ESC.emojis).length && !ESC.pedido){ ESC.pedido=true; send({action:'escrita'}); }
   const E=$('#emo');
-  E.innerHTML=`<input id="emo-q" placeholder="Buscar emoji" autocomplete="off"><div class="grade" id="emo-g"></div><div class="nome" id="emo-n">&nbsp;</div>`;
+  E.innerHTML=`<input id="emo-q" placeholder="${T`Buscar emoji`}" autocomplete="off"><div class="grade" id="emo-g"></div><div class="nome" id="emo-n">&nbsp;</div>`;
   pintarEmojis('');
   E.classList.add('on'); posicionar(E, el);
   setTimeout(()=>$('#emo-q').focus(), 20);
@@ -831,12 +842,12 @@ function pintarEmojis(q){
   if(q){
     const a=Object.keys(EMOJI).filter(n=>n.includes(q)).slice(0,80).map(n=>b(n,EMOJI[n]));
     const c=proprios.filter(n=>n.includes(q)).slice(0,80).map(n=>b(n,`<img src="${esc(ESC.emojis[n])}" alt="">`));
-    h=a.concat(c).join('') || '<div class="gt">Nenhum emoji com esse nome</div>';
+    h=a.concat(c).join('') || `<div class="gt">${T`Nenhum emoji com esse nome`}</div>`;
   } else {
-    h='<div class="gt">Mais usados</div>'+EMOJI_FREQ.filter(n=>EMOJI[n]).map(n=>b(n,EMOJI[n])).join('');
-    if(proprios.length) h+='<div class="gt">Do seu Slack</div>'+proprios.slice(0,96).map(n=>b(n,`<img src="${esc(ESC.emojis[n])}" alt="" loading="lazy">`)).join('');
+    h=`<div class="gt">${T`Mais usados`}</div>${EMOJI_FREQ.filter(n=>EMOJI[n]).map(n=>b(n,EMOJI[n])).join('')}`;
+    if(proprios.length) h+=`<div class="gt">${T`Do seu Slack`}</div>${proprios.slice(0,96).map(n=>b(n,`<img src="${esc(ESC.emojis[n])}" alt="" loading="lazy">`)).join('')}`;
     const vistos=new Set(EMOJI_FREQ), unicos=new Set();
-    h+='<div class="gt">Todos</div>'+Object.keys(EMOJI).filter(n=>!vistos.has(n) && !unicos.has(EMOJI[n]) && unicos.add(EMOJI[n])).map(n=>b(n,EMOJI[n])).join('');
+    h+=`<div class="gt">${T`Todos`}</div>${Object.keys(EMOJI).filter(n=>!vistos.has(n) && !unicos.has(EMOJI[n]) && unicos.add(EMOJI[n])).map(n=>b(n,EMOJI[n])).join('')}`;
   }
   $('#emo-g').innerHTML=h;
 }
@@ -911,9 +922,9 @@ function verImagem(fid){
   // (o Tab circula pelos botões: eventos.js). Fechada pelo teclado, o foco volta à miniatura.
   if(!L.classList.contains('on')) L._origem=document.activeElement;
   L.innerHTML=`<div class="lbtop"><div class="t" id="lb-nome">${esc(f.nome)}</div>
-    <button class="btn sm" data-baixar="${esc(fid)}">${ICON.down} Baixar</button>
-    <button class="btn sm ghost" data-arqslack="${esc(fid)}">${ICON.ext} Abrir no Slack</button>
-    <button class="btn sm ghost" data-fecharlb="1">${ICON.x} Fechar</button></div>
+    <button class="btn sm" data-baixar="${esc(fid)}">${ICON.down} ${T`Baixar`}</button>
+    <button class="btn sm ghost" data-arqslack="${esc(fid)}">${ICON.ext} ${T`Abrir no Slack`}</button>
+    <button class="btn sm ghost" data-fecharlb="1">${ICON.x} ${T`Fechar`}</button></div>
     <div class="lbimg">${src?`<img src="${src}" alt="">`:'<span class="spin"></span>'}</div>`;
   L.classList.add('on'); $('#app').inert=true;
   (UI.teclado ? L.querySelector('[data-fecharlb]') : L).focus({preventScroll:true});

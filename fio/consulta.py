@@ -9,6 +9,7 @@ import threading
 import time
 
 from . import claude
+from .idioma import T
 
 PASSOS = 3            # quantas vezes o Claude é chamado por pergunta, no máximo (a última só responde)
 MAX_BUSCAS = 3        # por passo
@@ -92,7 +93,7 @@ class ConsultaMixin:
             self._consultar(cid, pergunta, historico or [], avisar)
         except Exception as e:
             print("consulta:", type(e).__name__, str(e)[:200])
-            avisar(ok=False, error="Não consegui responder agora. Tente de novo.")
+            avisar(ok=False, error=T("Não consegui responder agora. Tente de novo."))
 
     def _consultar(self, cid, pergunta: str, historico: list, avisar):
         fontes = Fontes()
@@ -108,13 +109,13 @@ class ConsultaMixin:
             if self._consulta != cid:
                 return
             if r.get("_erro"):
-                avisar(ok=False, error="Não consegui responder agora: " + claude.explicar(r["_erro"]) + ".")
+                avisar(ok=False, error=T("Não consegui responder agora: {motivo}.", motivo=claude.explicar(r["_erro"])))
                 return
             buscas = [b for b in (r.get("buscas") or []) if isinstance(b, dict) and str(b.get("q") or "").strip()]
             abrir = [n for n in (r.get("abrir") or []) if isinstance(n, int) and 0 < n <= len(fontes.itens)]
             if ultima or r.get("resposta") or not (buscas or abrir):
                 texto, usadas = citadas(r.get("resposta") or "", fontes.itens)
-                avisar(ok=True, texto=texto or "Não encontrei nada sobre isso no Slack.", fontes=usadas,
+                avisar(ok=True, texto=texto or T("Não encontrei nada sobre isso no Slack."), fontes=usadas,
                        buscas=[b["q"] for b in feitas if b.get("q")])
                 return
             ja = {b.get("q") for b in feitas}

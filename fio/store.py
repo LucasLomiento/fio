@@ -13,7 +13,8 @@ import threading
 import time
 from typing import Any
 
-from . import caderno, pendencias, pessoais, sistema
+from . import caderno, idioma, pendencias, pessoais, rotinas, sistema
+from .idioma import T
 
 DATA_DIR = sistema.pasta_dados()
 STATE_FILE = os.path.join(DATA_DIR, "state.json")
@@ -34,6 +35,7 @@ _VAZIO = {
     "agenda": {},     # estado da leitura e último horário confirmado
     "feitos": {},     # chave -> timestamp (tarefas/pendências dispensadas)
     "pessoais": {},   # chave -> tarefa criada no Fio, independente da conversa acompanhada
+    "rotinas": {},    # id -> mensagem que a pessoa manda de tempos em tempos (ver fio/rotinas.py)
     "eventos": [],    # [{t, texto, chave}]  (a "Atividade" da barra de baixo)
     "me": {},         # {userId, userName, teamName, avatar}
     # descoberto sem o Claude (fio/pendencias.py): {voce[], outros[], promessas[], minhas_hoje, atualizado}
@@ -66,9 +68,12 @@ CONFIG_PADRAO = {
     "avisar_tarefa": True,   # tarefa nova que alguém te passou numa conversa acompanhada
     "avisar_promessa": True, # 30 min antes do prazo de uma tarefa ou promessa
     "avisar_adiado": True,   # item adiado voltou
+    "avisar_rotina": True,   # chegou a hora de uma rotina sua
     "avisar_cobrar": True,   # você pediu "me lembre se ninguém responder" e ninguém respondeu
+    "mostrar_no_slack": True, # quantas mensagens esperam você e o que é para hoje, na barra do topo do Slack
     "claude_auto": True,     # o Haiku lê sozinho as novidades das conversas acompanhadas
     "estilo_auto": False,    # aprender o seu jeito sozinho: desligado (o Claude só por clique, em "Aprender agora")
+    "idioma": "pt",          # pt | en | es: os textos do Fio e a língua em que o Claude resume (o que ele escreve segue a conversa)
     "texto": "normal",       # normal | grande
     "aparencia": "claro",    # claro | grafite | zed
     "expediente": None,      # dia local inteiro, ou [hora inicial, hora final] por escolha da pessoa
@@ -131,6 +136,7 @@ def _interpretar(texto: str) -> dict:
             d[k] = _novo(v)
     if antigo and d["me"].get("userId"):
         d["config"]["boas_vindas"] = True
+    d["rotinas"] = {k: r for k, r in d["rotinas"].items() if rotinas.valida(r) and r.get("id") == k}
     try:
         _unificar_grupos(d)
     except Exception:
@@ -187,14 +193,27 @@ def _de_lado(caminho: str) -> str | None:
         return None
 
 
+def _idioma_do_aviso(texto: str | None):
+    """O state.json não abriu: o aviso disso já sai no idioma da pessoa, lido do que sobrou dele ou da cópia."""
+    achou = None
+    try:
+        achou = re.search(r'"idioma": ?"(\w\w)"', texto or "") or re.search(r'"idioma": ?"(\w\w)"', _ler(STATE_FILE + ".bak") or "")
+    except (OSError, ValueError):
+        pass
+    idioma.usar(achou and achou[1])
+
+
 class Store:
     def __init__(self):
         self._lock = threading.RLock()
         self.data = {k: _novo(v) for k, v in _VAZIO.items()}
         self._copia_em = 0.0   # quando o state.json.bak foi gravado
         self._guardar_antes = False   # o state.json que não abriu ficou no lugar: guardar uma cópia antes de trocá-lo
+        self._parada = None           # (chave, conversa, marcas) da última que você parou de acompanhar, para o "Desfazer"
         self._pend_gravado = 0.0      # quando set_pendencias gravou por último (o cache da varredura vai junto)
+        self.novo = not any(os.path.exists(c) for c in (STATE_FILE, STATE_FILE + ".bak"))   # primeira vez neste computador
         self._load()
+        idioma.usar(self.config()["idioma"])
 
     def _load(self):
         aviso, d, texto, bak = None, None, None, STATE_FILE + ".bak"
@@ -203,29 +222,32 @@ class Store:
             if texto is not None:
                 d = _interpretar(texto)
         except ValueError:
-            aviso = "Os dados salvos estavam danificados"
+            _idioma_do_aviso(texto)
+            aviso = T("Os dados salvos estavam danificados")
         except OSError:   # outro programa continuou segurando o arquivo
-            aviso = "Os dados salvos estavam bloqueados por outro programa"
+            _idioma_do_aviso(texto)
+            aviso = T("Os dados salvos estavam bloqueados por outro programa")
         if d is not None:
             self._guardar_copia(texto)   # uma cópia boa por início (e uma por dia, no save)
         elif aviso or os.path.exists(bak):
             # sem um state.json bom (nem primeiro uso, já que há cópia): o arquivo fica de lado e volta a cópia
-            aviso = aviso or "Os dados salvos tinham sumido"
+            if not aviso:
+                _idioma_do_aviso(texto)
+                aviso = T("Os dados salvos tinham sumido")
             guardado = _de_lado(STATE_FILE)
             if guardado is None and os.path.exists(STATE_FILE):
                 self._guardar_antes = True
             try:
                 copia = _interpretar(_ler(bak) or "")
-                aviso += " e voltaram da cópia de " + time.strftime("%d/%m %H:%M",
-                                                                     time.localtime(os.path.getmtime(bak)))
+                aviso += T(" e voltaram da cópia de {quando}", quando=time.strftime("%d/%m %H:%M", time.localtime(os.path.getmtime(bak))))
                 d = copia
                 self._copia_em = time.time()   # a primeira gravação não troca a cópia que acabou de voltar
             except (OSError, ValueError):
-                aviso += " e o Fio começou do zero"
+                aviso += T(" e o Fio começou do zero")
                 if _de_lado(bak) is None and os.path.exists(bak):
                     self._copia_em = time.time()   # a cópia que não abriu também não é trocada
             if guardado:
-                aviso += ". O arquivo antigo ficou em " + guardado
+                aviso += T(". O arquivo antigo ficou em {caminho}", caminho=guardado)
         if d is not None:
             for arrumar in (_pend_estavel, self._limpar_feitos):
                 try:
@@ -312,7 +334,7 @@ class Store:
                 "mensagens": [], "chat": [], "rascunho": None, "lido_ts": 0,
                 "adicionado": time.time(), "pendentes": [], "caderno": None, "lido_claude_em": 0,
             }
-            self.evento(f"Acompanhando {name}" + (" (thread)" if thread_ts else ""), k)
+            self.evento(T("Acompanhando {nome}", nome=name) + (" (thread)" if thread_ts else ""), k)
             self.save()
             return k
 
@@ -320,14 +342,32 @@ class Store:
         with self._lock:
             c = self.data["seguidas"].pop(k, None)
             if c:
-                self.evento(f"Parou de acompanhar {c.get('name', k)}")
+                antes = {campo: dict(self.data.get(campo) or {}) for campo in ("feitos", "adiados", "avisados")}
+                self.evento(T("Parou de acompanhar {nome}", nome=c.get('name', k)))
                 # acompanhar de novo começa um caderno novo: a tarefa 1 de lá não pode nascer "feita"
                 self._limpar_feitos(self.data)
                 # o adiamento do "Esperam de você" dela sai junto (não passa para o canal da thread)
                 for campo, chave in (("adiados", "pend:" + k), ("avisados", "adiado:pend:" + k)):
                     if chave in self.data[campo]:
                         self.data[campo] = {x: v for x, v in self.data[campo].items() if x != chave}
+                # o "Desfazer" devolve a conversa com o caderno, sem o Claude ler tudo de novo
+                self._parada = (k, c, {campo: {x: v for x, v in marcas.items() if x not in self.data[campo]}
+                                       for campo, marcas in antes.items()})
             self.save()
+
+    def voltar_a_acompanhar(self, k: str) -> bool:
+        """Desfaz o último "parar": a conversa volta como estava, com as tarefas e o que você já tinha fechado."""
+        with self._lock:
+            parada, self._parada = self._parada, None
+            if not parada or parada[0] != k or k in self.data["seguidas"]:
+                return False
+            _, c, marcas = parada
+            self.data["seguidas"][k] = c
+            for campo, itens in marcas.items():
+                self.data[campo] = {**itens, **self.data[campo]}
+            self.evento(T("Acompanhando {nome}", nome=c.get("name", k)) + (" (thread)" if c.get("thread_ts") else ""), k)
+            self.save()
+            return True
 
     def juntar_mensagens(self, k: str, msgs: list[dict]) -> list[dict]:
         """Acrescenta as mensagens novas (sem repetir); devolve só as que eram novas."""
@@ -467,18 +507,62 @@ class Store:
                 mudancas["pessoais"] = {**tarefas, chave: t}
             elif acao == "tarefa_excluir":
                 if not isinstance(chave, str) or chave not in tarefas:
-                    raise ValueError("Tarefa não encontrada.")
+                    raise ValueError(T("Tarefa não encontrada."))
                 for campo in ("pessoais", "adiados", "feitos", "andamento"):
                     mudancas[campo] = {k: v for k, v in d[campo].items() if k != chave}
                 dia = {**dia, "resolvidas": [r for r in dia.get("resolvidas", []) if r.get("key") != chave]}
             elif acao != "priorizar" or not isinstance(chave, str) or not 0 < len(chave) <= 256:
-                raise ValueError("Escolha uma pendência.")
+                raise ValueError(T("Escolha uma pendência."))
             foco = [k for k in dia.get("prioridades", []) if k != chave]
             if msg.get("prioridade") and acao != "tarefa_excluir":
                 foco.append(chave)
             mudancas["dia"] = {**dia, "prioridades": foco}
             self._gravar(mudancas)
             return chave
+
+    # ---- rotinas ----
+    def rotina_salvar(self, msg: dict) -> str:
+        with self._lock:
+            r = rotinas.preparar(msg, self.data["rotinas"])
+            self._gravar({"rotinas": {**self.data["rotinas"], r["id"]: r}})
+            return r["id"]
+
+    def rotina_excluir(self, rid: str):
+        with self._lock:
+            if rid not in self.data["rotinas"]:
+                raise ValueError(T("Esta rotina já foi removida."))
+            self._gravar({"rotinas": {k: r for k, r in self.data["rotinas"].items() if k != rid},
+                          "rascunhos": {k: v for k, v in self.data["rascunhos"].items() if k != "r:" + rid}})
+
+    def rotina_pausar(self, rid: str, sim: bool):
+        """Ao voltar, conta de agora: o que passou durante a pausa não vira atraso."""
+        with self._lock:
+            r = self.data["rotinas"].get(rid)
+            if not r:
+                raise ValueError(T("Esta rotina já foi removida."))
+            r = {**r, "pausada": bool(sim), **({} if sim else {"desde": time.time()})}
+            self._gravar({"rotinas": {**self.data["rotinas"], rid: r}})
+
+    def rotina_vez(self, rid: str, data: str, como: str | None, **extra):
+        """Enviada, agendada, feita ou pulada (None desfaz). Resolvida a vez, o rascunho dela sai."""
+        if como not in (None, "enviada", "agendada", "feita", "pulada"):
+            raise ValueError(T("Escolha uma ação da rotina."))
+        with self._lock:
+            r = self.data["rotinas"].get(rid)
+            if not r:
+                raise ValueError(T("Esta rotina já foi removida."))
+            mudancas = {"rotinas": {**self.data["rotinas"], rid: rotinas.marcar(r, data, como, **extra)}}
+            if como in ("feita", "pulada"):
+                mudancas["rascunhos"] = {k: v for k, v in self.data["rascunhos"].items() if k != "r:" + rid}
+            self._gravar(mudancas)
+
+    def rotina_desagendada(self, mid: str):
+        """O envio agendado por uma rotina foi cancelado: a vez volta a esperar."""
+        with self._lock:
+            for r in self.data["rotinas"].values():
+                for data, v in r["vezes"].items():
+                    if v.get("como") == "agendada" and v.get("mid") == mid:
+                        return self.rotina_vez(r["id"], data, None)
 
     def _gravar(self, mudancas: dict):
         """Sob o lock do Store, publique tudo de uma vez ou restaure o estado."""
@@ -494,7 +578,7 @@ class Store:
     def etapa(self, chave: str, fazendo: bool):
         """Marca que você começou uma tarefa (ou volta para "a fazer"). Quem marca é você, nunca o Claude."""
         if not isinstance(chave, str) or not 0 < len(chave) <= 256:
-            raise ValueError("Escolha uma pendência.")
+            raise ValueError(T("Escolha uma pendência."))
         with self._lock:
             andamento = {k: v for k, v in self.data["andamento"].items() if k != chave}
             if fazendo:
@@ -644,17 +728,17 @@ class Store:
             for item in itens:
                 key, ate = item.get("key"), item.get("ate")
                 if not isinstance(key, str) or not key:
-                    raise ValueError("Escolha uma pendência.")
+                    raise ValueError(T("Escolha uma pendência."))
                 if ate is None:
                     adiados.pop(key, None)
                     continue
                 if not isinstance(ate, (int, float)) or not math.isfinite(ate) or ate <= 0:
-                    raise ValueError("Escolha uma data e hora válidas.")
+                    raise ValueError(T("Escolha uma data e hora válidas."))
                 pedido = pedidos.get(key, {})
                 ts = item.get("ts") or pedido.get("ultima_ts") or pedido.get("ts")
                 n = int(item.get("n") or 0)
                 if pedido and _pedido_mais_novo(pedido, ts, n):
-                    raise ValueError("Chegou outra mensagem. Confira o pedido antes de adiar.")
+                    raise ValueError(T("Chegou outra mensagem. Confira o pedido antes de adiar."))
                 a = {"ate": ate, "titulo": item.get("titulo") or "", "n": n}
                 if ts:
                     a["ts"] = str(ts)
@@ -748,6 +832,7 @@ class Store:
             for k, v in (mudancas or {}).items():
                 if k in CONFIG_PADRAO:
                     c[k] = v
+            idioma.usar(c.get("idioma"))
             self.save()
 
     def set_secoes(self, secoes: list[dict]) -> bool:
@@ -790,7 +875,7 @@ class Store:
             if not uid or any(p["id"] == uid for p in eq):
                 return False
             eq.append({"id": uid, "nome": nome or uid, "avatar": avatar})
-            self.evento(f"{nome or uid} entrou na sua equipe no Fio")
+            self.evento(T("{nome} entrou na sua equipe no Fio", nome=nome or uid))
             self.save()
             return True
 
@@ -834,6 +919,7 @@ class Store:
             self._dia()
             d = {k: v for k, v in self.data.items() if k not in ("pend_cache", "equipe_cache")}
             d["config"] = {**CONFIG_PADRAO, **(self.data.get("config") or {})}
+            d["rotinas"] = {k: rotinas.resumo(r) for k, r in self.data["rotinas"].items()}
             if d["pendencias"].get("promessas"):
                 d["pendencias"] = {**d["pendencias"], "promessas": self.promessas_avulsas()}
             return json.loads(json.dumps(d))

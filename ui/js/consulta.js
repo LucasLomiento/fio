@@ -5,7 +5,7 @@
 // ======================================================================
 const CONSULTA={itens:[], rascunho:'', n:0};   // itens: {id, q, fase, onde, buscas[], texto, fontes[], erro}
 const dialogoConsulta=$('#consulta');
-const EXEMPLOS_CONSULTA=['O que me pediram nos últimos sete dias?','Quais prazos foram combinados este mês?','O que ainda falta eu responder, e a quem?'];
+const EXEMPLOS_CONSULTA=[T`O que me pediram nos últimos sete dias?`,T`Quais prazos foram combinados este mês?`,T`O que ainda falta eu responder, e a quem?`];
 function consultaAndando(){ const i=CONSULTA.itens.at(-1); return i && i.texto===undefined && !i.erro ? i : null; }
 
 function abrirConsulta(q){
@@ -36,7 +36,7 @@ function enviarConsulta(q){
 function pararConsulta(){
   const i=consultaAndando(); if(!i) return;
   send({action:'consulta_parar',id:i.id});
-  i.erro='Você parou esta pergunta.';
+  i.erro=T`Você parou esta pergunta.`;
   pintarConsulta(); renderStatus();
 }
 function novaConsulta(){
@@ -53,11 +53,11 @@ window.__consulta=function(json){
     if(r.q) i.buscas.push(r.q);
   } else if(r.ok){
     i.texto=r.texto||''; i.fontes=r.fontes||[]; i.buscas=r.buscas||i.buscas;
-  } else i.erro=r.error||'Não consegui responder agora. Tente de novo.';
+  } else i.erro=r.error||T`Não consegui responder agora. Tente de novo.`;
   if(dialogoConsulta.open) pintarConsulta(true);
   else if(r.ok!==undefined){
     CONSULTA.pronta=true;
-    toast(r.ok?'O Claude respondeu a sua pergunta':'O Claude não conseguiu responder',[{t:'Ver',fn:()=>abrirConsulta()}],12000);
+    toast(r.ok?T`O Claude respondeu a sua pergunta`:T`O Claude não conseguiu responder`,[{t:T`Ver`,fn:()=>abrirConsulta()}],12000);
   }
   renderStatus();
 };
@@ -82,19 +82,19 @@ function respostaHTML(i){
 }
 function alvoFonte(f){ return attrAlvo({channel:f.channel, thread:f.thread_ts&&f.thread_ts!==f.ts?f.thread_ts:null, msg:f.ts}); }
 function tituloFonte(f){
-  const quem=f.user && f.user===meId()?'Você':f.userName;
-  return [quem, f.tipo==='dm'?'mensagem direta':label(f.label), quandoCurto(f.ts)].filter(Boolean).join(' · ');
+  const quem=f.user && f.user===meId()?T`Você`:f.userName;
+  return [quem, f.tipo==='dm'?T`mensagem direta`:label(f.label), quandoCurto(f.ts)].filter(Boolean).join(' · ');
 }
 function fontesHTML(i){
   const fs=i.fontes||[], todas=UI.todas['fontes:'+i.id], lim=4;
   if(!fs.length) return '';
-  return `<div class="fontes"><small>De onde veio</small>${fs.slice(0,todas?Infinity:lim).map(f=>`<button class="linha-fonte" ${alvoFonte(f)} title="Abrir a conversa nesta mensagem">
+  return `<div class="fontes"><small>${T`De onde veio`}</small>${fs.slice(0,todas?Infinity:lim).map(f=>`<button class="linha-fonte" ${alvoFonte(f)} title="${T`Abrir a conversa nesta mensagem`}">
       <span class="fonte">${f.n}</span><span><b>${esc(tituloFonte(f))}</b><span>${esc(curto(textoPlano(f.texto||''),150))}</span></span></button>`).join('')}
-    ${fs.length>lim&&!todas?`<button class="btn sm ghost" data-x="consulta-fontes" data-id="${esc(i.id)}">Mostrar as outras ${fs.length-lim}</button>`:''}</div>`;
+    ${fs.length>lim&&!todas?`<button class="btn sm ghost" data-x="consulta-fontes" data-id="${esc(i.id)}">${T`Mostrar as outras ${fs.length-lim}`}</button>`:''}</div>`;
 }
 function andamentoHTML(i){
-  const t=i.fase==='buscando'?'Procurando no Slack…':i.fase==='lendo'?'Lendo a conversa'+(i.onde?' em '+label(i.onde):'')+'…':
-    i.fase==='escrevendo'?'Escrevendo a resposta…':i.buscas.length?'Lendo o que encontrou…':'Pensando no que procurar…';
+  const t=i.fase==='buscando'?T`Procurando no Slack…`:i.fase==='lendo'?T`Lendo a conversa${i.onde?T` em ${label(i.onde)}`:''}…`:
+    i.fase==='escrevendo'?T`Escrevendo a resposta…`:i.buscas.length?T`Lendo o que encontrou…`:T`Pensando no que procurar…`;
   return `<div class="busy-line" role="status"><span class="spin"></span>${esc(t)}</div>`;
 }
 function pintarConsulta(fim){
@@ -102,29 +102,29 @@ function pintarConsulta(fim){
   dialogoConsulta.classList.toggle('vazia',!itens.length);
   C.innerHTML=itens.length?itens.map(i=>`<article class="consulta-item"><h3>${esc(i.q)}</h3>
       ${i.buscas.length?`<p class="procurou">${ICON.search}<span>${i.buscas.map(q=>esc(buscaLegivel(q))).join(' · ')}</span></p>`:''}
-      ${i.erro?`<p class="err">${esc(i.erro)}</p><button class="btn sm" data-x="consulta-de-novo" data-id="${esc(i.id)}">${ICON.refresh} Tentar de novo</button>`:
+      ${i.erro?`<p class="err">${esc(i.erro)}</p><button class="btn sm" data-x="consulta-de-novo" data-id="${esc(i.id)}">${ICON.refresh} ${T`Tentar de novo`}</button>`:
         i.texto!==undefined?`<div class="resposta">${respostaHTML(i)}</div>${fontesHTML(i)}`:andamentoHTML(i)}</article>`).join(''):
-    `<p class="muted">Ele procura nas mensagens que você pode ver, nas conversas acompanhadas e nas suas tarefas, e mostra de onde tirou a resposta.</p>
+    `<p class="muted">${T`Ele procura nas mensagens que você pode ver, nas conversas acompanhadas e nas suas tarefas, e mostra de onde tirou a resposta.`}</p>
      <div class="exemplos">${EXEMPLOS_CONSULTA.map(q=>`<button class="btn sm ghost" data-x="consulta-exemplo">${esc(q)}</button>`).join('')}</div>
-     ${D && !D.slack_ok?'<p class="warn">O Slack está desconectado. O Claude responde só com o que o Fio já leu.</p>':''}`;
+     ${D && !D.slack_ok?`<p class="warn">${T`O Slack está desconectado. O Claude responde só com o que o Fio já leu.`}</p>`:''}`;
   if(fim) C.scrollTop=itens.length>1||andando?C.scrollHeight:0;
   if(fim && itens.length && !andando) $$('.consulta-item',C).at(-1).scrollIntoView({block:'start'});
   $('#consulta-nova').hidden=!itens.length;
   const b=$('#consulta-enviar');
-  b.innerHTML=andando?ICON.stop+' Parar':ICON.send+' Perguntar';
+  b.innerHTML=andando?T`${ICON.stop} Parar`:T`${ICON.send} Perguntar`;
   b.classList.toggle('primary',!andando);
   b.disabled=!andando && !$('#consulta-q').value.trim();
 }
 // 'from:<@U1> after:2026-12-01 proposta' -> '“proposta”, de Ana Prado, desde 01/12'
 function buscaLegivel(q){
-  const nome=v=>{ const id=v.replace(/[<@>]/g,''); return v==='me'||id===meId()?'você':pessoaPorId(id)?.nome||ESC.usuarios.find(u=>u.id===id)?.nome||v.replace(/^@/,''); };
-  const dia=v=>v.replace(/^(\d{4})-(\d\d)-(\d\d)$/,'$3/$2');
-  const filtros={from:v=>'de '+nome(v),to:v=>'para '+nome(v),with:v=>'com '+nome(v),in:v=>/^<?@/.test(v)?'na conversa com '+nome(v):'em #'+v.replace(/^#/,''),
-    after:v=>'desde '+dia(v),before:v=>'até '+dia(v),on:v=>'em '+dia(v),during:v=>'em '+v,is:v=>v==='thread'?'em threads':v,has:v=>v==='link'?'com link':'com '+v};
+  const nome=v=>{ const id=v.replace(/[<@>]/g,''); return v==='me'||id===meId()?T`você`:pessoaPorId(id)?.nome||ESC.usuarios.find(u=>u.id===id)?.nome||v.replace(/^@/,''); };
+  const dia=v=>/^\d{4}-\d\d-\d\d$/.test(v)?diaMes(new Date(v+'T12:00')):v;
+  const filtros={from:v=>T`de ${nome(v)}`,to:v=>T`para ${nome(v)}`,with:v=>T`com ${nome(v)}`,in:v=>/^<?@/.test(v)?T`na conversa com ${nome(v)}`:T`em #${v.replace(/^#/,'')}`,
+    after:v=>T`desde ${dia(v)}`,before:v=>T`até ${dia(v)}`,on:v=>T`em ${dia(v)}`,during:v=>T`em ${v}`,is:v=>v==='thread'?T`em threads`:v,has:v=>v==='link'?T`com link`:T`com ${v}`};
   const palavras=[], partes=[];
   for(const p of q.match(/-?\w+:(?:"[^"]*"|\S+)|"[^"]*"|\S+/g)||[]){
     const m=p.match(/^(-?)(\w+):(.+)$/);
-    if(m && filtros[m[2]]) partes.push((m[1]?'menos ':'')+filtros[m[2]](m[3].replace(/"/g,'')));
+    if(m && filtros[m[2]]) partes.push((m[1]?T`menos `:'')+filtros[m[2]](m[3].replace(/"/g,'')));
     else palavras.push(p.replace(/"/g,''));
   }
   return [palavras.length?'“'+palavras.join(' ')+'”':'',...partes].filter(Boolean).join(', ');
@@ -145,8 +145,8 @@ function acaoConsulta(a,t){
 }
 // o botão fica no meio da barra de baixo: está em todas as telas
 function botaoConsulta(){
-  const andando=consultaAndando(), t=andando?'O Claude está procurando…':CONSULTA.pronta?'Resposta pronta':'Perguntar ao Claude';
-  return `<button class="perguntar-claude${CONSULTA.pronta?' pronta':''}" data-x="consulta" title="Pergunte qualquer coisa sobre o seu Slack">
+  const andando=consultaAndando(), t=andando?T`O Claude está procurando…`:CONSULTA.pronta?T`Resposta pronta`:T`Perguntar ao Claude`;
+  return `<button class="perguntar-claude${CONSULTA.pronta?' pronta':''}" data-x="consulta" title="${T`Pergunte qualquer coisa sobre o seu Slack`}">
     ${andando?'<span class="spin"></span>':ICON.spark}<span>${t}</span></button>`;
 }
 $('#consulta-q').addEventListener('input',e=>{

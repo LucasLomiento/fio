@@ -47,7 +47,7 @@ PY
 mkdir -p "$SB/slack-perfil"
 export PATH="$AQUI/teste/bin-falso:$PATH" FAKE_BIN_LOG="$SB/bin-falso.log" FIO_SLACK_BIN="$AQUI/teste/bin-falso/slack" \
   FIO_SLACK_PERFIL="$SB/slack-perfil" XDG_STATE_HOME="$SB/state"
-export FIO_SEM_AVISO=1 FIO_SEM_BANDEJA=1 FIO_AGENDA_FALSA=1 FIO_SLACK_PORT=$PORT FIO_CADENCIA=6 XDG_DATA_HOME="$SB/data" FIO_APP_ID=io.writechoice.fio.teste
+export FIO_IDIOMA=${FIO_IDIOMA:-pt} FIO_SEM_AVISO=1 FIO_SEM_BANDEJA=1 FIO_AGENDA_FALSA=1 FIO_SLACK_PORT=$PORT FIO_CADENCIA=6 XDG_DATA_HOME="$SB/data" FIO_APP_ID=io.writechoice.fio.teste
 if [ "${1:-}" = "--previa" ]; then
   export FIO_APP_ID=io.writechoice.fio.previa FIO_CLAUDE="$AQUI/teste/claude-falso/claude" FIO_DOWNLOADS="$SB/downloads"
   export XDG_CACHE_HOME="$SB/cache" FIO_SIZE=1440x900

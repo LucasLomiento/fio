@@ -1,13 +1,15 @@
 /* Fio — roda DENTRO da página do Slack (injetado pela porta de depuração).
  *
  * Não altera nenhum arquivo do Slack: é código vivo na aba, igual ao que um
- * atalho de teclado do próprio Slack faria. Faz três coisas:
+ * atalho de teclado do próprio Slack faria. Faz quatro coisas:
  *   1. Põe um botão discreto "Acompanhar com o Claude" ao passar o mouse numa
  *      mensagem (e tenta entrar no menu de botão direito do Slack).
  *   2. Expõe window.__FIO para o Fio ler as conversas acompanhadas, pela mesma
  *      sessão autenticada que você já usa (o token fica NA PÁGINA; só o texto
  *      das mensagens vai para o app).
  *   3. Mantém uma fila de "acompanhar isto" que o app esvazia.
+ *   4. Mostra na barra do topo quantas mensagens esperam você e o que é para
+ *      hoje (o app conta e manda pronto; ver "o placar").
  *
  * Conferido no Slack real (4.53, dez/2026): cada mensagem é um
  * [data-qa=message_container] com data-msg-ts e data-msg-channel-id; a API
@@ -18,6 +20,8 @@
  */
 (function () {
   const V = "dev"; // a ponte troca pelo hash deste arquivo: cada mudança aqui é uma versão nova
+  // o que aparece dentro do Slack; a ponte põe aqui a tradução quando o idioma do Fio não é o português
+  const TXT = { seguir: "Acompanhar com o Claude", seguindo: "Acompanhando esta conversa com o Claude", semId: "Não consegui identificar esta conversa" };
   if (window.__FIO && window.__FIO.v === V) return;
 
   const origin = location.origin.endsWith("/") ? location.origin : location.origin + "/";
@@ -562,6 +566,38 @@
     return { ok: true, itens: out, total: (r.messages && r.messages.total) || out.length, pagina: pg.page || 1, paginas: pg.pages || 1 };
   }
 
+  // As SUAS mensagens numa conversa, da mais nova para a mais velha: os modelos de uma rotina. Só leitura.
+  // A busca alcança as de meses atrás; se ela não trouxer nada desta conversa, vale o histórico recente.
+  async function minhasEm(channel, q) {
+    const eu = (meCache || (meCache = readConfig())).userId;
+    let c = (convCache || {})[channel];
+    if (!c) { try { const i = await api("conversations.info", { channel }); if (i.ok) c = i.channel; } catch (e) {} }
+    c = c || {};
+    const onde = c.is_im && c.user ? `<@${c.user}>` : c.name ? "#" + c.name : `<#${channel}>`;
+    const out = [], ja = new Set();
+    const junta = (x) => {
+      if (!x || !x.ts || ja.has(x.ts) || x.user !== eu || (x.subtype && !["file_share", "thread_broadcast"].includes(x.subtype))) return;
+      const arquivos = (x.files || []).map((f) => f.title || f.name).filter(Boolean), texto = corpo(x);
+      if (!texto && !arquivos.length) return;
+      const tm = /[?&]thread_ts=([\d.]+)/.exec(x.permalink || ""), th = x.thread_ts || (tm && tm[1]) || null;
+      ja.add(x.ts); out.push({ ts: x.ts, texto, arquivos, th: th === x.ts ? null : th });
+    };
+    const r = await api("search.messages", { query: `from:<@${eu}> in:${onde}${q ? " " + q : ""}`, count: 60, sort: "timestamp", sort_dir: "desc" });
+    for (const x of (r.ok && r.messages && r.messages.matches) || []) if (((x.channel || {}).id || channel) === channel) junta(x);
+    if (!out.length) {
+      let antes = null, h = null;
+      for (let p = 0; p < 4 && out.length < 40; p++) {
+        h = await api("conversations.history", { channel, limit: 200, latest: antes, inclusive: antes ? "false" : null });
+        if (!h.ok) return { ok: false, error: h.error };
+        const ms = h.messages || [];
+        for (const x of ms) if (!q || corpo(x).toLowerCase().includes(q.toLowerCase())) junta(x);
+        if (!h.has_more || !ms.length) break;
+        antes = ms[ms.length - 1].ts;
+      }
+    }
+    return { ok: true, itens: out.sort((a, b) => Number(b.ts) - Number(a.ts)).slice(0, 40) };
+  }
+
   // Mensagens agendadas (o mesmo "Agendar mensagem" do Slack).
   async function agendar(channel, text, postAt, threadTs) {
     const r = await api("chat.scheduleMessage", { channel, text, post_at: String(Math.round(postAt)), thread_ts: threadTs || null });
@@ -704,11 +740,11 @@
   // ---- a fila de "acompanhar isto" ----
   function enqueue(channel, ts, hint) {
     if (!channel) {
-      toast("Não consegui identificar esta conversa");
+      toast(TXT.semId);
       return;
     }
     pending.push({ channel, ts, hint, at: Date.now() });
-    toast("Acompanhando esta conversa com o Claude");
+    toast(TXT.seguindo);
   }
   function drainPending() {
     return pending.splice(0, pending.length);
@@ -748,8 +784,8 @@
       b.className = BTN;
       b.type = "button";
       b.dataset.fioV = String(V);
-      b.title = "Acompanhar com o Claude";
-      b.setAttribute("aria-label", "Acompanhar com o Claude");
+      b.title = TXT.seguir;
+      b.setAttribute("aria-label", TXT.seguir);
       b.textContent = "✦";
       if (getComputedStyle(msg).position === "static") msg.style.position = "relative";
       msg.setAttribute("data-fio-host", "");
@@ -763,9 +799,12 @@
   }
 
   function style() {
-    if (document.getElementById("fio-style")) return;
+    const velho = document.getElementById("fio-style");
+    if (velho && velho.dataset.fioV === V) return;
+    if (velho) velho.remove(); // o estilo de uma versão anterior do Fio não conhece o que é novo
     const s = document.createElement("style");
     s.id = "fio-style";
+    s.dataset.fioV = V;
     s.textContent = `
       .${BTN}{position:absolute;right:10px;bottom:4px;z-index:40;width:22px;height:22px;
         padding:0;border:0;border-radius:6px;background:transparent;color:rgba(255,255,255,.55);
@@ -776,7 +815,67 @@
       .fio-menu-item:hover{background:rgba(255,255,255,.1)}
       .fio-toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:99999;
         background:rgba(20,20,20,.96);color:#eee;padding:9px 16px;border-radius:10px;
-        font:14px system-ui;transition:opacity .3s}`;
+        font:14px system-ui;transition:opacity .3s}
+      /* uma cor por assunto: clara na barra escura, escura na barra clara */
+      .${PLACAR} [data-tipo],#${LISTA}{--c:currentColor}
+      .${PLACAR} [data-tipo=responder],#${LISTA}.fio-escuro[data-tipo=responder]{--c:#7cbcff}
+      .${PLACAR} [data-tipo=atrasadas],#${LISTA}.fio-escuro[data-tipo=atrasadas]{--c:#ff9a91}
+      .${PLACAR} [data-tipo=hoje],#${LISTA}.fio-escuro[data-tipo=hoje]{--c:#f3c555}
+      .${PLACAR} [data-tipo=rotinas],#${LISTA}.fio-escuro[data-tipo=rotinas]{--c:#c9aeff}
+      .${PLACAR}.fio-claro [data-tipo=responder],#${LISTA}:not(.fio-escuro)[data-tipo=responder]{--c:#0b5cad}
+      .${PLACAR}.fio-claro [data-tipo=atrasadas],#${LISTA}:not(.fio-escuro)[data-tipo=atrasadas]{--c:#b3261e}
+      .${PLACAR}.fio-claro [data-tipo=hoje],#${LISTA}:not(.fio-escuro)[data-tipo=hoje]{--c:#7a4d00}
+      .${PLACAR}.fio-claro [data-tipo=rotinas],#${LISTA}:not(.fio-escuro)[data-tipo=rotinas]{--c:#6a3fc4}
+      /* fundo sólido: a leitura não depende da cor que cada um deu à barra do Slack */
+      .${PLACAR}{--f:#17191d;--l:#f1f1f2;display:inline-flex;align-items:center;gap:5px;flex:none;height:28px;margin:0 10px 0 8px;white-space:nowrap;
+        cursor:pointer;-webkit-app-region:no-drag}
+      .${PLACAR}.fio-claro{--f:#fff;--l:#1d1c1d}
+      .${PLACAR} svg{flex:none}
+      .${PLACAR}>svg{margin-right:3px;opacity:.75}
+      .${PLACAR} .fio-parte{display:inline-flex;align-items:center;gap:5px;height:26px;margin:0;padding:0 9px;border:0;border-radius:8px;
+        background:color-mix(in srgb,var(--c) 20%,var(--f));color:var(--l);font:inherit;font-size:13px;line-height:26px;cursor:pointer}
+      .${PLACAR} .fio-parte:hover{background:color-mix(in srgb,var(--c) 28%,var(--f))}
+      .${PLACAR} .fio-parte[aria-expanded=true]{background:color-mix(in srgb,var(--c) 30%,var(--f))}
+      .${PLACAR}.fio-claro .fio-parte{background:color-mix(in srgb,var(--c) 11%,var(--f))}
+      .${PLACAR}.fio-claro .fio-parte:hover,.${PLACAR}.fio-claro .fio-parte[aria-expanded=true]{background:color-mix(in srgb,var(--c) 20%,var(--f))}
+      .${PLACAR} .fio-parte svg,.${PLACAR} .fio-n{color:var(--c)}
+      .${PLACAR} .fio-n{font-weight:700;font-variant-numeric:tabular-nums}
+      .${PLACAR}.fio-curto .fio-n~.fio-txt{display:none}
+      .${PLACAR}.fio-vazio .fio-parte{padding:0 6px;background:none;color:inherit;opacity:.75}
+      .${PLACAR} button:focus-visible,#${LISTA} button:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+      #${LISTA}{position:fixed;z-index:99998;box-sizing:border-box;width:min(420px,calc(100vw - 16px));max-height:min(80vh,760px);
+        overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;color-scheme:light;padding:0 10px 14px;border-radius:14px;background:#fff;color:#1d1c1d;
+        font-size:15px;line-height:22px;box-shadow:0 0 0 1px rgba(0,0,0,.13),0 14px 44px rgba(0,0,0,.24);-webkit-app-region:no-drag}
+      #${LISTA}.fio-escuro{color-scheme:dark;background:#1a1d21;color:#e3e4e6;box-shadow:0 0 0 1px rgba(255,255,255,.13),0 14px 44px rgba(0,0,0,.55)}
+      #${LISTA} button{border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+      #${LISTA} button:hover{background:color-mix(in srgb,currentColor 8%,transparent)}
+      #${LISTA} .fio-topo{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:16px;
+        padding:12px 2px 6px 10px;background:inherit}
+      #${LISTA} .fio-abrir{flex:none;padding:6px 12px;border-radius:8px;font-size:13px;font-weight:700;opacity:.8}
+      #${LISTA} .fio-tit{display:flex;align-items:center;gap:8px;color:var(--c);font-weight:900}
+      #${LISTA} .fio-tit .fio-n{font-variant-numeric:tabular-nums;opacity:.8}
+      #${LISTA} p{margin:10px 10px 6px;opacity:.8}
+      #${LISTA} .fio-item{display:flex;align-items:flex-start;border-radius:10px;cursor:pointer}
+      #${LISTA} .fio-item:hover{background:color-mix(in srgb,currentColor 8%,transparent)}
+      #${LISTA} .fio-ir{display:grid;flex:1;grid-template-columns:36px minmax(0,1fr) auto;gap:2px 12px;min-width:0;padding:11px 10px;border-radius:10px}
+      #${LISTA} .fio-ir:hover{background:none}
+      #${LISTA} .fio-ok{display:grid;place-items:center;flex:none;width:32px;height:32px;margin:6px 6px 0 -4px;padding:0;border-radius:50%;opacity:.6}
+      #${LISTA} .fio-ok:hover,#${LISTA} .fio-ok:focus-visible{background:color-mix(in srgb,var(--c) 22%,transparent);color:var(--c);opacity:1}
+      #${LISTA} .fio-feito{position:sticky;bottom:0;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:12px 0 0;
+        padding:8px 6px 8px 14px;border-radius:10px;background:#1d1c1d;color:#fff;font-size:13px;box-shadow:0 14px 0 #fff}
+      #${LISTA}.fio-escuro .fio-feito{background:#e3e4e6;color:#1a1d21;box-shadow:0 14px 0 #1a1d21}
+      #${LISTA} .fio-feito button{flex:none;padding:5px 12px;border-radius:7px;font-weight:700}
+      #${LISTA} .fio-feito button:hover{background:color-mix(in srgb,currentColor 16%,transparent)}
+      #${LISTA} .fio-cara{display:grid;place-items:center;width:36px;height:36px;overflow:hidden;border-radius:9px;
+        background:color-mix(in srgb,var(--c) 17%,transparent);color:var(--c)}
+      #${LISTA} .fio-cara img{width:100%;height:100%;object-fit:cover}
+      #${LISTA} .fio-corpo{display:grid;gap:3px;align-content:center;min-height:36px}
+      #${LISTA} .fio-t{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}
+      #${LISTA} .fio-d{font-size:13px;line-height:18px;opacity:.72;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      #${LISTA} .fio-q{font-size:12px;line-height:22px;opacity:.72;white-space:nowrap}
+      #${LISTA} .fio-tarde{opacity:1;font-weight:700;color:#b3261e}
+      #${LISTA}.fio-escuro .fio-tarde{color:#ff9a91}
+      #${LISTA} .fio-mais{padding:6px 10px 6px 58px;font-size:13px;opacity:.72}`;
     (document.head || document.documentElement).appendChild(s);
   }
 
@@ -788,6 +887,7 @@
   let lastRight = { channel: null, ts: null, at: 0 };
   function onClick(ev) {
     if (window.__FIO !== API) return;
+    if (cliqueNoPlacar(ev)) return;
     const t = ev.target && ev.target.closest && ev.target.closest("." + BTN + ", .fio-menu-item");
     if (!t) return;
     ev.stopImmediatePropagation();
@@ -807,11 +907,13 @@
   }
   function onContext(ev) {
     if (window.__FIO !== API) return;
+    if (listaDoPlacar && !listaDoPlacar.contains(ev.target)) fecharPlacar();
     marcarMensagem(ev);
   }
   // clique comum: num menu aberto fora de uma mensagem (o do espaço de trabalho) o item não entra
   function onPointer(ev) {
     if (window.__FIO !== API || ev.button === 2) return;
+    if (listaDoPlacar && !listaDoPlacar.contains(ev.target) && !(botaoDoPlacar && botaoDoPlacar.contains(ev.target))) fecharPlacar();
     if (ev.target && ev.target.closest && ev.target.closest(".fio-menu-item")) return;
     marcarMensagem(ev);
   }
@@ -825,7 +927,7 @@
       item.className = "fio-menu-item";
       item.dataset.fioV = String(V);
       item.setAttribute("role", "menuitem");
-      item.textContent = "✦  Acompanhar com o Claude";
+      item.textContent = "✦  " + TXT.seguir;
       menu.insertBefore(item, menu.firstChild);
     } catch (e) {}
   }
@@ -842,6 +944,7 @@
     try { scan(document); } catch (e) {}
     obs = new MutationObserver((muts) => {
       if (window.__FIO !== API) return obs.disconnect();
+      placarNoLugar(); // o Slack redesenhou a barra: o placar volta
       for (const mu of muts)
         for (const n of mu.addedNodes) {
           if (n.nodeType !== 1) continue;
@@ -856,6 +959,7 @@
     document.addEventListener("click", onClick, true);
     document.addEventListener("contextmenu", onContext, true);
     document.addEventListener("pointerdown", onPointer, true);
+    window.addEventListener("resize", mudouTamanho);
     API.iniciado = true;
   }
   // uma versão nova do agente entra no lugar desta: solta os ouvintes, senão esta versão inteira (com os caches)
@@ -866,8 +970,270 @@
       document.removeEventListener("click", onClick, true);
       document.removeEventListener("contextmenu", onContext, true);
       document.removeEventListener("pointerdown", onPointer, true);
+      window.removeEventListener("resize", mudouTamanho);
     } catch (e) {}
+    try { placar(null); } catch (e) {}
     convCache = null; usersCache = null;
+  }
+
+  // ---- o placar: o que espera você, um botão por assunto, na barra do topo ----
+  // O app conta, traduz e manda pronto (ui/js/placar.js). O que chega vale por 90 s e ele renova a cada 30: com o
+  // Fio fechado, o placar some em vez de mostrar um número velho.
+  const PLACAR = "fio-placar", LISTA = "fio-lista", PLACAR_VALE = 90 * 1000, BUSCA_MIN = 200;
+  let placarDados = null, placarAte = 0, placarTempo = null, placarTentou = 0;
+  let botaoDoPlacar = null, listaDoPlacar = null, placarAberto = ""; // a caixa com um botão por assunto; o assunto aberto
+  // O ✓ de uma linha: ela sai daqui na hora, e o Fio confirma ao mandar a conta nova. Sem confirmação (o Fio não
+  // conseguiu guardar), ela volta. "assunto|item" -> até quando esperar; o último pode ser desfeito
+  const FEITO_ESPERA = 12 * 1000, DESFAZER_VALE = 9 * 1000;
+  let marcados = {}, desfazivel = null, desfazTempo = null, marcouEm = 0;
+  const idDaLinha = (tipo, k) => tipo + "|" + k;
+  function semMarcados() {
+    const quantos = {}, listas = placarDados.listas.map((x) => {
+      const itens = x.itens.filter((i) => !(marcados[idDaLinha(x.tipo, i.k)] > Date.now()));
+      quantos[x.tipo] = (x.n || x.itens.length) - (x.itens.length - itens.length);
+      return { ...x, itens, n: quantos[x.tipo] };
+    }).filter((x) => x.n > 0);
+    const partes = placarDados.partes.map((p) => {
+      const n = p.tipo in quantos ? quantos[p.tipo] : p.n;
+      return n === p.n ? p : { ...p, txt: p.txt.replace(p.n, n), ...(n === 1 && p.um), n };
+    }).filter((p) => p.n > 0);
+    return { ...placarDados, partes, listas };
+  }
+  function marcarLinha({ tipo, k, pronto }) {
+    // a linha de baixo sobe para o lugar desta: o segundo clique de um clique duplo não é para ela
+    if (Date.now() - marcouEm < 400) return;
+    marcouEm = Date.now();
+    marcados[idDaLinha(tipo, k)] = Date.now() + FEITO_ESPERA;
+    desfazivel = { tipo, k, pronto };
+    clearTimeout(desfazTempo);
+    desfazTempo = setTimeout(() => { desfazivel = null; try { if (placarDados) pintarPlacar(); } catch (e) {} }, DESFAZER_VALE);
+    pedirAoFio({ acao: "feito", tipo, k });
+    pintarPlacar();
+  }
+  function desfazerLinha() {
+    const { tipo, k } = desfazivel || {};
+    if (!k) return;
+    clearTimeout(desfazTempo);
+    desfazivel = null;
+    delete marcados[idDaLinha(tipo, k)];
+    pedirAoFio({ acao: "desfazer", tipo, k });
+    pintarPlacar();
+  }
+  // a ponte põe esta função na página
+  function pedirAoFio(pedido) {
+    try { window.__fioPedido(JSON.stringify(pedido)); } catch (e) {}
+  }
+  // sem innerHTML: o Slack pode recusar HTML em texto, e aqui entra texto das mensagens
+  function no(tag, cls, dentro) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (typeof dentro === "string") e.textContent = dentro;
+    else for (const f of dentro || []) e.appendChild(f);
+    return e;
+  }
+  const DESENHOS = {
+    fio: ["M3 13C3 5 13 11 13 3", "M3 13h.01M13 3h.01"],
+    responder: ["M6.5 4 2.5 8l4 4", "M3 8h6.5a4 4 0 0 1 4 4v.5"],
+    atrasadas: ["M8 14A6 6 0 1 0 8 2a6 6 0 0 0 0 12z", "M8 4.8v3.4l2.2 1.4"],
+    hoje: ["M3 3h10v10H3z", "m5.7 8.1 1.7 1.7 3-3.4"],
+    ok: ["M8 14.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13z", "m5.3 8.2 1.9 1.9 3.6-4"],
+    rotinas: ["M3 7.2V6.3A2.3 2.3 0 0 1 5.3 4h7.2", "m10.5 2 2 2-2 2", "M13 8.8v.9a2.3 2.3 0 0 1-2.3 2.3H3.5", "m5.5 14-2-2 2-2"],
+  };
+  function desenho(nome, lado) {
+    const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg");
+    for (const [k, v] of [["viewBox", "0 0 16 16"], ["width", lado || 14], ["height", lado || 14], ["fill", "none"], ["stroke", "currentColor"],
+      ["stroke-width", "1.5"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"], ["aria-hidden", "true"]]) s.setAttribute(k, v);
+    (DESENHOS[nome] || DESENHOS.hoje).forEach((d, i) => {
+      const p = document.createElementNS(NS, "path");
+      p.setAttribute("d", d);
+      if (nome === "fio" && i) p.setAttribute("stroke-width", "4.5"); // as duas pontas do fio
+      s.appendChild(p);
+    });
+    return s;
+  }
+  function placar(dados) {
+    placarDados = dados || null;
+    const ainda = new Set(((dados || {}).listas || []).flatMap((x) => x.itens.map((i) => idDaLinha(x.tipo, i.k))));
+    for (const id of Object.keys(marcados)) if (!ainda.has(id) || marcados[id] < Date.now()) delete marcados[id];
+    placarAte = Date.now() + PLACAR_VALE;
+    clearTimeout(placarTempo);
+    if (placarDados) placarTempo = setTimeout(() => { try { placar(null); } catch (e) {} }, PLACAR_VALE);
+    pintarPlacar();
+    return !!botaoDoPlacar;
+  }
+  function placarNoLugar() {
+    if (!placarDados || (botaoDoPlacar && botaoDoPlacar.isConnected) || Date.now() - placarTentou < 400) return;
+    placarTentou = Date.now();
+    try { pintarPlacar(); } catch (e) {}
+  }
+  function pintarPlacar() {
+    if (!placarDados) {
+      fecharPlacar();
+      if (botaoDoPlacar) botaoDoPlacar.remove();
+      botaoDoPlacar = null;
+      return;
+    }
+    // entre o botão do Slackbot e os controles da direita; noutra versão da barra, no fim dela
+    const barra = document.querySelector(".p-ia4_top_nav__right_container") || document.querySelector("[data-qa='top-nav']");
+    if (!barra) return;
+    style();
+    const b = botaoDoPlacar || (botaoDoPlacar = no("div", PLACAR));
+    if (b.parentElement !== barra) {
+      b.setAttribute("role", "group");
+      b.setAttribute("aria-label", "Fio");
+      barra.insertBefore(b, barra.children.length > 1 ? barra.lastElementChild : null);
+    }
+    const { partes, vazio, dica } = semMarcados(), marca = JSON.stringify([partes, vazio, dica]);
+    if (b.dataset.fioMarca !== marca) {
+      b.dataset.fioMarca = marca;
+      b.classList.toggle("fio-vazio", !partes.length);
+      b.title = dica;
+      b.replaceChildren(desenho("fio"), ...(partes.length ? partes : [{ tipo: "", txt: vazio }]).map((p) => {
+        const e = no("button", "fio-parte", !p.c ? [no("span", "fio-txt", p.txt)]
+          : [desenho(p.tipo), no("span", "fio-n", String(p.n)), no("span", "fio-txt", p.c)]);
+        e.type = "button";
+        e.dataset.tipo = p.tipo || "";
+        e.setAttribute("aria-label", p.txt);
+        e.setAttribute("aria-haspopup", "dialog");
+        return e;
+      }));
+      marcarAberto();
+    }
+    // a barra tem a cor do tema do Slack de cada um: a do placar é a dos botões ao lado
+    const vizinho = [...document.querySelectorAll("[data-qa='top-nav'] button")].find((x) => !b.contains(x));
+    if (vizinho) {
+      b.style.color = getComputedStyle(vizinho).color;
+      const [r, g, z] = (b.style.color.match(/[\d.]+/g) || [255, 255, 255]).map(Number);
+      b.classList.toggle("fio-claro", r * 0.299 + g * 0.587 + z * 0.114 < 128); // letra escura = barra clara
+    }
+    caberPlacar();
+    if (listaDoPlacar) pintarLista();
+  }
+  // na barra do Slack, a busca cede lugar ao que cresce à direita. As palavras só ficam enquanto ela continuar
+  // legível; senão, só o desenho e o número de cada assunto
+  function caberPlacar() {
+    const b = botaoDoPlacar, busca = document.querySelector(".p-ia4_top_nav__middle_container"), barra = b && b.parentElement;
+    if (!barra) return;
+    b.classList.remove("fio-curto");
+    b.classList.toggle("fio-curto", busca ? busca.offsetWidth < BUSCA_MIN || barra.getBoundingClientRect().right > innerWidth : innerWidth < 1100);
+  }
+  function mudouTamanho() {
+    try {
+      caberPlacar();
+      if (listaDoPlacar) pintarLista();
+    } catch (e) {}
+  }
+  function marcarAberto() {
+    for (const e of botaoDoPlacar.querySelectorAll(".fio-parte"))
+      e.setAttribute("aria-expanded", String(!!listaDoPlacar && e.dataset.tipo === placarAberto));
+  }
+  function linhaDaLista(i, tipo) {
+    const cara = no("span", "fio-cara", [desenho(tipo, 18)]);
+    if (/^https:\/\//.test(i.foto || "")) {
+      const f = no("img", "");
+      f.alt = "";
+      f.addEventListener("error", () => cara.replaceChildren(desenho(tipo, 18)));
+      f.src = i.foto;
+      cara.replaceChildren(f);
+    }
+    const corpo = no("span", "fio-corpo", [no("span", "fio-t", i.t)]);
+    if (i.d) corpo.appendChild(no("span", "fio-d", i.d));
+    const b = no("button", "fio-ir", [cara, corpo, no("span", "fio-q" + (i.tarde ? " fio-tarde" : ""), i.q || "")]);
+    b.type = "button";
+    b.dataset.fioK = "ir|" + idDaLinha(tipo, i.k);
+    b._pedido = { k: i.k, channel: i.channel, thread: i.thread, msg: i.msg };
+    if (!i.ok) return no("div", "fio-item", [b]);
+    const ok = no("button", "fio-ok", [desenho("ok", 20)]);
+    ok.type = "button";
+    ok.title = i.ok;
+    ok.setAttribute("aria-label", i.ok + ": " + i.t);
+    ok.dataset.fioK = "ok|" + idDaLinha(tipo, i.k);
+    ok._marca = { tipo, k: i.k, pronto: i.pronto };
+    return no("div", "fio-item", [b, ok]);
+  }
+  // Cada assunto abre a sua lista, embaixo do botão dele.
+  function pintarLista() {
+    const l = listaDoPlacar, { listas, nada, abrir, titulo, desfazer, pronto } = semMarcados();
+    const x = listas.find((x) => (x.tipo || "") === placarAberto), volta = desfazivel && desfazivel.tipo === placarAberto ? desfazivel : null;
+    // o que estava aqui foi resolvido; o último ainda espera o Desfazer
+    if (!x && placarAberto && !volta) return fecharPlacar(l.contains(document.activeElement));
+    const nome = (x || placarDados.listas.find((y) => y.tipo === placarAberto) || {}).titulo || l.getAttribute("aria-label") || titulo;
+    const marca = JSON.stringify([x, nome, nada, abrir, volta]);
+    l.classList.toggle("fio-escuro", document.body.classList.contains("sk-client-theme--dark"));
+    if (l.dataset.fioMarca !== marca) {
+      l.dataset.fioMarca = marca;
+      l.dataset.tipo = placarAberto;
+      l.setAttribute("aria-label", nome);
+      const fim = no("button", "fio-abrir", abrir);
+      fim.type = "button";
+      fim._pedido = { k: (x && x.ir) || "" };
+      const rolou = l.scrollTop, foco = l.contains(document.activeElement) && document.activeElement;
+      const aviso = volta && no("div", "fio-feito", [no("span", "", volta.pronto), no("button", "fio-volta", desfazer)]);
+      if (aviso) {
+        aviso.setAttribute("role", "status");
+        aviso.lastChild.type = "button";
+      }
+      l.replaceChildren(no("div", "fio-topo", [no("div", "fio-tit", [...(placarAberto ? [desenho(placarAberto, 16)] : []), no("span", "", nome),
+        ...(x ? [no("span", "fio-n", String(x.n))] : [])]), fim]),
+        ...(x ? x.itens.map((i) => linhaDaLista(i, x.tipo)) : [no("p", "", placarAberto ? pronto : nada)]),
+        ...(x && x.mais ? [no("div", "fio-mais", x.mais)] : []), ...(aviso ? [aviso] : []));
+      // a conta muda com a lista aberta: quem estava lendo continua no mesmo lugar
+      l.scrollTop = rolou;
+      if (foco) ([...l.querySelectorAll("[data-fio-k]")].find((e) => e.dataset.fioK === foco.dataset.fioK) || l.querySelector(".fio-volta, .fio-ir, .fio-abrir")).focus({ preventScroll: true });
+    }
+    const r = (botaoDoPlacar.querySelector(`[data-tipo="${placarAberto}"]`) || botaoDoPlacar).getBoundingClientRect();
+    l.style.top = Math.round(r.bottom + 8) + "px";
+    l.style.left = Math.round(Math.max(8, Math.min(r.left, document.documentElement.clientWidth - l.offsetWidth - 8))) + "px";
+  }
+  function abrirPlacar(tipo, teclado) {
+    fecharPlacar();
+    placarAberto = tipo;
+    listaDoPlacar = no("div", "");
+    listaDoPlacar.id = LISTA;
+    listaDoPlacar.setAttribute("role", "dialog");
+    document.body.appendChild(listaDoPlacar);
+    document.addEventListener("keydown", teclaNoPlacar, true);
+    pintarLista();
+    marcarAberto();
+    if (teclado) listaDoPlacar.querySelector(".fio-ir, button").focus({ preventScroll: true });
+  }
+  function fecharPlacar(voltaFoco) {
+    if (!listaDoPlacar) return;
+    listaDoPlacar.remove();
+    listaDoPlacar = null;
+    clearTimeout(desfazTempo);
+    desfazivel = null;
+    document.removeEventListener("keydown", teclaNoPlacar, true);
+    if (!botaoDoPlacar) return;
+    marcarAberto();
+    if (voltaFoco) (botaoDoPlacar.querySelector(`[data-tipo="${placarAberto}"]`) || botaoDoPlacar.querySelector("button")).focus();
+  }
+  function teclaNoPlacar(ev) {
+    if (ev.key !== "Escape") return;
+    ev.stopImmediatePropagation();
+    ev.preventDefault();
+    fecharPlacar(true);
+  }
+  function cliqueNoPlacar(ev) {
+    const alvo = ev.target, botao = botaoDoPlacar && botaoDoPlacar.contains(alvo);
+    if (!botao && !(listaDoPlacar && listaDoPlacar.contains(alvo))) return false;
+    ev.stopImmediatePropagation();
+    ev.preventDefault();
+    if (botao) {
+      const p = alvo.closest(".fio-parte"), tipo = p ? p.dataset.tipo : "";
+      // o mesmo assunto fecha; outro abre a lista dele
+      if (listaDoPlacar && (!p || tipo === placarAberto)) fecharPlacar();
+      else abrirPlacar(tipo, !ev.detail && !!p);
+    } else {
+      const linha = alvo.closest(".fio-item"), b = alvo.closest("button") || (linha && linha.querySelector(".fio-ir"));
+      if (b && b._marca) marcarLinha(b._marca);
+      else if (b && b.classList.contains("fio-volta")) desfazerLinha();
+      else if (b) {
+        fecharPlacar();
+        pedirAoFio(b._pedido); // o app abre a conversa aqui mesmo ou o item no Fio
+      }
+    }
+    return true;
   }
 
   // ---- aviso discreto na própria página ----
@@ -1174,9 +1540,9 @@
   const API = {
     v: V, me, history, threadOf, mentions, channelName, drainPending, names,
     recentes, post, pessoas, meusTextos, textosDe, anterior, ler, ultimas, pessoa, dmCom,
-    buscar, agendar, agendadas, desagendar,
+    buscar, minhasEm, agendar, agendadas, desagendar,
     chat, reagir, editar, apagar, marcarLida, imagem, upPedir, upConcluir, upParte, upSubir,
-    secoes, usuarios, emojis,
+    secoes, usuarios, emojis, placar,
     iniciado: false, // o ✦ e o item do menu já estão ligados na página
     _iniciar: () => { try { start(); } catch (e) {} return API.iniciado; }, // a ponte liga se ainda não ligou
     _enqueue: enqueue, // para testes

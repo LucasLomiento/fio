@@ -20,7 +20,7 @@ APPID="${APPID:-io.writechoice.fio.print}"
 app_env(){
   # lembrete e app do Slack de mentira (teste/bin-falso): "Lembrar" e "Abrir no Slack" só ficam em $F/bin-falso.log
   mkdir -p "$F/slack-perfil"
-  export PATH="$AQUI/teste/bin-falso:$AQUI/teste/claude-falso:$PATH" FIO_SEM_AVISO=1 FIO_SEM_BANDEJA=1 FIO_AGENDA_FALSA=1 FIO_SLACK_PORT=$PORT FIO_CADENCIA=6 \
+  export PATH="$AQUI/teste/bin-falso:$AQUI/teste/claude-falso:$PATH" FIO_IDIOMA=${FIO_IDIOMA:-pt} FIO_SEM_AVISO=1 FIO_SEM_BANDEJA=1 FIO_AGENDA_FALSA=1 FIO_SLACK_PORT=$PORT FIO_CADENCIA=6 \
     XDG_DATA_HOME="$F/data" FIO_APP_ID="$APPID" FIO_SIZE="${TAMANHO:-1440x900}" \
     GDK_BACKEND=x11 DISPLAY=$TELA FIO_DOWNLOADS="$F/downloads" \
     FAKE_BIN_LOG="$F/bin-falso.log" FIO_SLACK_BIN="$AQUI/teste/bin-falso/slack" FIO_SLACK_PERFIL="$F/slack-perfil" \

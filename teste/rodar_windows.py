@@ -123,7 +123,7 @@ def main() -> int:
                    await_promise=False)
         c.close()
 
-        amb = dict(os.environ, FIO_SEM_AVISO="1", FIO_AGENDA_FALSA="1", FIO_SLACK_PORT=str(PORTA), FIO_CADENCIA="6",
+        amb = dict(os.environ, FIO_IDIOMA="pt", FIO_SEM_AVISO="1", FIO_AGENDA_FALSA="1", FIO_SLACK_PORT=str(PORTA), FIO_CADENCIA="6",
                    XDG_DATA_HOME=os.path.join(sb, "data"), FIO_APP_ID="io.writechoice.fio.teste",
                    FIO_DOWNLOADS=os.path.join(sb, "downloads"), PYTHONUTF8="1",
                    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORTA_JANELA}")

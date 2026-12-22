@@ -12,6 +12,7 @@ from contextlib import ExitStack
 from pathlib import Path, PurePosixPath
 
 from . import atualizacao, sistema
+from .idioma import T
 from .releases import Erro
 
 LIMITE_EXTRAIDO = 256 * 1024 * 1024
@@ -33,7 +34,7 @@ def _extrair(arquivo: Path, nova: Path, versao: str) -> None:
             if (i >= 5000 or total > LIMITE_EXTRAIDO or membro.size < 0
                     or not partes or partes[0] != raiz or ".." in partes or ".git" in partes
                     or not (membro.isdir() or membro.isfile())):
-                raise Erro("O pacote Linux é inválido. Nada foi instalado.")
+                raise Erro(T("O pacote Linux é inválido. Nada foi instalado."))
             alvo = nova.joinpath(*partes[1:])
             if membro.isdir():
                 alvo.mkdir(parents=True, exist_ok=True)
@@ -47,22 +48,22 @@ def _extrair(arquivo: Path, nova: Path, versao: str) -> None:
     essenciais = ("bin/fio", "bin/fio-slack", "fio/__main__.py", "fio/__init__.py",
                   "ui/index.html", "ui/fio.svg", "instalar.sh", "VERSAO")
     if not all((nova / f).is_file() and (nova / f).stat().st_size for f in essenciais):
-        raise Erro("Faltam arquivos no pacote Linux. Nada foi instalado.")
+        raise Erro(T("Faltam arquivos no pacote Linux. Nada foi instalado."))
     init = (nova / "fio/__init__.py").read_text(encoding="utf-8")
     if ((nova / "VERSAO").read_text(encoding="utf-8").strip() != versao
             or not re.search(rf'''^__version__\s*=\s*["']{re.escape(versao)}["']\s*$''', init, re.M)):
-        raise Erro("A versão do pacote Linux não confere. Nada foi instalado.")
+        raise Erro(T("A versão do pacote Linux não confere. Nada foi instalado."))
     # A release pode exigir uma versão do Python mais recente que a da distro.
     # Confirme a sintaxe antes de importar o código recebido (em _abre_aqui).
     try:
         for fonte in (nova / "fio").rglob("*.py"):
             compile(fonte.read_bytes(), str(fonte), "exec", dont_inherit=True)
     except (SyntaxError, ValueError) as e:
-        raise Erro("O pacote não é compatível com o Python deste computador. Nada foi instalado.") from e
+        raise Erro(T("O pacote não é compatível com o Python deste computador. Nada foi instalado.")) from e
     for nome in ("bin/fio", "bin/fio-slack", "instalar.sh"):
         (nova / nome).chmod(0o755)
     if not os.access(nova / "bin/fio", os.X_OK):
-        raise Erro("Não é possível abrir o Fio pela pasta de instalação.")
+        raise Erro(T("Não é possível abrir o Fio pela pasta de instalação."))
     _abre_aqui(nova)
 
 
@@ -75,9 +76,9 @@ def _abre_aqui(nova: Path) -> None:
                            cwd=nova, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=60)
     except (OSError, subprocess.SubprocessError) as e:
-        raise Erro("Esta versão não abre neste computador. Nada foi instalado.") from e
+        raise Erro(T("Esta versão não abre neste computador. Nada foi instalado.")) from e
     if p.returncode != 0:
-        raise Erro("Esta versão não abre neste computador. Nada foi instalado.")
+        raise Erro(T("Esta versão não abre neste computador. Nada foi instalado."))
 
 
 def _atalhos(app: Path, desfazer: ExitStack) -> None:
@@ -97,13 +98,13 @@ def _atalhos(app: Path, desfazer: ExitStack) -> None:
             desfazer.callback(atalho.symlink_to, atalho.readlink())
             atalho.unlink()
         elif atalho.exists() or atalho.is_symlink():
-            raise Erro(f"Já existe outro comando em {atalho}. Nada foi instalado.")
+            raise Erro(T("Já existe outro comando em {caminho}. Nada foi instalado.", caminho=atalho))
         atalho.symlink_to(alvo)
         desfazer.callback(atalho.unlink, missing_ok=True)
 
     def gravar(caminho: Path, conteudo: bytes):
         if caminho.is_symlink():
-            raise Erro(f"O atalho {caminho.name} é um link personalizado. Nada foi instalado.")
+            raise Erro(T("O atalho {caminho} é um link personalizado. Nada foi instalado.", caminho=caminho.name))
         if caminho.exists():
             anterior = caminho.read_bytes()
             if anterior == conteudo:
@@ -120,7 +121,7 @@ def _atalhos(app: Path, desfazer: ExitStack) -> None:
             # o atalho que o instalar.sh grava (o das versões antigas, sem aspas)
             antigo = next((a for a in (f"Exec={_exec(original)}\n", f"Exec={original}\n") if a in texto), None)
             if not antigo:
-                raise Erro("O atalho do Fio foi personalizado. Nada foi instalado.")
+                raise Erro(T("O atalho do Fio foi personalizado. Nada foi instalado."))
             texto = texto.replace(antigo, f"Exec={_exec(app / 'bin/fio')}\n")
     else:
         texto = (f'[Desktop Entry]\nType=Application\nName=Fio\nExec={_exec(app / "bin/fio")}\n'
@@ -171,15 +172,15 @@ def _versao_instalada(app: Path) -> tuple[int, int, int] | None:
 def instalar(arquivo: Path, versao: str) -> str:
     app = destino()
     if app.is_symlink() or (app / ".git").exists():
-        raise Erro("A pasta de instalação é um link ou repositório. Nada foi alterado.")
+        raise Erro(T("A pasta de instalação é um link ou repositório. Nada foi alterado."))
     if Path(sistema.pasta_dados()).resolve().is_relative_to(app.resolve()):
-        raise Erro("Os dados do Fio estão na pasta de instalação. Nada foi alterado.")
+        raise Erro(T("Os dados do Fio estão na pasta de instalação. Nada foi alterado."))
     if app.exists():
         instalada = _versao_instalada(app)
         if not instalada or not (app / "bin/fio").is_file():
-            raise Erro(f"A pasta {app} não parece uma instalação do Fio. Nada foi alterado.")
+            raise Erro(T("A pasta {caminho} não parece uma instalação do Fio. Nada foi alterado.", caminho=app))
         if instalada > atualizacao.versao(versao):
-            raise Erro("A pasta de instalação já tem uma versão mais recente do Fio.")
+            raise Erro(T("A pasta de instalação já tem uma versão mais recente do Fio."))
     app.parent.mkdir(parents=True, exist_ok=True)
     # Renomear dentro do mesmo sistema de arquivos evita copiar por cima da versão em uso.
     with tempfile.TemporaryDirectory(dir=app.parent, prefix=".fio-novo-") as tmp:
@@ -187,7 +188,7 @@ def instalar(arquivo: Path, versao: str) -> str:
         try:
             _extrair(arquivo, nova, versao)
         except (tarfile.TarError, EOFError, UnicodeError) as e:
-            raise Erro("Não consegui abrir o pacote Linux. Nada foi instalado.") from e
+            raise Erro(T("Não consegui abrir o pacote Linux. Nada foi instalado.")) from e
         anterior = app.parent / (Path(tmp).name + ".anterior")
         with ExitStack() as desfazer:
             if app.exists():

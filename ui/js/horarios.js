@@ -21,7 +21,7 @@ function proximoRetorno(){
   const a=horaRetorno(), h=new Date().getHours();
   return retornoEm(h<a && (limitesDia().virada || h<5)?0:1);
 }
-function diaDoRetorno(ts){ return diaLocal(new Date(ts*1000))===diaLocal()?'mais tarde':'amanhã'; }
+function diaDoRetorno(ts){ return diaLocal(new Date(ts*1000))===diaLocal()?T`mais tarde`:T`amanhã`; }
 // Se a hora sugerida cair no salto de horário de verão, os botões mostram
 // a hora que existirá de fato. Uma escolha explícita exige confirmação válida.
 function retornoEm(dias=1){
@@ -30,19 +30,19 @@ function retornoEm(dias=1){
 }
 function retornosRapidos(){
   const diasSegunda=(8-new Date().getDay())%7||7;
-  const opcao=(nome,ts)=>({t:nome+' às '+hhmm(ts),quando:ts});
-  const opcoes=[opcao('Amanhã',retornoEm())];
-  if(diasSegunda!==1) opcoes.push(opcao('Segunda',retornoEm(diasSegunda)));
+  const opcao=(nome,ts)=>({t:T`${nome} às ${hhmm(ts)}`,quando:ts});
+  const opcoes=[opcao(T`Amanhã`,retornoEm())];
+  if(diasSegunda!==1) opcoes.push(opcao(T`Segunda`,retornoEm(diasSegunda)));
   const proximo=proximoRetorno();
-  if(proximo<opcoes[0].quando) opcoes.unshift(opcao('Hoje',proximo));
+  if(proximo<opcoes[0].quando) opcoes.unshift(opcao(T`Hoje`,proximo));
   return opcoes;
 }
 function horaCheia(h){ return String(h).padStart(2,'0')+':00'; }
 function fusoLocal(){ return Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'; }
 function cidadeFuso(z){
   const nome=z.split('/').pop().replaceAll('_',' ');
-  return ({'Sao Paulo':'São Paulo','Lisbon':'Lisboa','New York':'Nova York','London':'Londres',
-    'Mexico City':'Cidade do México','Tokyo':'Tóquio','Berlin':'Berlim','Rome':'Roma','Bogota':'Bogotá'})[nome]||nome;
+  return ({'Sao Paulo':T`São Paulo`,'Lisbon':T`Lisboa`,'New York':T`Nova York`,'London':T`Londres`,
+    'Mexico City':T`Cidade do México`,'Tokyo':T`Tóquio`,'Berlin':T`Berlim`,'Rome':T`Roma`,'Bogota':T`Bogotá`})[nome]||nome;
 }
 function horaLocal(ts,fim){ return ts===fim?'24:00':hhmm(ts); }
 let relogioExtra=null;
@@ -52,7 +52,7 @@ function segundoFuso(){
   if(relogioExtra?.z!==z){
     try{
       const fmt=new Intl.DateTimeFormat('pt-BR',{timeZone:z,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
-      const dia=new Intl.DateTimeFormat('pt-BR',{timeZone:z,day:'2-digit',month:'2-digit'});
+      const dia=new Intl.DateTimeFormat(LOCALE,{timeZone:z,...DIA_MES});
       const data=new Intl.DateTimeFormat('en-CA',{timeZone:z,year:'numeric',month:'numeric',day:'numeric'});
       relogioExtra={z,nome:cidadeFuso(z),fmt,dia,data};
     }catch(_){ return null; }
@@ -74,13 +74,13 @@ function compararHora(ts){
 function relogiosDia(d){
   const local=cidadeFuso(fusoLocal()), extra=compararHora(d.agora_);
   const modo=(k,txt,ativo)=>`<button class="${ativo?'on':''}" aria-pressed="${ativo}" data-act="${k}">${txt}</button>`;
-  return `<div class="cab-agenda"><h3>Agenda</h3>
+  return `<div class="cab-agenda"><h3>${T`Agenda`}</h3>
     <div class="modos-dia">
-      ${UI.agendaLista?'':'<button class="btn sm ghost" data-act="agora-dia">Ir para agora</button>'}
-      <div class="segm" role="group" aria-label="Visualização da agenda">${modo('ver-lista','Lista',UI.agendaLista)}${modo('ver-linha','Linha do dia',!UI.agendaLista)}</div>
+      ${UI.agendaLista?'':`<button class="btn sm ghost" data-act="agora-dia">${T`Ir para agora`}</button>`}
+      <div class="segm" role="group" aria-label="${T`Visualização da agenda`}">${modo('ver-lista',T`Lista`,UI.agendaLista)}${modo('ver-linha',T`Linha do dia`,!UI.agendaLista)}</div>
     </div></div>
     <div class="relogios-dia"><span>${ICON.clock}${esc(local)} <strong>${hhmm(d.agora_)}</strong></span>
-      <button class="btn sm ghost" data-act="ajustar-horarios" title="Escolher o segundo fuso">${extra?esc(extra)+' '+ICON.pen:'Comparar fuso'}</button>
+      <button class="btn sm ghost" data-act="ajustar-horarios" title="${T`Escolher o segundo fuso`}">${extra?esc(extra)+' '+ICON.pen:T`Comparar fuso`}</button>
     </div>`;
 }
 function situacaoAgenda(){
@@ -92,12 +92,12 @@ function situacaoAgenda(){
 function avisoAgenda(estado){
   if(estado==='ok') return '';
   const ultima=D.agenda?.atualizada;
-  if(estado==='consultando') return 'Conferindo a agenda…';
-  if(estado==='ausente') return 'Sem agenda conectada. O Fio mostra seus prazos.';
-  return 'Agenda desatualizada.'+(ultima?' Última leitura '+quandoCurto(ultima)+'.':'');
+  if(estado==='consultando') return T`Conferindo a agenda…`;
+  if(estado==='ausente') return T`Sem agenda conectada. O Fio mostra seus prazos.`;
+  return T`Agenda desatualizada.${ultima?T` Última leitura ${quandoCurto(ultima)}.`:''}`;
 }
 function formatarReuniao(r,inicio,fim){
-  if(!r.inicio_iso) return !r.dia||r.dia===diaLocal()?{...r,t:0,inicio:'dia inteiro'}:null;
+  if(!r.inicio_iso) return !r.dia||r.dia===diaLocal()?{...r,t:0,inicio:T`dia inteiro`}:null;
   const t=Date.parse(r.inicio_iso)/1000;
   let ate=fimReuniao(r);
   if(!Number.isFinite(t)) return null;
@@ -113,12 +113,12 @@ function opcoesFuso(){
   const local=fusoLocal(), atual=cfg().fuso_extra;
   const zonas=Intl.supportedValuesOf?.('timeZone')||['America/Sao_Paulo','America/New_York','America/Los_Angeles',
     'America/Mexico_City','America/Argentina/Buenos_Aires','Europe/Lisbon','Europe/London','Europe/Madrid','Asia/Kolkata','Asia/Tokyo','Australia/Sydney'];
-  const regioes={America:'América',Pacific:'Pacífico',Europe:'Europa',Africa:'África',Asia:'Ásia',Indian:'Índico',
-    Atlantic:'Atlântico',Antarctica:'Antártida',Australia:'Austrália'};
-  const ordem=new Intl.Collator('pt-BR');
+  const regioes={America:T`América`,Pacific:T`Pacífico`,Europe:T`Europa`,Africa:T`África`,Asia:T`Ásia`,Indian:T`Índico`,
+    Atlantic:T`Atlântico`,Antarctica:T`Antártida`,Australia:T`Austrália`};
+  const ordem=new Intl.Collator(LOCALE);
   const lista=[...new Set([...zonas,'UTC',atual])].filter(z=>z&&z!==local)
     .map(z=>[z,cidadeFuso(z)+' · '+(regioes[z.split('/')[0]]||z.split('/')[0])]).sort((a,b)=>ordem.compare(a[1],b[1]));
-  return '<option value="">Só meu horário</option>'+lista.map(([z,n])=>`<option value="${esc(z)}"${z===atual?' selected':''}>${esc(z==='UTC'?'UTC':n)}</option>`).join('');
+  return `<option value="">${T`Só meu horário`}</option>${lista.map(([z,n])=>`<option value="${esc(z)}"${z===atual?' selected':''}>${esc(z==='UTC'?'UTC':n)}</option>`).join('')}`;
 }
 function preferenciasVisuais(c){
   const {personalizado}=limitesDia();
@@ -129,22 +129,35 @@ function preferenciasVisuais(c){
     `<option value="${h}"${v===h?' selected':''}${h===ignorar?' disabled':''}>${horaCheia(h)}</option>`).join('');
   const [a,b]=personalizado?c.expediente:[9,18];
   const lista=html=>`<span class="sel">${html}${ICON.chev}</span>`;
-  const temas=[['claro','Claro'],['grafite','Grafite'],['zed','Zed']].map(([v,n])=>escolha('tema',v,n,v===paleta)).join('');
-  return `<section class="grupo preferencias"><h2>Aparência</h2>
-    <div class="opt"><div class="tx"><div class="a">Tema</div><div class="b">Zed usa as cores do seu editor.</div></div>
-      ${grupo('Tema',temas)}</div>
-    <div class="opt"><div class="tx"><div class="a">Tamanho do texto</div><div class="b">Ajusta também o tamanho dos botões e ícones.</div></div>
-      ${grupo('Tamanho do texto',escolha('texto','normal','Normal',c.texto!=='grande')+escolha('texto','grande','Grande',c.texto==='grande'))}</div></section>
-    <section class="grupo preferencias" id="aj-horarios"><h2>Horários</h2>
-      <div class="opt"><div class="tx"><div class="a">Intervalo de trabalho</div>
-        <div class="b">O Fio calcula seu tempo livre no horário de ${esc(cidadeFuso(fusoLocal()))}. Pendências adiadas para amanhã voltam às ${hhmm(retornoEm())}.</div></div>
-        ${grupo('Intervalo de trabalho',escolha('exp','dia','Dia inteiro',!personalizado)+escolha('exp','ajustar','Personalizar',personalizado))}</div>
-      ${personalizado?`<div class="opt"><div class="tx"><div class="a">Início e fim</div>
-        ${a>b?'<div class="b">O intervalo termina no dia seguinte.</div>':''}</div>
-        <div class="row">${lista(`<select id="exp-de" aria-label="Início do intervalo">${horas(0,a,b)}</select>`)} até ${lista(`<select id="exp-ate" aria-label="Fim do intervalo">${horas(1,b,a)}</select>`)}</div></div>`:''}
-      <div class="opt"><div class="tx"><div class="a">Segundo fuso</div><div class="b">Compare horários em Meu dia, ao criar tarefas e ao agendar mensagens.</div></div>
-        ${lista(`<select id="fuso-extra" aria-label="Segundo fuso">${opcoesFuso()}</select>`)}</div>
+  const temas=[['claro',T`Claro`],['grafite',T`Grafite`],['zed','Zed']].map(([v,n])=>escolha('tema',v,n,v===paleta)).join('');
+  return `<section class="grupo preferencias"><h2>${T`Idioma`}</h2>
+    <div class="opt"><div class="tx"><div class="a">${T`Idioma do Fio`}</div><div class="b">${T`Vale também para os resumos e as respostas do Claude. As mensagens que ele escreve seguem a conversa.`}</div></div>
+      ${escolherIdioma()}</div></section>
+    <section class="grupo preferencias"><h2>${T`Aparência`}</h2>
+    <div class="opt"><div class="tx"><div class="a">${T`Tema`}</div><div class="b">${T`Zed usa as cores do seu editor.`}</div></div>
+      ${grupo(T`Tema`,temas)}</div>
+    <div class="opt"><div class="tx"><div class="a">${T`Tamanho do texto`}</div><div class="b">${T`Ajusta também o tamanho dos botões e ícones.`}</div></div>
+      ${grupo(T`Tamanho do texto`,escolha('texto','normal',T`Normal`,c.texto!=='grande')+escolha('texto','grande',T`Grande`,c.texto==='grande'))}</div></section>
+    <section class="grupo preferencias" id="aj-horarios"><h2>${T`Horários`}</h2>
+      <div class="opt"><div class="tx"><div class="a">${T`Intervalo de trabalho`}</div>
+        <div class="b">${T`O Fio calcula seu tempo livre no horário de ${esc(cidadeFuso(fusoLocal()))}. Pendências adiadas para amanhã voltam às ${hhmm(retornoEm())}.`}</div></div>
+        ${grupo(T`Intervalo de trabalho`,escolha('exp','dia',T`Dia inteiro`,!personalizado)+escolha('exp','ajustar',T`Personalizar`,personalizado))}</div>
+      ${personalizado?`<div class="opt"><div class="tx"><div class="a">${T`Início e fim`}</div>
+        ${a>b?`<div class="b">${T`O intervalo termina no dia seguinte.`}</div>`:''}</div>
+        <div class="row">${lista(`<select id="exp-de" aria-label="${T`Início do intervalo`}">${horas(0,a,b)}</select>`)} ${T`até`} ${lista(`<select id="exp-ate" aria-label="${T`Fim do intervalo`}">${horas(1,b,a)}</select>`)}</div></div>`:''}
+      <div class="opt"><div class="tx"><div class="a">${T`Segundo fuso`}</div><div class="b">${T`Compare horários em Meu dia, ao criar tarefas e ao agendar mensagens.`}</div></div>
+        ${lista(`<select id="fuso-extra" aria-label="${T`Segundo fuso`}">${opcoesFuso()}</select>`)}</div>
     </section>`;
+}
+function escolherIdioma(){
+  return `<div class="segm" role="group" aria-label="${T`Idioma`}">${Object.entries(IDIOMAS).map(([v,[nome]])=>
+    `<button data-idioma="${v}" lang="${v}" class="${v===IDIOMA?'on':''}" aria-pressed="${v===IDIOMA}">${nome}</button>`).join('')}</div>`;
+}
+// A troca recarrega a janela quando as preferências voltam do Fio (render): o que só existe nela se perderia.
+function trocarIdioma(v){
+  if(v===IDIOMA) return;
+  if(Object.values(COMP).some(c=>c.arquivos?.length)){ toast(T`Envie ou tire os anexos das conversas antes de trocar o idioma.`); return; }
+  send({action:'config',mudancas:{idioma:v}});
 }
 function ajustarPreferencias(mudancas){
   Object.assign(D.config,mudancas);

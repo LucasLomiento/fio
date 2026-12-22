@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from . import __version__, sistema
+from .idioma import T
 
 INTERVALO = 30 * 60   # além de ao abrir e do "Verificar agora"
 ARGS_INSTALADOR = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/NORESTART", "/REABRIR=1"]
@@ -72,11 +73,11 @@ def _hash_local(setup: str) -> str:
         with open(setup + ".sha256", encoding="utf-8-sig") as f:
             esperado = ler_sha256(f.read(4096))
     except (OSError, UnicodeError) as e:
-        raise ValueError("falta o .sha256 ao lado do instalador") from e
+        raise ValueError(T("falta o .sha256 ao lado do instalador")) from e
     if not esperado:
-        raise ValueError("o .sha256 ao lado do instalador não tem um hash")
+        raise ValueError(T("o .sha256 ao lado do instalador não tem um hash"))
     if sha256_do_arquivo(setup) != esperado:
-        raise ValueError("o instalador não confere com o .sha256")
+        raise ValueError(T("o instalador não confere com o .sha256"))
     return esperado
 
 
@@ -84,25 +85,25 @@ def procurar(pasta: str | None, versao_atual: tuple[int, int, int] | None = None
     """O que a pasta tem. estado: sem_pasta | erro | vazia | em_dia | nova | nao_confere."""
     agora = versao_atual or atual()
     if not pasta:
-        return {"estado": "sem_pasta", "texto": "Escolha a pasta onde ficam os instaladores do Fio."}
+        return {"estado": "sem_pasta", "texto": T("Escolha a pasta onde ficam os instaladores do Fio.")}
     if not os.path.isdir(pasta):
-        return {"estado": "erro", "texto": "A pasta não existe (ou não dá para abrir)."}
+        return {"estado": "erro", "texto": T("A pasta não existe (ou não dá para abrir).")}
     try:
         lista = listar(pasta)
     except OSError as e:
-        return {"estado": "erro", "texto": f"Não consegui ler a pasta ({e})."}
+        return {"estado": "erro", "texto": T("Não consegui ler a pasta ({erro}).", erro=e)}
     if not lista:
-        return {"estado": "vazia", "texto": "Nenhum Fio-<versão>-setup.exe nesta pasta."}
+        return {"estado": "vazia", "texto": T("Nenhum Fio-<versão>-setup.exe nesta pasta.")}
     v, setup = lista[0]
     if v <= agora:
-        return {"estado": "em_dia", "texto": f"O Fio está atualizado ({texto_versao(agora)})."}
+        return {"estado": "em_dia", "texto": T("O Fio está atualizado ({versao}).", versao=texto_versao(agora))}
     try:
         esperado = _hash_local(setup)
     except (OSError, ValueError) as e:
         return {"estado": "nao_confere", "versao": texto_versao(v),
-                "texto": f"Não consegui confirmar a versão {texto_versao(v)} ({e})."}
+                "texto": T("Não consegui confirmar a versão {versao} ({erro}).", versao=texto_versao(v), erro=e)}
     return {"estado": "nova", "versao": texto_versao(v), "_setup": setup, "_hash": esperado,
-            "texto": f"Versão {texto_versao(v)} disponível."}
+            "texto": T("Versão {versao} disponível.", versao=texto_versao(v))}
 
 
 def _aspas_ps(texto: str) -> str:
@@ -114,7 +115,7 @@ def _aspas_ps(texto: str) -> str:
 def instalar_quando_fechar(setup: str, esperado: str, *, temporario: bool = False) -> None:
     """Só entrega ao Inno Setup depois de liberar o AppMutex. A pasta local fica intacta."""
     if not re.fullmatch("[a-f0-9]{64}", esperado) or sha256_do_arquivo(setup) != esperado:
-        raise ValueError("O instalador mudou depois da verificação. Procure de novo.")
+        raise ValueError(T("O instalador mudou depois da verificação. Procure de novo."))
     args = ",".join("'" + a + "'" for a in ARGS_INSTALADOR)
     caminho = _aspas_ps(setup)
     # Conferir de novo após a espera também protege pastas compartilhadas.
