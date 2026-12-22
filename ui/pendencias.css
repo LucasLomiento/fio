@@ -40,6 +40,42 @@
 .saindo .marcar-fila::before{background:var(--ok);border-color:var(--ok)}
 .saindo .marcar-fila .ic{color:var(--bg)}
 .saindo .texto-fila>span{text-decoration:line-through;color:var(--muted)}
+/* Um quadro por conversa: o fio desce da foto e passa por cada tarefa, com as etapas embaixo do texto.
+   Sem caixa em volta: o que junta é o alinhamento e o próprio fio. */
+.quadros{display:grid;grid-template-columns:repeat(var(--colunas),minmax(0,1fr));gap:0 38px;align-items:start;margin-top:14px}
+.quadro{position:relative;padding-bottom:26px}
+.cab-quadro{display:grid;grid-template-columns:30px minmax(0,1fr);gap:11px;align-items:center;width:calc(100% + 20px);
+  margin:0 -10px;padding:8px 6px;border:0;border-radius:8px;background:none;text-align:left;font:inherit;color:inherit}
+button.cab-quadro{cursor:pointer}
+button.cab-quadro:hover{background:var(--hover)}
+.cab-quadro .av{width:30px;height:30px}
+.cab-quadro b{display:block;font-size:15px;line-height:1.35;font-weight:620;letter-spacing:-.01em;overflow-wrap:anywhere}
+.cab-quadro small{display:block;margin-top:1px;font-size:12.5px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
+.quadro .item-fila{position:relative}
+.quadro .item-fila::before{content:"";position:absolute;left:20.5px;top:-3px;bottom:0;width:1px;background:var(--border)}
+.quadro .item-fila:is(:last-child,:has(+.outras-quadro))::before{bottom:auto;height:16px}
+.quadros:not([style*="--colunas:1"]) .interno .det-col{display:block!important}
+.quadro .linha-fila{padding-block:9px;gap:1px 10px}
+.quadro .linha-fila>:is(.forma,.marcar-fila){position:relative;z-index:1}
+.quadro .linha-fila>.forma{background:var(--surface)}
+.quadro .marcar-fila::before{background:var(--surface)}
+.quadro .etapas{grid-column:2 / -1;margin:5px 0 1px;gap:2px 6px;font-size:12px;line-height:1.45}
+.quadro .etapas .ln{width:12px}
+.quadro .etapas .dot{width:6px;height:6px}
+.etapas button.st{background:none;border:0;padding:2px 4px;margin:0 -4px;border-radius:5px;font:inherit;color:inherit;cursor:pointer}
+.etapas button.st.feito{color:var(--fg)}
+.etapas button.st.agora{font-weight:600;color:var(--action)}
+.etapas button.st.agora.warn{color:var(--warn)}
+.etapas button.st:hover{background:var(--hover);color:var(--fg)}
+.outras-quadro{position:relative;padding:5px 0 0 32px}
+.outras-quadro>small{display:block;margin-bottom:2px;font-size:12px;color:var(--muted)}
+.outra-quadro{display:grid;grid-template-columns:18px minmax(0,1fr) auto;gap:8px;align-items:start;width:calc(100% + 12px);margin:0 -6px;
+  padding:4px 6px;border:0;border-radius:6px;background:none;text-align:left;font:inherit;font-size:13px;line-height:1.45;color:var(--muted);cursor:pointer}
+.outra-quadro:hover{background:var(--hover);color:var(--fg)}
+.outra-quadro .av{width:18px;height:18px;font-size:8px;margin-top:1px}
+.outra-quadro b{font-weight:560}
+.outra-quadro .quando{font-size:12px}
+.outras-quadro .btn{margin-left:-9px}
 @media (prefers-reduced-motion:no-preference){
   .item-fila.saindo{animation:sair-fila .24s ease-out forwards}
   @keyframes sair-fila{
@@ -112,6 +148,7 @@
   .cab-fila .filtros button{font-size:12px;gap:3px}
   .cab-fila .filtros button span{font-size:11px}
   .linha-fila{grid-template-columns:20px minmax(0,1fr);row-gap:3px}
+  .quadro .item-fila::before{left:19.5px}
   .prazo-fila{grid-column:2;justify-content:start;max-width:none}
   .vencido{display:inline;margin-right:5px}
   .interno{padding-left:37px}

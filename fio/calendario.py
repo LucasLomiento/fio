@@ -11,6 +11,8 @@ import os
 import subprocess
 import sys
 
+from .idioma import T
+
 PLUGIN = os.path.expanduser("~/.config/omarchy/plugins/lucaslomiento.clock/calendar_events.py")
 PROPRIO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "agenda_thunderbird.py")
 SCRIPT = PROPRIO if os.path.exists(PROPRIO) or not os.path.exists(PLUGIN) else PLUGIN
@@ -96,7 +98,7 @@ def consultar_hoje() -> tuple[str, list[dict]]:
             continue
         titulo = e.get("title")
         out.append({
-            "titulo": "(sem título)" if not titulo or titulo == "(no title)" else titulo,
+            "titulo": T("(sem título)") if not titulo or titulo == "(no title)" else titulo,
             "dia": hoje.isoformat(),
             "inicio": inicio_label,
             "inicio_iso": hora_iso,

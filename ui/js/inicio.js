@@ -47,48 +47,48 @@ function agendaDoDia(){
 }
 function tempoLivre(seg){
   const m=Math.round(seg/60), h=Math.floor(m/60);
-  return [h?h+' h':'',m%60?(m%60)+' min':''].filter(Boolean).join(' ')||'0 min';
+  return [h?h+' h':'',m%60?T`${m%60} min`:''].filter(Boolean).join(' ')||T`0 min`;
 }
 function fraseDia(d){
   const reun=d.reunioes.filter(r=>r.ini>d.agora_).length;
   const partes=[];
-  if(d.atrasadas) partes.push(d.atrasadas+(d.atrasadas===1?' pendência atrasada':' pendências atrasadas'));
-  if(d.hoje) partes.push(d.hoje+(d.hoje===1?' prazo':' prazos')+' para hoje');
-  if(reun && d.personalizado) partes.push(reun+(reun===1?' reunião':' reuniões')+' pela frente');
+  if(d.atrasadas) partes.push(d.atrasadas+(d.atrasadas===1?T` pendência atrasada`:T` pendências atrasadas`));
+  if(d.hoje) partes.push(T`${d.hoje+(d.hoje===1?T` prazo`:T` prazos`)} para hoje`);
+  if(reun && d.personalizado) partes.push(T`${reun+(reun===1?T` reunião`:T` reuniões`)} pela frente`);
   const livre=d.livres.reduce((s,[a,b])=>s+b-a,0);
   const fim=d.estado!=='ok'?avisoAgenda(d.estado):d.personalizado
-    ?(livre>0?tempoLivre(livre)+' livres no intervalo escolhido.':'Sem tempo livre no intervalo escolhido.')
-    :(reun?'Sua próxima reunião começa às '+hhmm(d.proxima.ini)+'.':d.atual?'Em reunião até '+horaLocal(d.atual.fim,d.fim)+'.':'Sem outras reuniões hoje.');
+    ?(livre>0?T`${tempoLivre(livre)} livres no intervalo escolhido.`:T`Sem tempo livre no intervalo escolhido.`)
+    :(reun?T`Sua próxima reunião começa às ${hhmm(d.proxima.ini)}.`:d.atual?T`Em reunião até ${horaLocal(d.atual.fim,d.fim)}.`:T`Sem outras reuniões hoje.`);
   return (partes.length?partes.join(' · ')+'. ':'')+fim;
 }
 // A duração da tarefa não vem no caderno. Sugerimos um bloco de trabalho, sem
 // prometer que a tarefa termina nele. Intervalos curtos priorizam respostas.
 function sugestaoDia(d){
-  if(d.atual) return {rotulo:(d.estado==='ok'?'Em reunião até ':'Na última leitura, até ')+horaLocal(d.atual.fim,d.fim), titulo:d.atual.titulo, reuniao:d.atual};
+  if(d.atual) return {rotulo:(d.estado==='ok'?T`Em reunião até `:T`Na última leitura, até `)+horaLocal(d.atual.fim,d.fim), titulo:d.atual.titulo, reuniao:d.atual};
   const depois=diaDoRetorno(proximoRetorno());
-  if(d.agora_>=d.fecha) return {rotulo:'Fim do intervalo',titulo:'Fechar o dia', motivo:'Confira o que foi resolvido e o que fica para '+depois+'.'};
+  if(d.agora_>=d.fecha) return {rotulo:T`Fim do intervalo`,titulo:T`Fechar o dia`, motivo:T`Confira o que foi resolvido e o que fica para ${depois}.`};
   const inicio=Math.max(d.agora_,d.abre);
   const ocupada=d.reunioes.find(r=>r.ini<=inicio && inicio<r.fim);
   const proxima=ocupada||d.reunioes.find(r=>r.ini>inicio && r.ini<d.fecha);
   const limite=ocupada?inicio:proxima?.ini||d.fecha;
-  if(limite-inicio<300) return {rotulo:proxima?'Próxima reunião':'Fim do dia',titulo:proxima?.titulo||'Fechar o dia',
-    motivo:proxima?'Começa às '+hhmm(proxima.ini)+'.':'Confira o que fica para '+depois+'.',reuniao:proxima};
+  if(limite-inicio<300) return {rotulo:proxima?T`Próxima reunião`:T`Fim do dia`,titulo:proxima?.titulo||T`Fechar o dia`,
+    motivo:proxima?T`Começa às ${hhmm(proxima.ini)}.`:T`Confira o que fica para ${depois}.`,reuniao:proxima};
   const disponivel=Math.floor((limite-inicio)/60);
   // Não empurre um prazo para depois de uma reunião para encaixar uma resposta curta.
   const primeira=d.minhas[0], critica=primeira && (primeira.prioridade||primeira.pi.cls==='late'||d.durante.has(primeira.key)||
     primeira.pi.ord/1000<=Math.min(limite,d.agora_+1800));
   const i=critica?primeira:d.minhas.find(i=>disponivel>=(i.tipo==='precisa'?5:25))||primeira;
-  const rotulo=d.estado!=='ok' || (!d.personalizado && limite===d.fim)?'Próximo passo':
-    (inicio>d.agora_?'Livre das '+hhmm(inicio)+' às ':'Livre até ')+horaLocal(limite,d.fim);
-  if(!i && d.conferir.length) return {rotulo:'Próximo passo',titulo:'Conferir os retornos',conferir:true,
-    motivo:'Veja se alguém já respondeu às mensagens que você acompanha.'};
-  if(!i && d.adiados.length) return {rotulo:'Nenhuma pendência ativa',titulo:'Próximo retorno',adiado:true,
+  const rotulo=d.estado!=='ok' || (!d.personalizado && limite===d.fim)?T`Próximo passo`:
+    (inicio>d.agora_?T`Livre das ${hhmm(inicio)} às `:T`Livre até `)+horaLocal(limite,d.fim);
+  if(!i && d.conferir.length) return {rotulo:T`Próximo passo`,titulo:T`Conferir os retornos`,conferir:true,
+    motivo:T`Veja se alguém já respondeu às mensagens que você acompanha.`};
+  if(!i && d.adiados.length) return {rotulo:T`Nenhuma pendência ativa`,titulo:T`Próximo retorno`,adiado:true,
     motivo:voltaQuando(d.adiados[0].retorno)+' · '+(d.adiados[0].tituloFila||d.adiados[0].texto)};
-  if(!i && d.esperas.length) return {rotulo:'Aguardando retorno',titulo:'Nenhuma ação sua por enquanto',
-    motivo:d.esperas.length===1?'Você está esperando uma resposta.':'Você está esperando '+d.esperas.length+' respostas.'};
-  if(!i) return D.slack_ok?{rotulo:'Pendências',titulo:'Tudo em dia'}:
-    {rotulo:'Neste computador',titulo:'Nenhuma pendência salva',motivo:'Você pode criar tarefas mesmo sem conectar o Slack.'};
-  const motivo=[i.prioridade?'Foco de hoje':'',contextoPedido(i)||i.onde,i.rotulo,i.bloqueante?'bloqueia outra entrega':''].filter(Boolean).join(' · ');
+  if(!i && d.esperas.length) return {rotulo:T`Aguardando retorno`,titulo:T`Nenhuma ação sua por enquanto`,
+    motivo:d.esperas.length===1?T`Você está esperando uma resposta.`:T`Você está esperando ${d.esperas.length} respostas.`};
+  if(!i) return D.slack_ok?{rotulo:T`Pendências`,titulo:T`Tudo em dia`}:
+    {rotulo:T`Neste computador`,titulo:T`Nenhuma pendência salva`,motivo:T`Você pode criar tarefas mesmo sem conectar o Slack.`};
+  const motivo=[i.prioridade?T`Foco de hoje`:'',contextoPedido(i)||i.onde,i.rotulo,i.bloqueante?T`bloqueia outra entrega`:''].filter(Boolean).join(' · ');
   const prazo=i.pi.ord/1000, antes= Math.floor((prazo-inicio)/60);
   const minutos=Math.min(i.tipo==='precisa'?5:25,disponivel,prazo>=inicio?antes:Infinity);
   return {rotulo,titulo:i.tituloFila||curto(i.texto,150),motivo,item:i,minutos};
@@ -97,14 +97,14 @@ function sugestaoDia(d){
 function proximoPasso(d,f){
   const i=f.item, r=f.reuniao;
   let botao='';
-  if(i) botao=`<button class="btn primary" data-ir-item="${esc(i.key)}">${i.tipo==='precisa'?'Ver pedido':i.tipo==='prometeu'?'Ver compromisso':'Abrir tarefa'}${ICON.avancar}</button>`;
-  else if(r?.url) botao=`<button class="btn primary" data-url="${esc(r.url)}">Entrar na reunião ${ICON.ext}</button>`;
-  else if(f.conferir) botao='<button class="btn primary" data-sel="lista:outros">Ver retornos</button>';
-  else if(f.adiado) botao='<button class="btn" data-sel="lista:adiados">Ver adiados</button>';
-  else if(f.titulo==='Fechar o dia') botao='<button class="btn" data-sel="dia">Revisar o dia</button>';
-  else if(!r && d.esperas.length) botao='<button class="btn" data-sel="lista:outros">Ver o que estou aguardando</button>';
+  if(i) botao=`<button class="btn primary" data-ir-item="${esc(i.key)}">${i.tipo==='precisa'?T`Ver pedido`:i.tipo==='prometeu'?T`Ver compromisso`:T`Abrir tarefa`}${ICON.avancar}</button>`;
+  else if(r?.url) botao=`<button class="btn primary" data-url="${esc(r.url)}">${T`Entrar na reunião`} ${ICON.ext}</button>`;
+  else if(f.conferir) botao=`<button class="btn primary" data-sel="lista:outros">${T`Ver retornos`}</button>`;
+  else if(f.adiado) botao=`<button class="btn" data-sel="lista:adiados">${T`Ver adiados`}</button>`;
+  else if(f.titulo===T`Fechar o dia`) botao=`<button class="btn" data-sel="dia">${T`Revisar o dia`}</button>`;
+  else if(!r && d.esperas.length) botao=`<button class="btn" data-sel="lista:outros">${T`Ver o que estou aguardando`}</button>`;
   else if(!r) botao=botaoNovaTarefa();
-  const dica=i && f.minutos && d.estado==='ok'?`Sugestão de ${f.minutos} min`:'';
+  const dica=i && f.minutos && d.estado==='ok'?T`Sugestão de ${f.minutos} min`:'';
   const pedido=i?.topico?semAssunto(i.texto,i.topico):'';
   const conflito=i && d.durante.get(i.key);
   return `<section class="proximo-passo">
@@ -114,9 +114,9 @@ function proximoPasso(d,f){
     ${f.motivo?`<p class="motivo">${esc(f.motivo)}</p>`:''}
     ${pedido?`<p class="pedido-dia">${esc(curto(pedido,240))}</p>`:''}
     ${i?.passo?`<p class="passo-pessoal">${esc(i.passo)}</p>`:''}
-    ${conflito?`<p class="warn">O prazo cai durante a reunião “${esc(conflito.titulo)}”.</p>`:''}
+    ${conflito?`<p class="warn">${T`O prazo cai durante a reunião “${esc(conflito.titulo)}”.`}</p>`:''}
     ${botao?`<div class="row passo-acoes">${botao}
-      ${i?`<button class="btn ghost" data-act="adiar-passo" data-key="${esc(i.key)}">${ICON.clock} Adiar</button>`:''}</div>`:''}</section>`;
+      ${i?`<button class="btn ghost" data-act="adiar-passo" data-key="${esc(i.key)}">${ICON.clock} ${T`Adiar`}</button>`:''}</div>`:''}</section>`;
 }
 function focoDia(d){
   const sugerida=sugestaoDia(d).item;
@@ -124,71 +124,71 @@ function focoDia(d){
   const prioridades=d.prioridades.filter(i=>i!==sugerida);
   const vencidas=outras.filter(i=>i.pi.cls==='late');
   const hoje=outras.filter(i=>i.pi.cls==='today');
-  const respostas=outras.filter(i=>i.tipo==='precisa' && !i.pi.cls);
-  const depois=outras.filter(i=>i.tipo!=='precisa' && !i.pi.cls);
+  const respostas=outras.filter(i=>pedeResposta(i) && !i.pi.cls);
+  const depois=outras.filter(i=>!pedeResposta(i) && !i.pi.cls);
   const secao=(titulo,lista,filtro='agora')=>lista.length?`<section>
     <div class="rotulo-fio">${titulo} <span>${lista.length}</span></div>
     ${lista.slice(0,4).map(i=>linkFila(i,titulo)).join('')}
-    ${lista.length>4?`<button class="btn sm ghost" data-sel="lista:${filtro}">Ver todas as pendências ${ICON.avancar}</button>`:''}
+    ${lista.length>4?`<button class="btn sm ghost" data-sel="lista:${filtro}">${T`Ver todas as pendências`} ${ICON.avancar}</button>`:''}
     </section>`:'';
-  const conteudo=secao('Hora de conferir',d.conferir,'outros')+secao('Foco de hoje',prioridades)+
-    secao('Atrasadas',vencidas)+secao('A responder',respostas,'precisa')+secao('Hoje',hoje)+
-    secao('Próximos prazos',depois.filter(i=>i.prazo))+secao('Sem prazo',depois.filter(i=>!i.prazo));
+  const conteudo=secao(T`Hora de conferir`,d.conferir,'outros')+secao(T`Foco de hoje`,prioridades)+
+    secao(T`Atrasadas`,vencidas)+secao(T`A responder`,respostas,'precisa')+secao(T`Hoje`,hoje)+
+    secao(T`Próximos prazos`,depois.filter(i=>i.prazo))+secao(T`Sem prazo`,depois.filter(i=>!i.prazo));
   const espera=d.esperas.filter(i=>!i.avisado);
   const {rascunhos:ras,feitas}=d;
   const retomar=ras?`<button class="btn sm ghost aviso-adiados" data-sel="lista:rascunhos">${ICON.pen}
-    <span>${ras} ${ras===1?'rascunho para revisar':'rascunhos para revisar'}</span>${ICON.chev}</button>`:'';
+    <span>${ras} ${ras===1?T`rascunho para revisar`:T`rascunhos para revisar`}</span>${ICON.chev}</button>`:'';
   const vazio=!d.minhas.length && !d.esperas.length && !d.adiados.length;
   // Se a sugestão for o único item, aproveite o painel para mostrar de onde ela veio.
   const o=sugerida?.o;
   const fonte=!conteudo && !d.esperas.length && !d.adiados.length && painelVisivel() &&
     o?.texto && sugerida.alvo.channel && sugerida.tipo!=='precisa'
-    ? `<section><div class="rotulo-fio">Mensagem de origem</div>${mensagemOrigem(sugerida.alvo,o.de,o.avatar,o.ts,textoPlano(o.texto))}</section>`:'';
+    ? `<section><div class="rotulo-fio">${T`Mensagem de origem`}</div>${mensagemOrigem(sugerida.alvo,o.de,o.avatar,o.ts,textoPlano(o.texto))}</section>`:'';
   if(!painelVisivel() && !conteudo && !espera.length && !d.adiados.length && !ras && !feitas) return '';
   return `<div class="foco-dia">
     ${conteudo||fonte}
-    ${secao('Aguardando retorno',espera,'outros')}
+    ${secao(T`Aguardando retorno`,espera,'outros')}
     ${avisoAdiados(d.adiados)}
     ${retomar}
     ${feitas?`<button class="btn sm ghost aviso-adiados" data-sel="dia">${ICON.check}
-      <span>${feitas} ${feitas===1?'tarefa concluída':'tarefas concluídas'} hoje</span>${ICON.chev}</button>`:''}
-    ${vazio&&!ras&&!feitas?'<p class="muted">Suas tarefas, pedidos de resposta e retornos vão aparecer aqui.</p>':''}
-    ${!vazio?`<button class="btn sm ghost ver-fila" data-sel="lista:agora">Ver pendências ${ICON.avancar}</button>`:''}
+      <span>${T`${feitas} ${feitas===1?T`tarefa concluída`:T`tarefas concluídas`} hoje`}</span>${ICON.chev}</button>`:''}
+    ${vazio&&!ras&&!feitas?`<p class="muted">${T`Suas tarefas, pedidos de resposta e retornos vão aparecer aqui.`}</p>`:''}
+    ${!vazio?`<button class="btn sm ghost ver-fila" data-sel="lista:agora">${T`Ver pendências`} ${ICON.avancar}</button>`:''}
   </div>`;
 }
 function alertasAgenda(d){
   const n=d.sobrepostas.size, p=d.durante.size;
   if(!n && !p) return '';
-  const avisos=[n?n+' reuniões com horários sobrepostos':'',p?p+(p===1?' prazo durante uma reunião':' prazos durante reuniões'):''];
-  return `<button class="btn ghost sm sinal-agenda" data-act="ver-lista">${ICON.clock}<span>${avisos.filter(Boolean).join(' · ')} · Ver na lista</span>${ICON.chev}</button>`;
+  const avisos=[n?T`${n} reuniões com horários sobrepostos`:'',p?p+(p===1?T` prazo durante uma reunião`:T` prazos durante reuniões`):''];
+  return `<button class="btn ghost sm sinal-agenda" data-act="ver-lista">${ICON.clock}<span>${T`${avisos.filter(Boolean).join(' · ')} · Ver na lista`}</span>${ICON.chev}</button>`;
 }
 function listaDoDia(d){
   const anteriores=d.reunioes.filter(r=>r.fim<=d.agora_);
   const mostrar=UI.maisCedo===diaLocal();
   const reuniao=r=>{
     const ativa=r.ini<=d.agora_ && r.fim>d.agora_;
-    const periodo=(r.continua?'Desde ontem até ':hhmm(r.ini)+'–')+horaLocal(r.fim,d.fim);
-    const nota=[ativa?'Em andamento':'Reunião',compararHora(r.t),r.url?'Entrar na reunião':''].filter(Boolean).join(' · ');
+    const periodo=(r.continua?T`Desde ontem até `:hhmm(r.ini)+'–')+horaLocal(r.fim,d.fim);
+    const nota=[ativa?T`Em andamento`:T`Reunião`,compararHora(r.t),r.url?T`Entrar na reunião`:''].filter(Boolean).join(' · ');
     const tag=r.url?'button':'div';
     return `<${tag} class="linha-agenda reuniao-dia${ativa?' em-curso':''}" ${r.url?'data-url="'+esc(r.url)+'"':''}>
       <time>${esc(periodo)}</time><span class="marca-agenda">${ICON.cal}</span><span>${esc(r.titulo)}
       <small>${esc(nota)}${r.url?' '+ICON.ext:''}</small>
-      ${d.sobrepostas.has(r)?'<small class="warn">Coincide com outra reunião</small>':''}</span></${tag}>`;
+      ${d.sobrepostas.has(r)?`<small class="warn">${T`Coincide com outra reunião`}</small>`:''}</span></${tag}>`;
   };
   const prazo=i=>{
     const t=i.pi.ord/1000, r=d.durante.get(i.key);
-    const nota=[i.pi.cls==='late'?'Prazo vencido':'Prazo',i.onde,compararHora(t)].filter(Boolean).join(' · ');
+    const nota=[i.pi.cls==='late'?T`Prazo vencido`:T`Prazo`,i.onde,compararHora(t)].filter(Boolean).join(' · ');
     return `<button class="linha-agenda entrega-dia ${i.pi.cls}" data-ir-item="${esc(i.key)}">
       <time class="${i.pi.cls==='late'?'err':''}">${hhmm(t)}</time><span class="marca-agenda">${ICON.diamond}</span><span>${esc(i.tituloFila||i.texto)}
-      <small>${esc(nota)}</small>${r?'<small class="warn">Vence durante '+esc(r.titulo)+'</small>':''}</span></button>`;
+      <small>${esc(nota)}</small>${r?`<small class="warn">${T`Vence durante ${esc(r.titulo)}`}</small>`:''}</span></button>`;
   };
   // Um prazo vencido continua em destaque até a tarefa sair da fila.
   const itens=d.reunioes.filter(r=>r.fim>d.agora_).map(r=>({t:r.ini,html:reuniao(r)}));
   for(const i of d.prazos) itens.push({t:i.pi.ord/1000,html:prazo(i)});
   const lista=itens.sort((a,b)=>a.t-b.t).map(i=>i.html).join('');
-  return `<div class="lista-dia">${anteriores.length?`<button class="btn sm ghost" data-act="mais-cedo" aria-expanded="${mostrar}">${mostrar?'Ocultar reuniões anteriores':'Mais cedo'} · ${anteriores.length}</button>
+  return `<div class="lista-dia">${anteriores.length?`<button class="btn sm ghost" data-act="mais-cedo" aria-expanded="${mostrar}">${mostrar?T`Ocultar reuniões anteriores`:T`Mais cedo`} · ${anteriores.length}</button>
     ${mostrar?anteriores.map(reuniao).join(''):''}` : ''}
-    ${lista||'<p class="muted">'+(d.estado==='ok'?'Nenhum outro compromisso com hora marcada hoje.':'Nenhum prazo com hora marcada hoje.')+'</p>'}</div>`;
+    ${lista||'<p class="muted">'+(d.estado==='ok'?T`Nenhum outro compromisso com hora marcada hoje.`:T`Nenhum prazo com hora marcada hoje.`)+'</p>'}</div>`;
 }
 // O eixo cresce nos horários concorridos. Assim dois prazos no mesmo minuto
 // continuam clicáveis e a linha da hora acompanha a mesma escala dos eventos.
@@ -198,7 +198,7 @@ function linhaDoDia(d){
   const primeiro=Math.min(d.agora_-3600,...d.reunioes.map(r=>r.ini-1800),...d.prazos.map(i=>i.pi.ord/1000-1800));
   const horas=Math.floor((primeiro-d.inicio)/3600), expandido=UI.diaCompleto===diaLocal();
   const h0=horas>=4&&!expandido?d.inicio+horas*3600:d.inicio, h1=d.fim, extra=segundoFuso();
-  const mostrar=horas<4?'':`<button class="btn ghost sm ver-horas" data-act="dia-completo" aria-expanded="${expandido}">${expandido?'Recolher horas vazias':'Mostrar desde '+hhmm(d.inicio)}</button>`;
+  const mostrar=horas<4?'':`<button class="btn ghost sm ver-horas" data-act="dia-completo" aria-expanded="${expandido}">${expandido?T`Recolher horas vazias`:T`Mostrar desde ${hhmm(d.inicio)}`}</button>`;
   const instantes=new Map();
   function ponto(t){
     if(!instantes.has(t)) instantes.set(t,{t,reun:[],tarefas:[],livre:null});
@@ -239,7 +239,7 @@ function linhaDoDia(d){
       h+=`<div class="hora-dia${linhaCurta(p.y)}${livre?' intervalo':''}" style="top:${p.y}px"><span>${rotulo}</span></div>`;
     }
     for(const [idx,r] of p.reun.entries()){
-      const periodo=(r.continua?'desde ontem até ':hhmm(r.ini)+'–')+horaLocal(r.fim,h1);
+      const periodo=(r.continua?T`desde ontem até `:hhmm(r.ini)+'–')+horaLocal(r.fim,h1);
       const texto=[r.titulo,periodo,compararHora(r.t)].filter(Boolean).join(' · ');
       const proximo=pontos.find(s=>s.t>p.t && s.reun.length);
       const alto=idx<p.reun.length-1?32:Math.max(32,Math.min(y(r.fim),proximo?.y??Infinity)-p.y-idx*36-3);
@@ -247,10 +247,10 @@ function linhaDoDia(d){
       h+=`<button class="bloco-dia${r.fim<=d.agora_?' passou':''}" style="top:${p.y+idx*36}px;height:${alto}px" title="${esc(texto)}" ${attrs}>
         <span>${esc(r.titulo)}</span> <small>${esc(periodo)}</small>${r.url?ICON.ext:''}</button>`;
     }
-    if(p.livre) h+=`<div class="livre-dia" style="top:${p.y+5}px">Livre · ${hhmm(p.t)}–${horaLocal(p.livre,h1)}</div>`;
+    if(p.livre) h+=`<div class="livre-dia" style="top:${p.y+5}px">${T`Livre · ${hhmm(p.t)}–${horaLocal(p.livre,h1)}`}</div>`;
     for(const [idx,i] of p.tarefas.entries()){
       h+=`<button class="prazo-dia ${i.pi.cls}" data-ir-item="${esc(i.key)}" style="top:${p.y+idx*42}px" title="${esc(i.texto+' · '+i.rotulo)}">
-        <span>${esc(i.texto)}</span><time>${i.pi.cls==='late'?'atrasada':'hoje'} ${hhmm(p.t)}</time></button>`;
+        <span>${esc(i.texto)}</span><time>${i.pi.cls==='late'?T`atrasada ${hhmm(p.t)}`:T`hoje ${hhmm(p.t)}`}</time></button>`;
     }
   }
   if(agoraY!==null) h+=`<div class="agora-dia${linhaCurta(agoraY)}" style="top:${agoraY}px"><span>${hhmm(d.agora_)}</span></div>`;
@@ -262,7 +262,7 @@ function passosNoPainel(d){
 function guiaInicial(){
   if(UI.passosEscondidos) return '';
   const ps=passosIniciais(), feitos=ps.filter(p=>p.feito).length;
-  return feitos<ps.length?`<div class="passos"><div class="tt"><span>Primeiros passos</span> <span class="muted">${feitos} de ${ps.length}</span><span class="spacer"></span><button class="btn sm ghost" data-act="esconder-passos">Esconder</button></div>
+  return feitos<ps.length?`<div class="passos"><div class="tt"><span>${T`Primeiros passos`}</span> <span class="muted">${T`${feitos} de ${ps.length}`}</span><span class="spacer"></span><button class="btn sm ghost" data-act="esconder-passos">${T`Esconder`}</button></div>
     ${ps.map(p=>`<div class="passo${p.feito?' feito':''}"><div class="ck">${p.feito?ICON.check:''}</div><div class="tx"><div>${esc(p.t)}</div>${p.feito?'':`<div class="muted">${esc(p.d)}</div>`}</div>${p.feito?'':p.bt}</div>`).join('')}</div>`:'';
 }
 function renderInicio(M){
@@ -271,16 +271,16 @@ function renderInicio(M){
   const semHora=d.minhas.filter(i=>i!==sugestao.item && i.pi.cls==='today' && !i.prazo.includes('T'));
   const semPainel=!painelVisivel(), plano=semPainel?focoDia(d):'';
   const tela=`<div class="home inicio" id="meu-dia">${avisoConexao()}
-    <div class="titulo-fila"><div><h2>Meu dia</h2><p class="data-dia">${dataLonga()}</p></div>
-    ${sugestao.titulo==='Fechar o dia'?'':`<button class="btn" data-sel="dia">${ICON.moon} Fechar o dia</button>`}</div>
-    ${proximoPasso(d,sugestao)}
+    <div class="titulo-fila"><div><h2>${T`Meu dia`}</h2><p class="data-dia">${dataLonga()}</p></div>
+    ${sugestao.titulo===T`Fechar o dia`?'':`<button class="btn" data-sel="dia">${ICON.moon} ${T`Fechar o dia`}</button>`}</div>
+    ${proximoPasso(d,sugestao)}${rotinasDoDia()}
     ${plano?`<section class="plano-dia">
-      <div class="rotulo-fio">Pendências <button class="btn sm ghost" data-act="ir-agenda">${ICON.cal} Ver agenda${ICON.chev}</button></div>${plano}</section>`:''}
+      <div class="rotulo-fio">${T`Pendências`} <button class="btn sm ghost" data-act="ir-agenda">${ICON.cal} ${T`Ver agenda`}${ICON.chev}</button></div>${plano}</section>`:''}
     <section class="agenda-dia">
       ${relogiosDia(d)}
       <p class="frase-dia">${esc(fraseDia(d))}</p>
-      ${d.inteiro.map(r=>`<p>Dia inteiro · ${esc(r.titulo)}</p>`).join('')}
-      ${semHora.length && !semPainel?'<div class="rotulo-fio">Hoje, sem hora marcada</div>'+semHora.map(i=>linkFila(i,'Hoje')).join(''):''}
+      ${d.inteiro.map(r=>`<p>${T`Dia inteiro · ${esc(r.titulo)}`}</p>`).join('')}
+      ${semHora.length && !semPainel?`<div class="rotulo-fio">${T`Hoje, sem hora marcada`}</div>${semHora.map(i=>linkFila(i,T`Hoje`)).join('')}`:''}
       ${UI.agendaLista?listaDoDia(d):alertasAgenda(d)+linhaDoDia(d)}
     </section>${passos}</div>`;
   atualizarCentro(M,tela,'meu-dia');

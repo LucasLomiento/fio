@@ -10,17 +10,19 @@ import datetime as dt
 import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 import threading
 import time
 
-from . import atualizacao, calendario, claude, releases, sistema
+from . import atualizacao, calendario, claude, idioma, projetos, releases, sistema
 from . import tema as tema_mod
 from .bridge import Bridge
 from .cdp import CDP
 from .chat import MAX_ARQUIVO, pasta_downloads
+from .idioma import T
 from .store import Store
 
 AQUI = sistema.AQUI
@@ -67,6 +69,9 @@ def _bg(fn, *args):
 class Nucleo:
     def _iniciar_nucleo(self):
         self.store = Store()
+        if self.store.novo:   # quem já usava o Fio continua em português até escolher outro
+            self.store.data["config"]["idioma"] = idioma.do_sistema()
+            idioma.usar(self.store.config()["idioma"])
         self._checar_trava = threading.Lock()
         self._checar_ultimo = None
         self.bridge = None
@@ -83,6 +88,7 @@ class Nucleo:
         self.bridge = Bridge(self.store, on_change=self._agendar_push)
         self.bridge.emit = lambda nome, dados: self._na_ui(self._js, nome, dados)
         self.bridge.apresentar = lambda: self._na_ui(self._apresentar)
+        self.bridge.pedido_do_slack = lambda pedido: self._na_ui(self._pedido_do_slack, pedido)
         self.bridge.chat_visivel(not getattr(self, "_oculta", False))   # abriu já na bandeja: o chat espera
         if os.environ.get("FIO_SEM_PONTE") != "1":
             threading.Thread(target=self.bridge.rodar, daemon=True).start()
@@ -144,7 +150,7 @@ class Nucleo:
             except releases.Erro as e:
                 resultado = {"estado": "erro", "texto": str(e)}
             except Exception:
-                resultado = {"estado": "erro", "texto": "Não consegui verificar as atualizações. Tente de novo."}
+                resultado = {"estado": "erro", "texto": T("Não consegui verificar as atualizações. Tente de novo.")}
             self._na_ui(self._mostrar_atualizacao, dict(resultado, pasta=fonte, t=time.time()))
 
         _bg(buscar)
@@ -170,9 +176,9 @@ class Nucleo:
             except (releases.Erro, ValueError) as e:
                 motivo = str(e)
             except OSError:
-                motivo = "Não consegui instalar. Confira o espaço livre e a permissão para gravar arquivos."
+                motivo = T("Não consegui instalar. Confira o espaço livre e a permissão para gravar arquivos.")
             except Exception:
-                motivo = "Não consegui instalar esta versão. Tente de novo mais tarde."
+                motivo = T("Não consegui instalar esta versão. Tente de novo mais tarde.")
             else:
                 self._na_ui(self._sair)
                 return
@@ -256,24 +262,54 @@ class Nucleo:
         elif a == "parar":
             self.store.parar(msg.get("channel", ""))
             self._push()
+        elif a == "placar":
+            if self.bridge:
+                self.bridge.definir_placar(msg.get("dados"))
+        elif a == "voltar_a_acompanhar":
+            self.store.voltar_a_acompanhar(msg.get("chave", ""))
+            self._push()
         elif a in ("tarefa_salvar", "tarefa_excluir", "priorizar"):
             try:
                 chave = self.store.planejar(msg)
             except (ValueError, OSError) as e:
-                erro = str(e) if isinstance(e, ValueError) else "Não consegui salvar no computador. Tente de novo."
+                erro = str(e) if isinstance(e, ValueError) else T("Não consegui salvar no computador. Tente de novo.")
                 self._resultado({"acao": a, "ok": False, "error": erro})
             else:
                 self._push()
                 self._resultado({"acao": a, "ok": True, "key": chave})
-        elif a in ("dispensar", "adiar"):
+        elif a in ("rotina_salvar", "rotina_excluir", "rotina_pausar", "rotina_vez"):
+            self._rotina(a, msg)
+        elif a in ("rotina_antigas", "rotina_modelo", "rotina_conferir", "rotina_pastas"):
+            if self.bridge:
+                def _ver(m=msg):
+                    try:
+                        if a == "rotina_antigas":
+                            r = self.bridge.rotina_antigas(m.get("destino") or {}, m.get("busca", ""))
+                        elif a == "rotina_modelo":
+                            r = self.bridge.rotina_modelo(m.get("destino") or {}, m.get("ts") or "", m.get("th") or "")
+                        elif a == "rotina_pastas":
+                            r = {"ok": True, "pastas": projetos.conhecidas()}
+                        else:
+                            r = self.bridge.rotina_conferir(m.get("id") or "", m.get("data"), m.get("desde"))
+                    except Exception as e:      # uma pasta estranha não pode deixar a tela esperando para sempre
+                        r = {"ok": False, "id": m.get("id"), "error": str(e)[:160]}
+                    self._na_ui(self._resultado, {"acao": a, "pedido": m.get("pedido"), **r})
+                _bg(_ver)
+        elif a == "rotina_escrever":
+            if self.bridge and msg.get("id"):
+                _bg(self.bridge.rotina_escrever, msg["id"], msg.get("notas", ""), msg.get("arquivos"),
+                    msg.get("instrucao"), msg.get("texto", ""), msg.get("revisao"), msg.get("desde"), msg.get("fora"))
+        elif a in ("dispensar", "adiar", "etapa"):
             try:
-                if a == "dispensar":
+                if a == "etapa":
+                    self.store.etapa(msg.get("key", ""), bool(msg.get("fazendo")))
+                elif a == "dispensar":
                     self.store.dispensar(msg.get("key", ""), desfazer=bool(msg.get("desfazer")), titulo=msg.get("titulo"),
                                          lembrete=msg.get("lembrete"))
                 else:
                     self.store.adiar_varios(msg.get("itens", [msg]))
             except (OSError, ValueError) as e:
-                erro = str(e) if isinstance(e, ValueError) else "Não consegui salvar a alteração no computador."
+                erro = str(e) if isinstance(e, ValueError) else T("Não consegui salvar a alteração no computador.")
                 self._resultado({"acao": a, "ok": False, "error": erro})
             self._push()
         # ---- chat (qualquer conversa, ao vivo, sem Claude) ----
@@ -323,8 +359,8 @@ class Nucleo:
                     msg.get("texto", ""), msg.get("revisao"))
         elif a == "rascunho_chat":
             from .chat import chave_chat
-            if msg.get("channel"):
-                key = chave_chat(msg["channel"], msg.get("thread_ts"))
+            if msg.get("channel") or msg.get("rotina"):
+                key = "r:" + str(msg["rotina"]) if msg.get("rotina") else chave_chat(msg["channel"], msg.get("thread_ts"))
                 try:
                     self.store.set_rascunho_item(key, msg.get("texto"), revisao=msg.get("revisao"),
                                                  mencoes=msg.get("mencoes"), nome=msg.get("nome", ""))
@@ -343,6 +379,11 @@ class Nucleo:
         elif a == "config":
             mud = msg.get("mudancas") or {}
             self.store.set_config(mud)
+            if "idioma" in mud:
+                if self.bridge:
+                    self.bridge.idioma_mudou()
+                if self.bandeja is not None and self.bandeja.ativa:
+                    self.bandeja.traduzir()
             if mud.get("modo_lider") and self.bridge:
                 self.bridge.pedir_equipe()
             if "aparencia" in mud:
@@ -364,12 +405,28 @@ class Nucleo:
         elif a == "buscar":
             if self.bridge and (msg.get("q") or "").strip():
                 _bg(self.bridge.buscar, msg["q"], int(msg.get("pagina") or 1))
+        elif a == "consultar":
+            if self.bridge:
+                _bg(self.bridge.consultar, msg.get("id"), str(msg.get("q") or ""), msg.get("historico") or [])
+        elif a == "consulta_parar":
+            if self.bridge:
+                self.bridge.parar_consulta(msg.get("id"))
         elif a == "agendar":
             if self.bridge:
                 def _ag(m=msg):
-                    r = self.bridge.agendar(m.get("channel"), m.get("thread_ts"), m.get("texto", ""),
+                    th = m.get("thread_ts")
+                    try:
+                        if self._tem_titulo(m):      # a thread do dia precisa existir para receber depois
+                            th = (self.bridge.thread_da_rotina(self.store.data["rotinas"][m["rotina"]], m.get("data")) or {}).get("ts")
+                            if not th:
+                                raise ValueError(T("A thread de hoje ainda não foi aberta. Envie agora ou agende depois que alguém abrir."))
+                    except Exception as e:
+                        return self._na_ui(self._resultado, {"acao": "agendar", "pedido": m.get("pedido"), "ok": False, "error": str(e)[:160]})
+                    r = self.bridge.agendar(m.get("channel"), th, m.get("texto", ""),
                                             float(m.get("quando") or 0), revisao=m.get("revisao"),
                                             exibicao=m.get("exibicao"))
+                    if r.get("ok"):
+                        self._rotina_foi(m, r, "agendada", mid=r.get("id"), quando=r.get("post_at") or m.get("quando"), th=th)
                     self._na_ui(self._resultado, {"acao": "agendar", "pedido": m.get("pedido"), **(r or {})})
                 _bg(_ag)
         elif a == "agendadas":
@@ -379,6 +436,11 @@ class Nucleo:
             if self.bridge and msg.get("channel") and msg.get("id"):
                 def _dz(m=msg):
                     r = self.bridge.desagendar(m["channel"], m["id"])
+                    if r.get("ok"):
+                        try:
+                            self.store.rotina_desagendada(m["id"])
+                        except OSError:
+                            pass   # o envio já foi cancelado; a vez pode ser reaberta na tela da rotina
                     self._na_ui(self._resultado, {"acao": "desagendar", "id": m["id"], "channel": m["channel"],
                                                     **(r or {})})
                 _bg(_dz)
@@ -393,7 +455,7 @@ class Nucleo:
                 else:
                     raise ValueError
             except (OSError, ValueError):
-                self._resultado({"acao": a, "ok": False, "error": "Não consegui salvar o lembrete no Fio."})
+                self._resultado({"acao": a, "ok": False, "error": T("Não consegui salvar o lembrete no Fio.")})
                 self._push()
         elif a == "pronta_salvar":
             from .extras import nova_pronta
@@ -453,32 +515,88 @@ class Nucleo:
         def falha(erro):
             self._na_ui(self._resultado, {"acao": "enviar_chat", "pedido": pedido, "ok": False, "error": erro})
         if not self.bridge:
-            return falha("o Fio está sem a ponte com o Slack")
+            return falha(T("o Fio está sem a ponte com o Slack"))
         def _ir():
             # Decodificar e gravar os anexos (até 10 de 50 MB) aqui fora: na thread da janela, travava tudo.
             arquivos = []
+            def descartar():
+                for a in arquivos:
+                    try:
+                        os.remove(a["caminho"])
+                    except OSError:
+                        pass
             try:
                 os.makedirs(PASTA_ENVIO, mode=0o700, exist_ok=True)
                 for a in m.get("arquivos") or []:
                     dados = base64.b64decode(a.get("b64") or "")
                     if len(dados) > MAX_ARQUIVO:
-                        return falha(f"{a.get('nome')} passa de 50 MB: mande pelo Slack")
+                        return falha(T("{arquivo} passa de 50 MB: mande pelo Slack", arquivo=a.get('nome')))
                     fd, caminho = tempfile.mkstemp(dir=PASTA_ENVIO)
                     with os.fdopen(fd, "wb") as f:
                         f.write(dados)
                     arquivos.append({"caminho": caminho, "nome": os.path.basename(a.get("nome") or "arquivo"),
                                      "mime": a.get("mime") or "application/octet-stream", "tamanho": len(dados)})
             except Exception as e:
-                for a in arquivos:
-                    try:
-                        os.remove(a["caminho"])
-                    except Exception:
-                        pass
-                return falha(f"não consegui preparar os arquivos ({e})")
-            r = self.bridge.enviar_chat(m.get("channel"), m.get("thread_ts"), m.get("texto", ""), arquivos,
+                descartar()
+                return falha(T("não consegui preparar os arquivos ({erro})", erro=e))
+            th = m.get("thread_ts")
+            if self._tem_titulo(m):
+                t = self.bridge.abrir_thread_da_rotina(m["rotina"], m.get("data"))
+                if not t.get("ok"):
+                    descartar()
+                    return falha(t.get("error"))
+                th = t["ts"]
+            r = self.bridge.enviar_chat(m.get("channel"), th, m.get("texto", ""), arquivos,
                                         revisao=m.get("revisao"))
+            if r and r.get("ok"):
+                self._rotina_foi(m, r, "enviada", ts=r.get("ts"), th=th)
             self._na_ui(self._resultado, {"acao": "enviar_chat", "pedido": pedido, **(r or {})})
         _bg(_ir)
+
+    # ---- rotinas ---------------------------------------------------------------
+    def _rotina(self, a, m):
+        """Criar, editar, apagar, pausar ou marcar uma vez. Uma pessoa sem conversa aberta ganha uma antes de gravar."""
+        def gravar():
+            r = {"acao": a, "ok": True, "id": m.get("id")}
+            try:
+                if a == "rotina_salvar":
+                    destino = dict(m.get("destino") or {})
+                    if not destino.get("channel") and destino.get("uid"):
+                        if not self.bridge:
+                            raise ValueError(T("Conecte o Slack para criar esta rotina."))
+                        destino["channel"] = self.bridge.canal_da_rotina(destino)
+                    r["id"] = self.store.rotina_salvar({**m, "destino": destino})
+                elif a == "rotina_excluir":
+                    self.store.rotina_excluir(m.get("id"))
+                elif a == "rotina_pausar":
+                    self.store.rotina_pausar(m.get("id"), bool(m.get("sim")))
+                else:
+                    self.store.rotina_vez(m.get("id"), m.get("data"), m.get("como"))
+            except (ValueError, OSError) as e:
+                erro = str(e) if isinstance(e, ValueError) else T("Não consegui salvar no computador. Tente de novo.")
+                r = {"acao": a, "ok": False, "id": m.get("id"), "error": erro}
+            self._na_ui(self._push)
+            self._na_ui(self._resultado, r)
+        # só abrir a conversa com alguém novo fala com o Slack: o resto é local e responde na hora
+        destino = m.get("destino") or {}
+        if a == "rotina_salvar" and not destino.get("channel") and destino.get("uid"):
+            _bg(gravar)
+        else:
+            gravar()
+
+    def _tem_titulo(self, m) -> bool:
+        return bool(m.get("rotina") and (self.store.data["rotinas"].get(m["rotina"]) or {}).get("titulo"))
+
+    def _rotina_foi(self, m, r, como, **extra):
+        """A mensagem escrita na tela de uma rotina saiu: marca a vez e tira o rascunho dela."""
+        if not m.get("rotina"):
+            return
+        try:
+            self.store.rotina_vez(m["rotina"], m.get("data"), como, texto=(m.get("exibicao") or "")[:4000], **extra)
+            self.store.set_rascunho_item("r:" + m["rotina"], None, se_revisao=m.get("revisao"))
+        except (ValueError, OSError):
+            r["aviso_local"] = T("Mensagem enviada. Não consegui marcar a rotina neste computador.")
+        self._na_ui(self._push)
 
     def _abrir_baixado(self, caminho, pasta=False):
         # só o que o Fio baixou para a pasta Downloads (no Windows, maiúsculas e minúsculas tanto faz)
@@ -627,6 +745,23 @@ class Nucleo:
                 pass
         self._abrir(url or "")
 
+    def _pedido_do_slack(self, pedido):
+        """Um clique na lista que o Fio mostra dentro do Slack: a conversa abre lá mesmo; o resto, no Fio.
+        O ✓ da linha (e o Desfazer) é da página, que sabe o que fechar; a janela não vem para a frente."""
+        if pedido.get("acao"):
+            if pedido["acao"] in ("feito", "desfazer"):
+                self._js("__feito", {"tipo": str(pedido.get("tipo") or ""), "k": str(pedido.get("k") or ""),
+                                     "volta": pedido["acao"] == "desfazer"})
+            return False
+        ch, ts, th = (str(pedido.get(k) or "") for k in ("channel", "msg", "thread"))
+        if re.fullmatch(r"[CDG][A-Z0-9]+", ch):
+            tempo = r"\d+\.\d+"
+            self._abrir_conversa(ch, ts if re.fullmatch(tempo, ts) else None, th if re.fullmatch(tempo, th) else None)
+        else:
+            self._apresentar()
+            self._js("__ir", {"k": str(pedido.get("k") or "")})
+        return False
+
     def _resultado(self, r):
         if self._pronto:
             self._rodar_js("window.__resultado && window.__resultado(" + json.dumps(json.dumps(r, ensure_ascii=False)) + ")")
@@ -675,11 +810,11 @@ class Nucleo:
         try:
             instante = dt.datetime.strptime(prazo, "%Y-%m-%dT%H:%M")
             if instante <= dt.datetime.now():
-                return {**resultado, "error": "Escolha um horário futuro para o lembrete."}
+                return {**resultado, "error": T("Escolha um horário futuro para o lembrete.")}
             subprocess.run(["lembrete", "add", instante.date().isoformat(), instante.strftime("%H:%M"), texto],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=True)
         except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-            return {**resultado, "error": "Não consegui confirmar o lembrete. Confira o sino da barra."}
+            return {**resultado, "error": T("Não consegui confirmar o lembrete. Confira o sino da barra.")}
         return {"acao": "lembrar", "ok": True}
 
     def _pedir_seguir(self, channel, ts=None, thread_ts=None, nome=None, silencioso=False):
@@ -707,8 +842,13 @@ class Nucleo:
         return False
 
     def _push(self, com_tema=False):
-        if not self._pronto:
-            return False
+        if self._pronto:
+            payload = json.dumps(self._dados(com_tema), ensure_ascii=False)
+            self._rodar_js("window.__render(" + json.dumps(payload) + ")")
+        return False
+
+    def _dados(self, com_tema=False) -> dict:
+        """O que a página desenha: o estado guardado e a situação de agora."""
         data = self.store.snapshot()
         data["teamName"] = (self.store.data.get("me") or {}).get("teamName")
         data["ocupado"] = dict(self.bridge.ocupado) if self.bridge else {}
@@ -723,6 +863,4 @@ class Nucleo:
         data["tem_lembrete"] = bool(shutil.which("lembrete"))   # o "lembrar" das tarefas usa o lembrete da barra
         if com_tema:
             data["theme"] = self._tema
-        payload = json.dumps(data, ensure_ascii=False)
-        self._rodar_js("window.__render(" + json.dumps(payload) + ")")
-        return False
+        return data

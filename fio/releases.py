@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import __version__, atualizacao, sistema
+from .idioma import T
 
 REPO = "LucasLomiento/fio"
 API = f"https://api.github.com/repos/{REPO}/releases"
@@ -41,7 +42,7 @@ class _Redirecionamento(urllib.request.HTTPRedirectHandler):
             "api.github.com", "github.com", "release-assets.githubusercontent.com",
             "objects.githubusercontent.com", "github-releases.githubusercontent.com",
         ):
-            raise Erro("O GitHub redirecionou para um endereço inesperado. Tente de novo mais tarde.")
+            raise Erro(T("O GitHub redirecionou para um endereço inesperado. Tente de novo mais tarde."))
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -56,13 +57,13 @@ def _abrir(caminho: str, arquivo=False):
         e.close()
         if e.code == 404:
             if arquivo:
-                raise Erro("O pacote saiu do GitHub. Verifique as atualizações de novo.") from e
-            raise Erro("Nenhuma versão publicada no GitHub por enquanto.") from e
+                raise Erro(T("O pacote saiu do GitHub. Verifique as atualizações de novo.")) from e
+            raise Erro(T("Nenhuma versão publicada no GitHub por enquanto.")) from e
         if e.code in (403, 429):
-            raise Erro("O GitHub limitou as consultas. Tente de novo mais tarde.") from e
-        raise Erro(f"O GitHub não respondeu como esperado (HTTP {e.code}). Tente de novo mais tarde.") from e
+            raise Erro(T("O GitHub limitou as consultas. Tente de novo mais tarde.")) from e
+        raise Erro(T("O GitHub não respondeu como esperado (HTTP {code}). Tente de novo mais tarde.", code=e.code)) from e
     except (OSError, http.client.HTTPException) as e:
-        raise Erro("Não consegui acessar o GitHub. Confira a conexão e tente de novo.") from e
+        raise Erro(T("Não consegui acessar o GitHub. Confira a conexão e tente de novo.")) from e
 
 
 def procurar() -> dict:
@@ -70,32 +71,32 @@ def procurar() -> dict:
         with _abrir("/latest") as resposta:
             release = json.loads(resposta.read(2 * 1024 * 1024))
     except (OSError, http.client.HTTPException, ValueError, RecursionError) as e:
-        raise Erro("Não consegui ler a versão no GitHub. Tente de novo mais tarde.") from e
+        raise Erro(T("Não consegui ler a versão no GitHub. Tente de novo mais tarde.")) from e
     if not isinstance(release, dict):
-        raise Erro("O GitHub não retornou uma versão do Fio.")
+        raise Erro(T("O GitHub não retornou uma versão do Fio."))
     tag = release.get("tag_name")
     if (release.get("draft") or release.get("prerelease") or not isinstance(tag, str)
             or not re.fullmatch(r"v?[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}", tag)):
-        raise Erro("Não encontrei uma versão estável do Fio no GitHub.")
+        raise Erro(T("Não encontrei uma versão estável do Fio no GitHub."))
     versao = tag.removeprefix("v")
     if atualizacao.versao(versao) <= atualizacao.atual():
-        return {"estado": "em_dia", "texto": f"O Fio está atualizado ({atualizacao.texto_versao(atualizacao.atual())})."}
+        return {"estado": "em_dia", "texto": T("O Fio está atualizado ({versao}).", versao=atualizacao.texto_versao(atualizacao.atual()))}
 
     nome = f"Fio-{versao}-setup.exe" if sistema.WINDOWS else f"fio-{versao}-linux.tar.gz"
     ativos = release.get("assets")
     if not isinstance(ativos, list):
-        raise Erro("Não consegui ler a lista de arquivos desta versão.")
+        raise Erro(T("Não consegui ler a lista de arquivos desta versão."))
     ativo = next((a for a in ativos if isinstance(a, dict) and a.get("name") == nome
                   and a.get("state") == "uploaded"), None)
     if not ativo:
-        raise Erro(f"A versão {versao} ainda não tem pacote para este sistema.")
+        raise Erro(T("A versão {versao} ainda não tem pacote para este sistema.", versao=versao))
     tamanho, identificador = ativo.get("size"), ativo.get("id")
     if (type(tamanho) is not int or not 0 < tamanho <= LIMITE
             or type(identificador) is not int or identificador <= 0):
-        raise Erro("O pacote publicado tem dados inválidos.")
+        raise Erro(T("O pacote publicado tem dados inválidos."))
     digest = re.fullmatch(r"sha256:([a-fA-F0-9]{64})", str(ativo.get("digest")))
     if not digest:
-        raise Erro(f"O GitHub ainda não informou o SHA-256 do pacote {versao}.")
+        raise Erro(T("O GitHub ainda não informou o SHA-256 do pacote {versao}.", versao=versao))
     pacote = Pacote(nome, identificador, tamanho, digest[1].lower())
     return {"estado": "nova", "versao": versao, "tamanho": tamanho, "_pacote": pacote,
             "link": f"https://github.com/{REPO}/releases/tag/{tag}"}
@@ -111,12 +112,12 @@ def baixar(pacote: Pacote, destino: Path, progresso) -> None:
             try:
                 bloco = origem.read(128 * 1024)
             except (OSError, http.client.HTTPException) as e:
-                raise Erro("O download foi interrompido. Confira a conexão e tente de novo.") from e
+                raise Erro(T("O download foi interrompido. Confira a conexão e tente de novo.")) from e
             if not bloco:
                 break
             recebidos += len(bloco)
             if recebidos > pacote.tamanho:
-                raise Erro("O download ultrapassou o tamanho publicado. Nada foi instalado.")
+                raise Erro(T("O download ultrapassou o tamanho publicado. Nada foi instalado."))
             saida.write(bloco)
             h.update(bloco)
             percentual = 100 * recebidos // pacote.tamanho
@@ -125,9 +126,9 @@ def baixar(pacote: Pacote, destino: Path, progresso) -> None:
                 progresso(percentual)
                 ultimo = agora
     if recebidos != pacote.tamanho:
-        raise Erro("O download ficou incompleto. Tente de novo.")
+        raise Erro(T("O download ficou incompleto. Tente de novo."))
     if h.hexdigest() != pacote.sha256:
-        raise Erro("O SHA-256 do download não confere com o do GitHub. Nada foi instalado.")
+        raise Erro(T("O SHA-256 do download não confere com o do GitHub. Nada foi instalado."))
 
 
 def instalar(oferta: dict, progresso) -> str | None:

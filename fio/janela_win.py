@@ -14,7 +14,7 @@ import sys
 import threading
 import types
 
-from . import sistema
+from . import idioma, sistema
 from .nucleo import UI, Nucleo
 
 TITULO = "Fio"
@@ -166,7 +166,7 @@ class FioWin(Nucleo):
             self._args_web.append(args)
             # a variável pode valer no lugar dos argumentos que o próprio pywebview passa: repete o dele (sem o
             # "elástico" ao rolar além do fim), para nada mudar além do idioma
-            os.environ[_ARGS_WEB] = ((args or "") + " --lang=pt-BR --disable-features=ElasticOverscroll").strip()
+            os.environ[_ARGS_WEB] = ((args or "") + f" --lang={idioma.da_web()} --disable-features=ElasticOverscroll").strip()
         dados_web = os.path.join(sistema.pasta_dados(), "webview")
         os.makedirs(dados_web, exist_ok=True)
         # private_mode=False: a página guarda as escolhas (tela aberta, seções recolhidas) entre uma vez e outra
@@ -174,6 +174,8 @@ class FioWin(Nucleo):
                       debug=os.environ.get("FIO_DEBUG") == "1")
         # a janela fechou (sem bandeja no Windows, é o fim do Fio): a Atividade e o que mudou desde a última
         # gravação vão para o disco, como no Linux ao fechar
+        if self.bridge:
+            self.bridge.despedir()
         try:
             self.store.save()
         except Exception as e:

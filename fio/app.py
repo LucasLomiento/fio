@@ -15,7 +15,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("WebKit", "6.0")
 from gi.repository import Gdk, GLib, Gtk, WebKit  # noqa: E402
 
-from . import janela_electron, sistema  # noqa: E402
+from . import idioma, janela_electron, sistema  # noqa: E402
 from .bandeja import Bandeja  # noqa: E402
 from .nucleo import UI, Nucleo  # noqa: E402
 
@@ -46,6 +46,7 @@ class FioApp(Gtk.Application, Nucleo):
         self.win = None
         self.electron = None
         self._oculta = False
+        self._contando = False
         self._manter = False
         self._terminando = False
 
@@ -102,7 +103,7 @@ class FioApp(Gtk.Application, Nucleo):
 
         # campos de data e hora em dd/mm/aaaa e 24 h, mesmo com o sistema em inglês
         try:
-            WebKit.WebContext.get_default().set_preferred_languages(["pt-BR"])
+            WebKit.WebContext.get_default().set_preferred_languages([idioma.da_web()])
         except Exception:
             pass
         self.webview = WebKit.WebView(user_content_manager=ucm)
@@ -173,8 +174,22 @@ class FioApp(Gtk.Application, Nucleo):
         # A ponte continua trabalhando. Refaça a tela uma vez ao voltar, sem
         # montar e mandar todos os dados para uma página que ninguém está vendo.
         if self._oculta or self._terminando:
+            self._contar()
             return False
         return super()._push(com_tema)
+
+    def _contar(self):
+        """Na bandeja nada é desenhado, mas quem conta as pendências para a barra do Slack é a página."""
+        if self._contando or self._terminando or not self.store.config()["mostrar_no_slack"]:
+            return
+
+        def agora():
+            self._contando = False
+            if self._oculta and self._pronto and not self._terminando:
+                self._js("__contar", self._dados())
+            return False
+        self._contando = True
+        self._depois(3000, agora)   # várias mudanças seguidas contam uma vez
 
     def _visibilidade(self, oculta):
         if self._terminando or self._oculta == oculta:
@@ -207,6 +222,8 @@ class FioApp(Gtk.Application, Nucleo):
             self.bandeja.fechar()
         if self.electron:
             self.electron.enviar(sair=True)
+        if getattr(self, "bridge", None):
+            self.bridge.despedir()
         try:
             self.store.save()   # a Atividade e o que mudou desde a última gravação não se perdem ao fechar
         except Exception:

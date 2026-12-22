@@ -1,8 +1,8 @@
 // O teste só libera operações de estado local no final, em uma pasta temporária.
 (async()=>{
-  const mensagens=[], erros=[];
+  const mensagens=[], erros=[], placares=[];   // o placar do Slack vai junto de qualquer mudança: fica à parte
   const enviarLocal=send;
-  send=m=>mensagens.push(m);
+  send=m=>(m.action==='placar'?placares:mensagens).push(m);
   window.addEventListener('error',e=>erros.push(e.message));
   let total=0;
   const ok=(teste,descricao)=>{ if(!teste) throw Error(descricao); total++; };
@@ -210,12 +210,16 @@
   ok($('#rbody').textContent.includes(origem.texto) && !$('#rbody [data-lembrar]'),'origem e lembrete indisponível');
   ok($('#rbody [data-item]').dataset.item==='tar:C1:t1','detalhe selecionado');
   ok($$('.marcar-fila').length===3 && $('.nova-tarefa').closest('#side'),'tarefas de Tudo permitem concluir e a criação fica na lateral');
+  ok(UI.quadros && $$('.quadro').length===2 && $('.cab-quadro b').textContent==='Portal' && $('.cab-quadro small').textContent.startsWith('#aurora') &&
+    $$('.quadro')[0].querySelectorAll('.item-fila').length===5,'Pendências abre com um quadro por conversa');
   clicar('[data-act="agrupar-fila"]');
   $$('#menu button')[1].click();
-  ok(UI.porConversa && $$('.grupo-fila').length===2 && $('.grupo-fila .rotulo-fio').textContent.includes('#aurora') &&
-    $('#rbody [data-item]').dataset.item===UI.itemAgora,'agrupar por conversa mantém a seleção');
+  ok(!UI.quadros && !$('.quadro') && $('.grupo-fila .rotulo-fio').textContent.includes('Atrasadas') && localStorage.getItem('fio.quadros')==='0' &&
+    $('#rbody [data-item]').dataset.item===UI.itemAgora,'a lista por prazo mantém a seleção');
+  ok($$('.grupo-fila').some(g=>g.querySelectorAll('.item-fila').length>1) && !$('.grupo-fila .etapas') &&
+    $$('.grupo-fila .texto-fila').every(l=>l.querySelector('small')),'na lista por prazo, todas as linhas mostram a conversa e nenhuma as etapas');
   clicar('[data-act="agrupar-fila"]'); clicar('#menu button');
-  ok(!UI.porConversa && $('.grupo-fila .rotulo-fio').textContent.includes('Atrasadas'),'voltar à ordem de prazo');
+  ok(UI.quadros && $$('.quadro').length===2,'voltar aos quadros por conversa');
   filtrar('#busca-fila','orcamento');
   ok($$('.item-fila').length===1 && document.activeElement.id==='busca-fila','filtro sem acento preserva foco');
   $('#busca-fila').setSelectionRange(1,6,'backward');
@@ -301,7 +305,7 @@
   clicar('.item-fila .texto-fila');
   ok($('#rbody [data-item]').dataset.item==='tar:C1:t1' && paineisParados(),'selecionar outra linha troca o detalhe sem animação');
   clicar('#rbody [data-it="concluir"]');
-  await esperar(730);
+  for(let i=0;i<30 && ($$('.item-fila').length!==5 || $('.item-fila.saindo'));i++) await esperar(100);   // a linha sai animada
   ok($$('.item-fila').length===5 && UI.itemAgora==='tar:C1:t2','concluir seleciona a próxima');
   clicar('#toast [data-ti]');
   ok($$('.item-fila').length===6,'desfazer');
@@ -406,9 +410,124 @@
   ok(pendente(pedLumen()) && naFilaLumen(),'menção nova reabre o pedido');
   D.feitos={['pend:C7:'+hash(lumen.analise.pergunta)]:agora()};
   ok(!pendente(pedLumen()),'a marcação antiga pela pergunta ainda vale');
-  Object.assign(D,{feitos:feitosAntes,seguidas:seguidasAntes});
+  {
+  // ---------- o pedido de resposta e a tarefa da mesma mensagem são uma pendência só ----------
+  const raizN='1783500000.000100', pedidoTs='1783500100.000200';
+  const nimbus={name:'#nimbus',channel:'C5',thread_ts:raizN,titulo:'Site da Nimbus',mensagens:[{ts:raizN,userName:'Lara Souza',text:'Site da Nimbus'}],
+    analise:{titulo:'Site da Nimbus',resumo:'Falta o projeto de testes',pendente_resposta:true,pergunta:'Pode abrir o projeto de testes da Nimbus?',
+      tarefas:[{id:1,tipo:'pediram',texto:'Abrir o projeto de testes da Nimbus',prazo:null,bloqueante:true,origem:{ts:pedidoTs,texto:'abre o projeto?',de:'Lara Souza'}},
+        {id:2,tipo:'pediram',texto:'Conferir as páginas migradas',prazo:null,origem:{ts:'1783500200.000300',texto:'e confere as páginas',de:'Lara Souza'}}],
+      aguardando_de:[],outros:[{id:3,quem:'Caio Reis',texto:'Ligar o domínio novo'}],feitas:[{id:4,texto:'Exportar o site',dono:'eu'}]}};
+  Object.assign(D,{feitos:{},adiados:{},andamento:{},seguidas:{['C5:'+raizN]:nimbus},pendencias:{},pessoais:{}});
+  const K1='tar:C5:'+raizN+':t1', KP='pend:C5:'+raizN, nimb=()=>filaAgora().filter(i=>i.alvo.channel==='C5');
+  Object.assign(UI,{buscaFila:'',itemAgora:null,expandido:null});
+  selecionar('lista:agora');
+  ok(nimb().length===2 && nimb()[0].key===K1 && nimb()[0].pedido?.key===KP && totaisFila(filaAgora()).minhas.length===2,
+    'a pergunta e a tarefa do mesmo pedido contam uma vez');
+  ok($$('.quadro').length===1 && $$('.item-fila').length===2 && $('.cab-quadro').textContent.includes('Site da Nimbus') &&
+    $('.cab-quadro small').textContent==='#nimbus · thread · 2 em aberto · 1 feita','o quadro junta as tarefas da thread sob o título dela');
+  ok($('.item-fila .etapas').textContent.replace(/\s+/g,' ').includes('Falta responder') && $$('.item-fila')[1].textContent.includes('Lara pediu') &&
+    $('.outras-quadro').textContent.includes('Caio') && !$('.outras-quadro .marcar-fila'),'as etapas e o que ficou com outra pessoa aparecem no quadro');
+  ok($$('.filtros button').map(b=>b.querySelector('span').textContent).slice(0,3).join()==='2,1,2','a tarefa com resposta em aberto aparece em Responder e em Tarefas');
+  ok($('#rbody [data-it="respondido"]') && $('#rbody .btn.primary').textContent.includes('Responder na thread') && !$('.pedido-vinculado'),
+    'o detalhe oferece responder, sem repetir o pedido');
+  clicar('.item-fila [data-it="fazendo"]');
+  ok(D.andamento[K1] && mensagens.at(-1).action==='etapa' && mensagens.at(-1).fazendo===true && $('.item-fila [data-it="fazendo"]').getAttribute('aria-pressed')==='true',
+    'marcar que começou');
+  clicar('.item-fila [data-it="fazendo"]');
+  ok(!D.andamento[K1] && mensagens.at(-1).fazendo===false,'voltar para a fazer');
+  clicar('#rbody [data-it="adiar"]'); clicar('#menu button');
+  ok(D.adiados[K1] && D.adiados[KP] && nimb().length===1 && adiadosTodos().length===1,'adiar leva junto o pedido de resposta');
+  desadiar(K1);
+  ok(!D.adiados[K1] && !D.adiados[KP] && nimb().length===2,'trazer de volta traz os dois');
+  UI.itemAgora=K1; renderMain(); renderRight();
+  clicar('#rbody [data-it="concluir"]');
+  await esperar(730);
+  ok(feito(K1) && feito(okPend({...nimbus,k:'C5:'+raizN})) && nimb().length===1 && D.dia.resolvidas.filter(r=>r.titulo.includes('projeto de testes')).length===1,
+    'concluir encerra a tarefa e o pedido, e conta uma vez no fechamento');
+  clicar('#toast [data-ti]');
+  ok(nimb().length===2 && nimb()[0].pedido,'um Desfazer devolve os dois');
+  UI.itemAgora=K1; renderMain(); renderRight();
+  clicar('#rbody [data-it="respondido"]');
+  ok(nimb().length===2 && !nimb()[0].pedido && !feito(K1) && !nimb().some(i=>i.tipo==='precisa'),'Já respondi tira só o aviso de resposta');
+  // o ✓ da lista do Slack, sem abrir o Fio
+  D.feitos={};
+  const lista=t=>montarPlacar(filaAgora()).listas.find(l=>l.tipo===t)?.itens.filter(i=>i.channel==='C5')||[], doSlack=x=>window.__feito(JSON.stringify(x));
+  ok(lista('responder')[0]?.k===K1 && lista('responder')[0].ok==='Não preciso responder' && lista('responder')[0].pronto.includes('A tarefa continua'),'a linha que espera resposta diz o que o ✓ faz');
+  doSlack({tipo:'responder',k:K1});
+  ok(!feito(K1) && nimb().length===2 && !nimb()[0].pedido && !lista('responder').length,'não preciso responder: sai da lista e a tarefa continua');
+  doSlack({tipo:'responder',k:K1,volta:true});
+  ok(nimb()[0].pedido && lista('responder').length===1 && !Object.keys(D.feitos).length,'desfazer lá traz de volta');
+  doSlack({tipo:'atrasadas',k:K1});
+  ok(feito(K1) && nimb().length===1,'numa tarefa, o ✓ conclui'); doSlack({tipo:'atrasadas',k:K1,volta:true});
+  ok(!feito(K1) && nimb().length===2 && nimb()[0].pedido,'e o desfazer devolve a tarefa e o pedido');
+  { const n=mensagens.length; doSlack({tipo:'responder',k:'nao-existe'}); doSlack({tipo:'responder',k:'nao-existe',volta:true}); ok(mensagens.length===n,'item que já saiu: nada acontece'); }
+  D.feitos={};
+  nimbus.analise.pergunta='Qual cor vai no botão?';
+  ok(nimb().length===3,'pergunta sobre outra coisa continua separada');
+  nimbus.analise.pergunta_ts=pedidoTs;
+  ok(nimb().length===2 && nimb()[0].pedido,'com a mensagem de origem informada, junta mesmo com outras palavras');
+  delete nimbus.analise.pergunta_ts; nimbus.analise.pendente_resposta=false;
+  const aw=(...ts)=>({key:'aw:C5:'+raizN,tipo:'mencao',channel:'C5',thread_ts:raizN,label:'#nimbus',de:'Lara Souza',de_id:'U9',texto:'abre o projeto?',
+    desde:pedidoTs,ultima_ts:ts.at(-1),n:ts.length,marcacoes:ts.map(x=>({ts:x,texto:'?',de:'Lara Souza'}))});
+  const junta=(...ts)=>juntarPedidos([itemFila('precisa',{kind:'aw',key:'aw:x',ok:'ok:aw:x',x:aw(...ts),de:'Lara Souza',onde:'#nimbus',texto:'?',desde:1,alvo:{channel:'C5',thread:raizN,msg:ts.at(-1)}}),
+    ...tarefasAbertas().map(x=>itemFila('tarefas',x))]);
+  ok(junta(pedidoTs).length===2 && junta(pedidoTs,'1783500300.000100').length===3,'menção sem tarefa não some dentro de outra');
+  // ---------- colunas: quantas cabem, sem perder a ordem ----------
+  D.seguidas=Object.fromEntries([1,2,3,4,5,6,7,8,9].map(n=>['C6'+n+':'+raizN,{...nimbus,channel:'C6'+n,analise:{...nimbus.analise,titulo:'Frente '+n,outros:[]}}]));
+  render(D);
+  const cols=()=>$$('.quadros>div').length;
+  ok(cols()===colunasQuadros(9) && $$('.quadro').length===9 && $$('.item-fila').length===18,'todos os quadros aparecem nas colunas que cabem');
+  // ---------- Acompanhadas: recolhe e rola ----------
+  const S0=()=>$('#seguidas');
+  ok($$('[data-seguida]').length===9 && S0().scrollHeight>S0().clientHeight+20 && S0().classList.contains('abaixo') && $('[data-seguida] .t1').textContent.startsWith('Frente'),
+    'lista longa de acompanhadas rola no próprio espaço e mostra o assunto da thread');
+  S0().scrollTop=90; D.seguidas['C61:'+raizN].analise.resumo='mudou'; render(D);
+  ok(S0().scrollTop===90,'atualizar mantém a rolagem das acompanhadas');
+  clicar('.recolher');
+  ok(!S0().offsetHeight && S0().inert && UI.fechadas.acompanhadas && JSON.parse(localStorage.getItem('fio.fechadas')).acompanhadas && $('#btn-follow').offsetWidth &&
+    $('.seg-titulo .n').textContent==='9','recolher esconde as conversas, mantém o total e o +');
+  render(D);
+  ok(!S0().offsetHeight && $('.recolher').getAttribute('aria-expanded')==='false','continua recolhida depois de atualizar');
+  clicar('.recolher');
+  ok(S0().offsetHeight>100 && !UI.fechadas.acompanhadas,'abrir de novo');
+  // ---------- perguntar ao Claude sobre o Slack ----------
+  for(const tela of ['','lista:agora','pessoas','dia']){ selecionar(tela||null); ok($('#status [data-x="consulta"]')?.offsetWidth,'o botão do Claude está em todas as telas'); }
+  clicar('#status [data-x="consulta"]');
+  ok(dialogoConsulta.open && document.activeElement.id==='consulta-q' && $('#consulta-enviar').disabled && $$('#consulta .exemplos button').length===3,'o botão abre a pergunta');
+  filtrar('#consulta-q','Quando é a entrega?');
+  ok(!$('#consulta-enviar').disabled && !mensagens.some(m=>m.action==='consultar'),'escrever não chama o Claude');
+  clicar('#consulta-enviar');
+  const cons=mensagens.at(-1);
+  ok(cons.action==='consultar' && cons.q==='Quando é a entrega?' && !cons.historico.length && $('#consulta-enviar').textContent.includes('Parar'),'perguntar só por clique');
+  window.__consulta({id:cons.id,fase:'buscando',q:'from:<@U1> entrega after:2026-07-01'});
+  ok($('#consulta .busy-line').textContent.includes('Procurando') && $('#consulta .procurou').textContent==='“entrega”, de Ana Prado, desde 01/07','mostra o que está procurando');
+  dialogoConsulta.close();
+  window.__consulta({id:cons.id,ok:true,texto:'Ficou para **sexta** [1].\n- <img src=x onerror=alert(1)> [2] [9]',buscas:['entrega'],
+    fontes:[{n:1,channel:'C1',ts:origem.ts,label:'#aurora',userName:'Ana Prado',texto:'entrega na sexta'},{n:2,channel:'C5',ts:raizN+'1',thread_ts:raizN,label:'#nimbus',userName:'Lara Souza',texto:'ok'}]});
+  ok($('#toast').textContent.includes('respondeu') && $('#status .pronta')?.textContent.includes('Resposta pronta'),'a resposta avisa quando o diálogo está fechado');
+  clicar('#toast [data-ti]');
+  ok(dialogoConsulta.open && $('#consulta .resposta b').textContent==='sexta' && !$('#consulta img') && $$('#consulta .resposta .fonte').length===2 &&
+    $$('#consulta .linha-fonte').length===2 && !$('#status .pronta'),'a resposta traz as fontes e não aceita HTML');
+  filtrar('#consulta-q','E quem cuida?');
+  tecla($('#consulta-q'),'Enter');
+  ok(mensagens.at(-1).historico.length===1 && mensagens.at(-1).historico[0].q==='Quando é a entrega?','a pergunta seguinte leva a anterior');
+  clicar('#consulta-enviar');
+  ok(mensagens.at(-1).action==='consulta_parar' && $('#consulta .err').textContent.includes('Você parou'),'parar');
+  clicar('#consulta .resposta .fonte');
+  ok(!dialogoConsulta.open && chatAberto()==='C1' && $$('#msgs .msg').some(m=>m.textContent.includes(origem.texto)),'a fonte abre a conversa na mensagem');
+  window.__consulta({id:cons.id,ok:true,texto:'atrasada'});
+  ok(CONSULTA.itens[0].texto.startsWith('Ficou'),'resposta repetida não troca a que já veio');
+  abrirConsulta(); clicar('#consulta-nova');
+  ok(!CONSULTA.itens.length && $('#consulta .exemplos'),'nova conversa limpa a anterior');
+  dialogoConsulta.close();
+  $('#toast').classList.remove('on');
+  delete D.andamento; delete D.adiados;
+  Object.assign(D,{feitos:feitosAntes,seguidas:seguidasAntes,pendencias:pendAntes,pessoais:{}});
   D.dia=diaAntes;
   render(D);
+  }
+  selecionar('p:U1');
   const favAntes=D.favoritos;
   D.favoritos=['C1','C404'];
   render(D);
@@ -573,9 +692,10 @@
   ok($('.texto-fila small').textContent.includes('última menção '+quandoCurto(nova.ts)),'identifica quando marcaram de novo');
   const pedidos=D.pendencias.voce;
   D.pendencias.voce=[{...pedidos[0],desde:hoje0()-1},{...pedidos[0],key:'aw:G2',channel:'G2',desde:hoje0()+1}];
+  UI.quadros=false;   // os grupos por dia são da lista por prazo
   renderMain();
   ok($$('.agora .rotulo-fio').map(el=>el.textContent).join(' ').match(/Desde ontem ou antes.*Pedidos de hoje/),'agrupa pedidos pelo dia local da primeira marcação');
-  D.pendencias.voce=pedidos;
+  D.pendencias.voce=pedidos; UI.quadros=true;
   renderMain();
   ok($('#rbody h2').textContent==='Portal' && $('#rbody .origem-fila').dataset.msg===nova.ts,'assunto curto e mais recente primeiro');
   ok($('#rbody [data-it="abrir"]').textContent==='Responder na thread','resposta no lugar certo');
@@ -1208,6 +1328,250 @@
     ok(fg && fg.entregas.length===2 && fg.espera.length===1 && fg.entregas.every(e=>e.etapa.txt==='Em andamento') && fg.peso===3,
       'duas entregas e uma espera: etapas próprias, a espera em "Também nesta conversa" e o peso de travada');
     D.seguidas=antesS;
+  }
+  // rotinas: o Fio lembra; escrever e enviar só por clique
+  {
+    const envioAntes=send; send=m=>mensagens.push(m);
+    const recAntes=D.recentes; D.recentes=[{id:'D1',tipo:'dm',user:'U1',label:'@Ana Prado',latest:origem.ts}];
+    const antes=[D.rotinas,D.rascunhos,D.slack_ok,UI.sel,D.ocupado], dest={channel:'C1',uid:null,nome:'#aurora',tipo:'canal'};
+    const dia=n=>{ const x=new Date(); x.setDate(x.getDate()+n); return diaLocal(x); };
+    const nova=(id,extra)=>({id,nome:'Rotina '+id,destino:dest,repete:{cada:'semana',dias:[3]},hora:'09:00',tipo:'claude',texto:'',contexto:'',modelos:[],
+      arquivos:false,quais:'',pausada:false,criada:1,desde:1,vezes:{},vez:null,atrasada:false,proxima:dia(7),...extra});
+    Object.assign(D,{slack_ok:true,rascunhos:{},ocupado:{},rotinas:{
+      a:nova('a',{vez:dia(0),arquivos:true,quais:'a planilha',contexto:'Para o cliente'}),
+      b:nova('b',{vez:dia(-1),atrasada:true,repete:{cada:'uteis'},tipo:'texto',texto:'Bom dia! Horas até meio-dia.'}),
+      c:nova('c',{repete:{cada:'mes',dia:31}}), d:nova('d',{pausada:true,repete:{cada:'semana',dias:[0,1,5]}}),
+      e:nova('e',{tipo:'lembrete',vez:dia(0)})}});
+    const pedidas=()=>mensagens.filter(m=>/^rotina_|enviar_chat|agendar/.test(m.action)), n0=pedidas().length;
+    selecionar(null);
+    ok($$('.rotinas-dia .linha-rotina').length===3 && $('.nav[data-sel="lista:rotinas"] .n').textContent==='3','Meu dia e a lateral mostram as rotinas que esperam');
+    selecionar('lista:rotinas');
+    ok($$('.rotinas .rotulo-fio').map(x=>x.textContent.trim()).join()==='Esperando você 3,Próximas 1,Pausadas 1','a lista separa as que esperam');
+    ok(/último dia do mês · 09:00/.test($('.rotinas').textContent) && /segunda, sexta e domingo · 09:00/.test($('.rotinas').textContent) &&
+      $('.linha-rotina .quando.late').textContent==='ontem','a repetição por extenso e o atraso');
+    clicar('.linha-rotina[data-sel="rotina:a"]');
+    ok($('#resp-rotina') && !$('#resp-rotina').value && pedidas().length===n0,'abrir a rotina não escreve nem pede nada');
+    ok($('#rot-arq').textContent.includes('a planilha') && !$('#cl-rotina button'),'pede os arquivos de sempre');
+    const notas=$('#rot-notas'); notas.value='Fechamos a API'; notas.dispatchEvent(new Event('input',{bubbles:true}));
+    clicar('[data-x="rotina-escrever"]');
+    let ped=pedidas().at(-1);
+    ok(ped.action==='rotina_escrever' && ped.id==='a' && ped.notas==='Fechamos a API' && $('[data-x="rotina-escrever"]').disabled,'o Claude só escreve por clique');
+    D.ocupado={}; D.rascunhos={'r:a':{texto:'Oi! Fechamos a API. [[horas da semana]]',do_claude:true,t:agora(),revisao:'v1'}};
+    render(D);
+    ok($('#rot-notas')===notas && notas.value==='Fechamos a API' && $('#resp-rotina').value.startsWith('Oi!'),'o texto chega sem mexer no que foi digitado');
+    ok(!listaRascunhos().some(x=>x.texto.startsWith('Oi!')) && !D.rascunhos['c:C1'],'o rascunho é da rotina, não da conversa');
+    const n1=pedidas().length;
+    clicar('#env-rotina');
+    ok(pedidas().length===n1 && $('#toast').textContent.includes('horas da semana') &&
+      $('#resp-rotina').value.slice($('#resp-rotina').selectionStart,$('#resp-rotina').selectionEnd)==='[[horas da semana]]','não sai com lacuna');
+    $('#resp-rotina').value='Oi! Fechamos a API.'; $('#resp-rotina').dispatchEvent(new Event('input',{bubbles:true}));
+    clicar('#env-rotina');
+    ok(pedidas().length===n1 && $('#toast').textContent.includes('nenhum foi anexado'),'lembra do arquivo antes de enviar');
+    clicar('#env-rotina'); await esperar(20);
+    ped=pedidas().at(-1);
+    ok(pedidas().length===n1+1 && ped.action==='enviar_chat' && ped.rotina==='a' && ped.data===dia(0) && ped.channel==='C1','envia só no clique e marca a vez certa');
+    D.rotinas.a=nova('a',{vezes:{[dia(0)]:{como:'enviada',t:agora(),texto:'Oi! Fechamos a API.',ts:origem.ts}}}); D.rascunhos={};
+    render(D); window.__resultado({acao:'enviar_chat',pedido:ped.pedido,ok:true,ts:origem.ts});
+    ok(!$('#resp-rotina') && $('#rot-estado').textContent.includes('Enviada hoje') && $('.vez-rotina[data-msg]'),'depois de enviada, mostra quando e a próxima');
+    clicar('[data-x="rotina-adiantar"]');
+    ok($('#resp-rotina') && !$('#resp-rotina').value,'dá para adiantar a próxima, com a caixa vazia');
+    // relatório de um projeto: abrir só lê o que foi feito aqui no computador; a pessoa tira o que não entra
+    {
+      D.rotinas.p=nova('p',{vez:dia(0),projetos:['/home/lara/Projetos/nimbus-docs'],titulo:'[Relatório - 2026-12-18] <@U1|Ana Prado>',titulo_hoje:'[Relatório - 2026-12-22] <@U1|Ana Prado>'});
+      selecionar('rotina:p');
+      let c=pedidas().at(-1);
+      ok(c.action==='rotina_conferir' && c.desde===null && $('#rot-feito .spin'),'abrir a rotina lê os projetos');
+      const itens=['Rodapé igual ao do site','Menu do topo','Conversa <b>interna</b>','Tabelas','Busca','Página inicial'].map((titulo,i)=>({id:'i'+i,t:agora()-i*3600,tipo:i===1?'commit':'pedido',titulo,onde:'nimbus-docs',autor:i===1?'Rui Campos':null}));
+      window.__resultado({acao:'rotina_conferir',id:'p',pedido:'velho',ok:true,itens:[],desde:agora()});
+      ok($('#rot-feito .spin'),'a resposta de outra leitura não vale');
+      window.__resultado({acao:'rotina_conferir',id:'p',pedido:c.pedido,ok:true,itens,desde:agora()-3*86400,faltam:['/home/lara/sumiu'],cortados:0,thread:null});
+      ok($$('.item-feito').length===5 && $('.item-feito small').textContent.includes('nimbus-docs') && /commit · Rui Campos/.test($$('.item-feito')[1].textContent) &&
+        !$('.itens-feito b') && $('#rot-feito').textContent.includes('~/sumiu'),'mostra os mais novos, de quem é o commit e a pasta que sumiu');
+      ok($('#rot-thread').textContent.includes('abre a thread “[Relatório - 2026-12-22] @Ana Prado”'),'diz que vai abrir a thread');
+      clicar('[data-x="rotina-feitos"]'); ok($$('.item-feito').length===6,'ver todos');
+      const caixa=$('[data-feito="i2"]'); caixa.checked=false; caixa.dispatchEvent(new Event('change',{bubbles:true}));
+      ok($('.cab-feito .rotulo-fio').textContent.includes('5 de 6'),'conta os que ficam');
+      render(D); ok(!$('[data-feito="i2"]').checked && pedidas().at(-1).pedido===c.pedido,'atualizar a tela não relê nem esquece');
+      const d=$('#rot-desde'); d.value=dia(-9); d.dispatchEvent(new Event('change',{bubbles:true}));
+      c=pedidas().at(-1); ok(c.action==='rotina_conferir' && c.desde===dia(-9),'dá para voltar mais no tempo');
+      window.__resultado({acao:'rotina_conferir',id:'p',pedido:c.pedido,ok:true,itens,desde:agora()-9*86400,faltam:[],cortados:0,thread:{ts:'1783000000.9',de:'Bia Nunes',eu:false,t:agora()-60}});
+      ok($('#rot-thread').textContent.includes('Bia Nunes abriu') && $('#rot-thread [data-thread="1783000000.9"]') && !$('[data-feito="i2"]').checked,'a thread que alguém já abriu');
+      clicar('[data-x="rotina-escrever"]'); c=pedidas().at(-1);
+      ok(c.action==='rotina_escrever' && c.fora.join()==='i2' && c.desde===dia(-9),'só o que ficou marcado vai para o Claude');
+      D.ocupado={}; window.__resultado({acao:'rotina_conferir',id:'p',pedido:UI.rotFeito.p.pedido='x1',ok:true,itens:[],desde:agora()-86400,faltam:[],cortados:0,thread:null});
+      ok($('#rot-feito').textContent.includes('Nada com o Claude Code'),'sem trabalho, diz que não achou');
+      window.__resultado({acao:'rotina_conferir',id:'p',pedido:UI.rotFeito.p.pedido='x2',ok:false,error:'disco'});
+      ok($('#rot-feito .warn').textContent.includes('disco'),'o erro aparece no lugar da espera');
+      // editor: o projeto pela lista ou pelo caminho, quanto ler e o título com as pessoas
+      const usuarios=ESC.usuarios; ESC.usuarios=[{id:'U7',nome:'Bia Nunes',apelido:'bia'}];
+      clicar('[data-x="rotina-editar"]');
+      ok($('#rot-na-thread').checked && $('#rot-titulo').value==='[Relatório - 2026-12-18] @Ana Prado' && $('.projeto-rotina small').textContent==='~/Projetos/nimbus-docs','abre com o título legível e a pasta');
+      clicar('[data-rot-acao="projeto"]'); ok(pedidas().at(-1).action==='rotina_pastas','procura as pastas do Claude Code');
+      window.__resultado({acao:'rotina_pastas',ok:true,pastas:[{pasta:'/home/lara/Projetos/nimbus-docs',t:2},{pasta:'/home/lara/Projetos/aurora',t:1}]});
+      ok($$('[data-rotpasta]').length===1 && $('[data-rotpasta]').textContent.includes('aurora'),'a que já está não aparece de novo');
+      clicar('[data-rotpasta]');
+      clicar('[data-rot-acao="projeto"]'); filtrar('#rot-pasta','~/guias'); $('#rot-pasta').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+      ok(ER.projetos.join()==='/home/lara/Projetos/nimbus-docs,/home/lara/Projetos/aurora,~/guias','a pasta também entra pelo caminho');
+      clicar('[data-rottira="1"]'); clicar('[data-rot="fundo"]');
+      $('#rot-titulo').value='[Relatório - 2026-12-18] @Ana Prado e @Bia Nunes'; clicar('#salvar-rotina'); c=pedidas().at(-1);
+      ok(c.projetos.length===2 && c.fundo===true && c.titulo==='[Relatório - 2026-12-18] <@U1|Ana Prado> e <@U7|Bia Nunes>' && c.tipo==='claude','salva com quem o título marca');
+      editorRotina.close(); await esperar(0);
+      // o modelo escolhido foi numa thread de título com data: a rotina faz igual
+      rotinaDaMensagem({m:{ts:'1783000000.2',thread_ts:'1783000000.1',text:'Nimbus: <@U7|Bia Nunes> aprovou'},ch:'D1'}); c=pedidas().at(-1);
+      ok(c.action==='rotina_modelo' && c.th==='1783000000.1' && c.ts==='1783000000.2' && ER.modelos[0].mencoes['Bia Nunes']==='U7','pergunta de que thread é o modelo');
+      window.__resultado({acao:'rotina_modelo',pedido:c.pedido,ok:true,titulo:'[Relatório - 2026-12-15] <@U1|Ana Prado>',texto:'*Nimbus*: <@U7|Bia Nunes> aprovou'});
+      ok(ER.modelos[0].texto==='*Nimbus*: @Bia Nunes aprovou' && $('#rot-na-thread').checked && !$('#rot-campo-titulo').hidden && $('#rot-titulo').value==='[Relatório - 2026-12-15] @Ana Prado','e já preenche o título');
+      editorRotina.close(); await esperar(0);
+      ESC.usuarios=usuarios; delete D.rotinas.p; delete COMP['r:p']; UI.rotFeito=null; $('#toast').classList.remove('on');
+    }
+    // texto pronto: também só por clique, e o que a pessoa digitou pede confirmação
+    selecionar('rotina:b');
+    ok(!$('#rot-notas') && !$('#resp-rotina').value,'o texto pronto não entra sozinho');
+    clicar('[data-x="rotina-escrever"]');
+    ok($('#resp-rotina').value==='Bom dia! Horas até meio-dia.','usa o texto pronto');
+    $('#resp-rotina').value='Mudei'; $('#resp-rotina').dispatchEvent(new Event('input',{bubbles:true}));
+    clicar('[data-x="rotina-escrever"]');
+    ok($('#resp-rotina').value==='Mudei' && $('[data-x="rotina-escrever"]').textContent.includes('Trocar'),'o que você digitou não some num clique');
+    selecionar('rotina:e');
+    ok(!$('#resp-rotina') && $('[data-x="rotina-feita"]').classList.contains('primary'),'só lembrar: sem caixa de texto');
+    clicar('[data-x="rotina-pular"]');
+    ok(pedidas().at(-1).como==='pulada' && pedidas().at(-1).data===dia(0),'pular vale para a vez');
+    // editor: destino, dias, modelos antigos e o arquivo que eles levavam
+    ESC.usuarios=[{id:'U9',nome:'Lara Souza',apelido:'lara'}];
+    selecionar('lista:rotinas'); clicar('[data-x="rotina-nova"]');
+    ok(editorRotina.open && $('[data-rot-acao="procurar"]').disabled,'sem destino não há onde procurar');
+    filtrar('#rot-busca','lara');
+    ok($$('.achado-rotina').length===1 && $('.achado-rotina').textContent.includes('Lara'),'acha pessoa sem conversa aberta');
+    clicar('.achado-rotina');
+    ok(ER.destino.uid==='U9' && !ER.destino.channel && $('#rot-busca').hidden,'escolhe a pessoa');
+    clicar('[data-rot="mes"]'); $('#rot-dia').value='31'; $('#rot-dia').dispatchEvent(new Event('change',{bubbles:true}));
+    ok($('#rot-dias').hidden && !$('#campo-rot-dia').hidden && !$('#rot-mes-curto').hidden,'todo mês pede o dia');
+    clicar('[data-rot-acao="procurar"]');
+    ped=pedidas().at(-1);
+    window.__resultado({acao:'rotina_antigas',pedido:'velho',ok:true,itens:[]});
+    ok(ped.action==='rotina_antigas' && ER.achadas==='lendo','resposta de outra busca não vale');
+    window.__resultado({acao:'rotina_antigas',pedido:ped.pedido,ok:true,itens:[{ts:'1783000000.1',texto:'Oi <@U1|Ana>!\n• horas &amp; notas',arquivos:['h.xlsx']},{ts:'1782000000.1',texto:'Outra',arquivos:[]}]});
+    ok($$('.opcao-modelo').length===2 && !$('#rot-arquivos').checked,'mostra as mensagens suas');
+    clicar('.opcao-modelo input');
+    ok($('#rot-arquivos').checked && !$('#rot-quais').hidden && ER.modelos[0].texto==='Oi @Ana!\n• horas & notas','o modelo com arquivo já marca a opção, e guarda as linhas');
+    $('#rot-nome').value='Relatório'; clicar('#salvar-rotina');
+    ped=pedidas().at(-1);
+    ok(ped.action==='rotina_salvar' && ped.repete.cada==='mes' && ped.repete.dia===31 && ped.modelos.length===1 && ped.arquivos && ped.hora==='09:00','salva o que foi escolhido');
+    window.__resultado({acao:'rotina_salvar',ok:false,error:'Confira a hora do lembrete.'});
+    ok(editorRotina.open && $('#erro-rotina').textContent.includes('hora') && !$('#salvar-rotina').disabled,'o erro fica no editor');
+    editorRotina.close(); await esperar(0);
+    rotinaDaMensagem({m:{ts:'1783000000.2',text:'Segue a planilha',arquivos:[{nome:'horas.xlsx'}]},ch:'D1'});
+    ok(ER.destino.uid==='U1' && ER.modelos[0].arquivos[0]==='horas.xlsx' && $('#rot-arquivos').checked,'criar a partir de uma mensagem já vem preenchido');
+    editorRotina.close(); await esperar(0);
+    filtrar('#q','rotina c');
+    ok($('#list .achado[data-sel="rotina:c"]'),'a busca da lateral acha a rotina');
+    clicar('#list .achado[data-sel="rotina:c"]');
+    ok(UI.sel==='rotina:c' && !UI.q,'e abre');
+    D.foco={chave:'rotina:b',t:UI.focoVisto+1}; render(D);
+    ok(UI.sel==='rotina:b','o aviso abre a rotina');
+    delete D.foco; $('#toast').classList.remove('on');
+    [D.rotinas,D.rascunhos,D.slack_ok,,D.ocupado]=antes; UI.rotNotas=null; UI.rotAdiantar=null; delete COMP['r:a']; delete COMP['r:b']; ESC.usuarios=[];
+    D.recentes=recAntes; selecionar(antes[3]); send=envioAntes;
+  }
+  // botão direito: as ações de cada coisa da lateral, sem abrir antes
+  {
+    const envioAntes=send; send=m=>(m.action==='placar'?placares:mensagens).push(m);
+    const antes=[D.seguidas,D.rascunhos,D.recentes,D.rotinas,D.favoritos,D.slack_ok,D.ocupado,UI.sel,D.adiados,D.agendadas];
+    const conv=(id,label,extra)=>({id,tipo:'canal',label,latest:origem.ts,...extra});
+    Object.assign(D,{slack_ok:true,ocupado:{},favoritos:[],adiados:{},agendadas:null,rotinas:{r1:{id:'r1',nome:'Resumo da semana',destino:{channel:'C1',uid:null,nome:'#aurora',tipo:'canal'},
+        repete:{cada:'dia'},hora:'09:00',tipo:'texto',texto:'Oi',modelos:[],vezes:{},vez:diaLocal(),proxima:diaLocal()}},
+      recentes:[conv('C1','#aurora'),conv('C2','#nimbus',{unread:true}),{id:'D1',tipo:'dm',user:'U1',label:'@Ana Prado',latest:origem.ts}],
+      rascunhos:{'c:C2':{texto:'Oi, pessoal',nome:'#nimbus',t:agora()-60,revisao:'1'},'t:C1:1783000000.1':{texto:'Vou ver',nome:'#aurora',t:agora()-90,revisao:'2'}},
+      seguidas:{C1:{name:'#aurora',channel:'C1',mensagens:[],analise:{titulo:'Portal da Aurora',tarefas:[{id:1,tipo:'minha',texto:'Conferir o portal'},{id:2,tipo:'minha',texto:'Mandar as horas'}]}},
+        'C2:1783000000.7':{name:'#nimbus',channel:'C2',thread_ts:'1783000000.7',titulo:'Deploy de sexta',mensagens:[],analise:null}}});
+    for(const k in COMP) delete COMP[k];
+    Object.assign(UI,{q:'',fechadas:{},todas:{}}); selecionar('lista:rotinas'); render(D);
+    const M=$('#menu');
+    const direito=(el,x=90,y=200,button=2)=>{ const e=new MouseEvent('contextmenu',{button,clientX:x,clientY:y,bubbles:true,cancelable:true}); el.dispatchEvent(e); return e; };
+    const itens=()=>$$('[data-mi]>span:first-of-type',M).map(x=>x.textContent);
+    const escolher=t=>{ const b=$$('[data-mi]',M).find(x=>x.textContent.includes(t)); if(!b) throw Error('menu sem '+t+': '+itens()); b.click(); };
+    ok(direito($('[data-seguida="C1"]')).defaultPrevented && M.classList.contains('on') && $('.t',M).textContent==='#aurora','a conversa acompanhada tem menu');
+    ok(itens().join()==='Abrir a conversa,Abrir no Slack,Ler agora com o Claude,Parar de acompanhar,Criar rotina,Fixar nos favoritos','com tudo o que dá para fazer com ela: '+itens());
+    ok(Math.abs(M.getBoundingClientRect().left-90)<2 && Math.abs(M.getBoundingClientRect().top-200)<2,'o menu abre onde o mouse está');
+    escolher('Parar de acompanhar');
+    ok(mensagens.at(-1).action==='parar' && mensagens.at(-1).channel==='C1' && $('#toast').textContent.includes('As 2 tarefas dela saíram'),'para de acompanhar e diz o que sai da lista');
+    $('#toast [data-ti="0"]').click();
+    ok(mensagens.at(-1).action==='voltar_a_acompanhar' && mensagens.at(-1).chave==='C1','dá para desfazer');
+    direito($('[data-seguida="C2:1783000000.7"]'));
+    ok(itens()[0]==='Abrir a thread' && !itens().includes('Fixar nos favoritos'),'a thread acompanhada abre a thread');
+    escolher('Abrir no Slack');
+    ok(mensagens.at(-1).action==='abrir_conversa' && mensagens.at(-1).thread_ts==='1783000000.7','e no Slack também');
+    const slack=id=>$$('#list .conv[data-abrir]:not([data-seguida])').find(x=>x.dataset.abrir===id);
+    direito(slack('C2'));
+    ok(itens().join()==='Continuar escrevendo,Abrir no Slack,Marcar como lida,Acompanhar com o Claude,Criar rotina,Fixar nos favoritos,Descartar o rascunho','conversa do Slack: '+itens());
+    escolher('Marcar como lida');
+    ok(mensagens.at(-1).action==='marcar_lida' && mensagens.at(-1).ts===origem.ts,'marca como lida sem abrir');
+    direito(slack('C2')); escolher('Acompanhar com o Claude');
+    ok(mensagens.at(-1).action==='seguir' && mensagens.at(-1).channel==='C2' && mensagens.at(-1).name==='#nimbus','começa a acompanhar');
+    direito(slack('D1')); escolher('Criar rotina');
+    ok(editorRotina.open && ER.destino.channel==='D1' && ER.destino.uid==='U1' && !ER.modelos.length,'a rotina já vem com a conversa');
+    ok(!direito($('#rot-nome')).defaultPrevented,'num campo de texto fica o menu do sistema');
+    editorRotina.close(); await esperar(0);
+    direito(slack('C2')); escolher('Fixar nos favoritos');
+    ok(mensagens.at(-1).action==='favorito' && D.favoritos.includes('C2'),'fixa nos favoritos');
+    // rascunhos: pela lateral e pela lista
+    const nav=$('.nav[data-sel="lista:rascunhos"]');
+    direito(nav);
+    ok(itens().join()==='#nimbus,Thread em #aurora,Descartar os 2 rascunhos','a lateral mostra cada rascunho: '+itens());
+    const nr=mensagens.filter(m=>m.action==='rascunho_chat').length;
+    escolher('Descartar os 2 rascunhos');
+    ok(M.classList.contains('on') && listaRascunhos().length===2 && itens().at(-1)==='Clique de novo para descartar','descartar pede confirmação');
+    escolher('Clique de novo');
+    const apagados=mensagens.filter(m=>m.action==='rascunho_chat').slice(nr);
+    ok(apagados.length===2 && apagados.every(m=>m.texto===''),'e apaga os dois');
+    for(const m of apagados) resultadoRascunho({key:chaveRasc(m.channel,m.thread_ts),revisao:m.revisao,ok:true});
+    ok(!listaRascunhos().length,'a lista esvazia');
+    fecharMenu(); direito($('.nav[data-sel="lista:rascunhos"]'));
+    ok(!M.classList.contains('on'),'sem rascunho não há menu vazio');
+    // rotinas, mensagem e teclado
+    direito($('.nav[data-sel="lista:rotinas"]'));
+    ok(itens().join()==='Resumo da semana,Nova rotina','as rotinas do dia e uma nova');
+    direito($('.linha-rotina[data-sel="rotina:r1"]')); escolher('Pausar');
+    ok(mensagens.at(-1).action==='rotina_pausar' && mensagens.at(-1).sim===true,'pausa sem abrir');
+    const foco=$('[data-seguida="C1"]'); foco.focus(); UI.teclado=true;
+    direito(foco,0,0,0);
+    ok(M.contains(document.activeElement) && M.getBoundingClientRect().top>=foco.getBoundingClientRect().top,'pela tecla de menu, abre junto do item e leva o foco');
+    fecharMenu();
+    ok(document.activeElement===foco,'e o foco volta');
+    abrirChat('C1',{foco:false});
+    CH.C1={...CH.C1,mensagens:[{ts:'1783000000.3',user:'U0',userName:'Lucas',text:'Segue o relatório',eu:true}],carregando:false,sobre:{}};
+    pintarMensagens('main');
+    ok(direito($('#msgs .msg[data-ts="1783000000.3"]')).defaultPrevented && itens().includes('Criar rotina com esta mensagem'),'a mensagem abre o menu do ⋯');
+    fecharMenu();
+    const s=getSelection(); s.selectAllChildren($('#msgs .msg[data-ts="1783000000.3"] .txt')||$('#msgs .msg[data-ts="1783000000.3"]'));
+    ok(!direito($('#msgs .msg[data-ts="1783000000.3"]')).defaultPrevented,'com um trecho selecionado fica o menu de copiar');
+    s.removeAllRanges(); $('#toast').classList.remove('on');
+
+    // o placar do Slack: a mesma conta da lateral, mandada só quando muda
+    selecionar('lista:agora');
+    const n0=placares.length, em=n=>{ const x=new Date(); x.setDate(x.getDate()+n); return diaLocal(x); }; renderSide();
+    ok(placares.length===n0,'sem mudança, nada vai para o Slack');
+    D.seguidas={...D.seguidas,C1:{...D.seguidas.C1,mensagens:[{ts:origem.ts,userName:'Ana Prado',text:'Qual a data?'}],
+      analise:{pendente_resposta:true,pergunta:'Ana Prado: qual a data?',tarefas:[{id:1,tipo:'minha',texto:'Conferir o portal',prazo:em(0)},
+        {id:2,tipo:'minha',texto:'Mandar as horas',prazo:em(-1)},{id:3,tipo:'minha',texto:'Sem data',prazo:null},{id:4,tipo:'minha',texto:'Semana que vem',prazo:em(7)}]}}};
+    render(D);
+    const pl=placares.at(-1).dados, fila=totaisFila(filaAgora()).minhas;
+    ok(pl.partes[0].tipo==='responder' && pl.partes[0].n===fila.filter(pedeResposta).length && pl.partes[0].txt===pl.partes[0].n+' para responder','conta quem espera resposta');
+    ok(pl.partes.map(p=>p.tipo+p.n).join()===`responder${pl.partes[0].n},atrasadas1,hoje1,rotinas1` && pl.partes.slice(1).map(p=>p.txt).join()==='1 atrasada,1 para hoje,1 rotina','um assunto por vez: '+JSON.stringify(pl.partes));
+    ok(pl.listas.slice(1).map(l=>l.itens[0].ok||'').join()==='Marcar como feita,Marcar como feita,','tarefa tem ✓; rotina, não');
+    ok(pl.listas.slice(1).map(l=>l.itens.map(i=>i.t).join('+')).join()==='Mandar as horas,Conferir o portal,Resumo da semana','cada item num assunto só: '+JSON.stringify(pl.listas));
+    ok(pl.listas[1].itens[0].tarde && pl.listas[1].itens[0].channel==='C1' && !pl.listas[3].itens[0].channel,'a rotina não tem conversa para abrir lá');
+    window.__ir(JSON.stringify({k:'rotina:r1'})); ok(UI.sel==='rotina:r1','o clique lá abre a rotina aqui');
+    window.__ir(JSON.stringify({k:pl.listas[1].itens[0].k})); ok(naFila(UI.sel) && UI.itemAgora===pl.listas[1].itens[0].k,'ou a tarefa');
+    window.__ir(JSON.stringify({k:pl.listas[3].ir})); ok(UI.sel==='lista:rotinas','Abrir no Fio, na lista das rotinas, leva a elas');
+    window.__ir('{}'); ok(!UI.sel,'ou Meu dia');
+    D.config={...D.config,mostrar_no_slack:false}; render(D);
+    ok(placares.at(-1).dados===null,'desligado nos Ajustes, some do Slack');
+    D.config={...D.config,mostrar_no_slack:true};
+    window.__contar(JSON.stringify({...D,seguidas:{},pendencias:{},rotinas:{},pessoais:{},cobrar:{}}));
+    ok(placares.at(-1).dados.partes.length===0 && placares.at(-1).dados.vazio==='Nada para hoje','na bandeja a conta continua, sem desenhar a janela');
+    delete CH.C1;
+    [D.seguidas,D.rascunhos,D.recentes,D.rotinas,D.favoritos,D.slack_ok,D.ocupado,,D.adiados,D.agendadas]=antes; selecionar(antes[7]); send=envioAntes;
   }
   ok(!erros.length,erros.join(', '));
   window.Date=Real;

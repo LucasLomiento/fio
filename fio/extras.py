@@ -2,6 +2,7 @@
 e "me lembre se ninguém responder". Misturado na Bridge (usa self._call, self.store, self.emit…)."""
 from __future__ import annotations
 
+import datetime as dt
 import json
 import threading
 import time
@@ -9,6 +10,7 @@ import uuid
 from typing import Optional
 
 from .chat import chave_chat, talvez_enviou
+from .idioma import T, dia_mes
 
 
 # a mensagem (ou a conversa) não existe mais para você: o lembrete não tem como valer
@@ -22,7 +24,7 @@ class ExtrasMixin:
         if not q:
             return
         if not self._slack():
-            self.emit("__busca", {"q": q, "ok": False, "error": "o Slack não está conectado"})
+            self.emit("__busca", {"q": q, "ok": False, "error": T("o Slack não está conectado")})
             return
         try:
             r = self._call(f"window.__FIO.buscar({json.dumps(q)}, {int(pagina or 1)})", timeout=45) or {}
@@ -36,11 +38,11 @@ class ExtrasMixin:
     def agendar(self, ch: str, th: Optional[str], texto: str, quando: float, revisao=None, exibicao=None) -> dict:
         texto = (texto or "").strip()
         if not texto:
-            return {"ok": False, "error": "nada para mandar"}
+            return {"ok": False, "error": T("nada para mandar")}
         if quando < time.time() + 60:
-            return {"ok": False, "error": "escolha um horário daqui a pelo menos 1 minuto"}
+            return {"ok": False, "error": T("escolha um horário daqui a pelo menos 1 minuto")}
         if not self._slack():
-            return {"ok": False, "error": "o Slack não está conectado"}
+            return {"ok": False, "error": T("o Slack não está conectado")}
         try:
             r = self._call(f"window.__FIO.agendar({json.dumps(ch)}, {json.dumps(texto)}, {float(quando)}, "
                            f"{json.dumps(th)})", timeout=30) or {}
@@ -53,23 +55,24 @@ class ExtrasMixin:
                     t.daemon = True
                     t.start()
                 return {"ok": False, "incerto": True,
-                        "error": "O Slack demorou para responder. Em um minuto, confira as mensagens agendadas "
-                                 "antes de agendar de novo."}
+                        "error": T("O Slack demorou para responder. Em um minuto, confira as mensagens agendadas "
+                                 "antes de agendar de novo.")}
             r = {"ok": False, "error": str(e)[:160]}
         if r.get("ok"):
             if revisao is not None:
                 try:
                     self.store.set_rascunho_item(chave_chat(ch, th), None, se_revisao=revisao)
                 except OSError:
-                    r["aviso_local"] = "Mensagem agendada. Não consegui limpar o rascunho deste computador."
-            self.store.evento("Mensagem agendada para " + time.strftime("%d/%m %H:%M", time.localtime(quando)))
+                    r["aviso_local"] = T("Mensagem agendada. Não consegui limpar o rascunho deste computador.")
+            d = dt.datetime.fromtimestamp(quando)
+            self.store.evento(T("Mensagem agendada para {quando}", quando=f"{dia_mes(d)} {d:%H:%M}"))
             if r.get("id"):
                 item = {"id": r["id"], "channel": ch, "thread_ts": th, "text": exibicao or texto,
                         "post_at": r.get("post_at") or quando}
                 try:
                     self.store.confirmar_agendamento(r["id"], item)
                 except OSError:
-                    r["aviso_local"] = "Mensagem agendada. Não consegui gravar a alteração no computador."
+                    r["aviso_local"] = T("Mensagem agendada. Não consegui gravar a alteração no computador.")
                 self.on_change()
             else:
                 self.agendadas()
@@ -99,7 +102,7 @@ class ExtrasMixin:
             try:
                 self.store.confirmar_agendamento(mid)
             except OSError:
-                r["aviso_local"] = "Envio cancelado. Não consegui gravar a alteração no computador."
+                r["aviso_local"] = T("Envio cancelado. Não consegui gravar a alteração no computador.")
             self.on_change()
         return r
 
@@ -133,7 +136,7 @@ class ExtrasMixin:
             except Exception:
                 return False, "sem Slack"
             if not r.get("ok"):
-                return False, r.get("error") or "falha de leitura"
+                return False, r.get("error") or T("falha de leitura")
             if any(m.get("user") and m["user"] != me and not m.get("bot") and float(m["ts"]) > float(ts)
                    for m in r.get("messages") or []):
                 return True, None
@@ -154,7 +157,7 @@ class ExtrasMixin:
             if resposta or erro in _SUMIU:
                 if self.store.gravar_cobranca(key, None, x):
                     mudou = True
-                    evento = "Responderam" if resposta else "Lembrete cancelado porque a mensagem não está disponível"
+                    evento = T("Responderam") if resposta else T("Lembrete cancelado porque a mensagem não está disponível")
                     self.store.evento(evento + " · " + (x.get("texto") or "")[:60])
                 continue
             falhas = int(x.get("falhas") or 0) + 1
@@ -164,7 +167,7 @@ class ExtrasMixin:
             if not self.store.gravar_cobranca(key, dict(x, avisado=agora, inconclusivo=bool(erro)), x):
                 continue
             mudou = True
-            titulo = "Confira se responderam" if erro else "Ninguém respondeu ainda"
+            titulo = T("Confira se responderam") if erro else T("Ninguém respondeu ainda")
             self._notificar(titulo, (x.get("texto") or "")[:100] + (f" · {x['onde']}" if x.get("onde") else ""),
                             "cobrar", abrir=f"{x['channel']}:{x['thread_ts']}" if x.get("thread_ts") else x["channel"])
             self.store.evento(titulo + " · " + (x.get("texto") or "")[:60])

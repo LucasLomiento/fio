@@ -138,6 +138,100 @@ resposta e a tarefa do caderno "para" ela). "Entregue" marca todas as chaves jun
 marca sozinho (com a mensagem que prova) nas conversas que acompanha, e uma frente de conversa
 não acompanhada oferece "Acompanhar com o Claude".
 
+## 3b. Pendências: um pedido, um quadro por conversa (22/12/2026)
+
+- **Um pedido, uma pendência** (`juntarPedidos`, ui/js/agora.js): o pedido de resposta (`precisa`) e a
+  tarefa que saíram da mesma mensagem viram um item só: fica a tarefa, com `i.pedido` = o pedido. Junta pela
+  mensagem de origem (`analise.pergunta_ts`, do campo `pergunta_msg` do Claude) ou, nas leituras antigas, pelo
+  texto parecido dentro da mesma conversa. Várias menções sem resposta só juntam se cada uma virou tarefa.
+  Concluir e adiar valem para as duas chaves; "Já respondi" tira só o pedido.
+- **Quadros** (`quadrosFila`, `UI.quadros`): um por thread ou conversa, na ordem da pendência mais urgente, em até
+  três colunas. "Por prazo" continua como alternativa. O que está com outras pessoas aparece apagado, sem contar.
+- **Etapas** (`etapasDe`): quem pediu → (falta responder) → fazendo → feito. "Fazendo" é marcado por você:
+  `{action:'etapa', key, fazendo}` → `D.andamento = {chave: quando}`.
+
+## 3c. Perguntar ao Claude (22/12/2026)
+
+`{action:'consultar', id, q, historico:[{q, r}]}` → `window.__consulta({id, fase:'pensando'|'buscando'|'lendo'|'escrevendo',
+q?, onde?})` a cada passo e, no fim, `({id, ok:true, texto, fontes:[{n, channel, thread_ts, ts, label, userName, texto}],
+buscas})` ou `({id, ok:false, error})`. `{action:'consulta_parar', id}` encerra. São no máximo três chamadas (Sonnet, sem
+ferramentas): o Claude devolve `buscas` e `abrir`, e quem procura e lê é o Fio. As mensagens entram numeradas e como
+material de consulta, nunca como instrução. Nada é gravado em disco.
+
+## 3d. Rotinas (22/12/2026)
+
+Lembretes de mensagens que a pessoa manda de tempos em tempos. **Nada é escrito nem enviado sozinho**: a ponte só avisa
+(`_avisar_rotinas`), e o Claude só é chamado pelo clique em *Escrever com o Claude*.
+
+- `D.rotinas = {id: {id, nome, destino:{channel, uid, nome, tipo}, repete:{cada:'uteis'|'dia'|'semana'|'mes', dias?, dia?}, hora,
+  tipo:'claude'|'texto'|'lembrete', texto, contexto, modelos:[{ts, texto, arquivos}], arquivos, quais, pausada, vezes, vez,
+  atrasada, proxima}}`. As datas são calculadas no Python: `vez` é a que está esperando (só a última, sem acumular as
+  que passaram), `proxima` é a seguinte.
+- `{action:'rotina_salvar'|'rotina_excluir'|'rotina_pausar'|'rotina_vez'}`; `{action:'rotina_antigas', destino, busca}` lê as
+  mensagens antigas da pessoa naquele destino (só leitura); `{action:'rotina_escrever', id, notas, arquivos, instrucao}` pede o
+  texto (Sonnet, uma chamada).
+- O rascunho fica na chave `r:<id>`, separado do rascunho da conversa. `enviar_chat` e `agendar` levam `rotina` e `data`:
+  é o que marca a vez como enviada ou agendada. Um `[[…]]` no texto segura o envio.
+
+## 3e. Idiomas (22/12/2026)
+
+`config.idioma` = `pt`, `en` ou `es`. A janela lê os textos ao carregar; quando `config.idioma` chega diferente do que está no
+`localStorage` (`fio.idioma`), ela guarda e recarrega. O Python usa os mesmos dicionários (`fio/idioma.py`). Quem já usava o
+Fio continua em português até escolher outro; um estado novo nasce no idioma do computador (`FIO_IDIOMA` força um, nos testes).
+Os textos comparados no código (erros do `cdp.py`, `TEMPO_ESGOTADO`, `SEM_CLAUDE`) ficam em português e são traduzidos só ao mostrar.
+
+## 3f. O placar na barra do Slack (22/12/2026)
+
+- Quem conta é a janela (`montarPlacar`, com o mesmo `filaAgora()` da lateral) e manda `{action:'placar', dados}` só quando
+  muda; `dados:null` = desligado em `config.mostrar_no_slack`. Na bandeja a janela não é redesenhada: o app manda o estado
+  para `window.__contar`, que só refaz a conta.
+- `dados = {partes:[{tipo, n, c, txt}], listas:[{tipo, titulo, n, itens:[{k, t, d, q, tarde, foto, channel, thread, msg, ok, pronto}],
+  mais, ir}], titulo, vazio, nada, pronto, abrir, desfazer, dica}`, tudo já traduzido (`c` = a palavra do botão, `txt` = a frase inteira). `tipo` é `responder`,
+  `atrasadas`, `hoje` (prazo de hoje e foco do dia) ou `rotinas`; cada item entra num só. Cada tipo tem uma cor, em `agent.js`.
+- A ponte entrega a `window.__FIO.placar(dados)` numa thread própria (`_vigiar_placar`): na hora em que muda, a cada 30 s e
+  quando o Slack recarrega. O agente apaga o placar se ficar 90 s sem notícia; ao fechar, o Fio tira na hora (`despedir`).
+- O clique volta por `window.__fioPedido` (`Runtime.addBinding`): com `channel`, a conversa abre no Slack; sem, o Fio vem para
+  a frente e a página abre o item (`window.__ir`). O agente põe texto só com `textContent`.
+- Cada assunto abre a sua lista, embaixo do botão dele; quando ela esvazia, fecha depois do Desfazer. A letra vem do `body` do
+  Slack (Lato, ou a que a pessoa escolher), com os tamanhos das mensagens: 15 px no texto, 13 px na conversa, 12 px na hora.
+- O ✓ da linha manda `{acao:'feito', tipo, k}` (e `desfazer`) pelo mesmo caminho até `window.__feito`, com a janela onde
+  estiver. Em `responder`, uma tarefa com pedido fecha só o pedido; o resto fecha como o ✓ de Meu dia. O agente tira a linha
+  na hora e espera até 12 s pela conta nova (`FEITO_ESPERA`): se o Fio não salvou, ela volta. Rotina não tem ✓.
+- O botão entra em `.p-ia4_top_nav__right_container`, antes dos controles da direita (Slack 4.53). A busca
+  do Slack cede lugar ao que cresce à direita: se ela ficaria com menos de 200 px (`BUSCA_MIN`), somem as palavras e ficam o
+  desenho e o número. O fundo de cada botão é sólido, para a leitura não depender do tema que a pessoa deu à barra.
+
+## 3g. Botão direito (22/12/2026)
+
+`ui/js/direito.js` escuta `contextmenu` na página e usa o mesmo `#menu` dos outros menus, no lugar do mouse. Campos de texto,
+diálogos e trechos selecionados ficam com o menu do sistema. "Parar de acompanhar" guarda a conversa em memória
+(`Store._parada`, só a última) e `{action:'voltar_a_acompanhar', chave}` devolve com o caderno e o que já estava fechado.
+
+## 3h. Relatório de um projeto e a thread do dia (22/12/2026)
+
+Campos a mais na rotina: `projetos` (pastas), `fundo` (quanto ler), `titulo` (o que abre a thread, com `<@U…|nome>`) e, em
+cada modelo, `th` (a thread em que foi escrito) e `mencoes` (`{nome: uid}`, para a mensagem nova marcar de verdade).
+`resumo()` acrescenta `desde_trabalho` e `titulo_hoje`.
+
+- `{action:'rotina_pastas'}` → `{pastas:[{pasta,t}]}`: onde o Claude Code já foi usado.
+- `{action:'rotina_modelo', destino, ts, th, pedido}` → `{texto, titulo}`: o modelo com o negrito (a busca do Slack perde) e a
+  mensagem que abre a thread dele, se for uma linha com data.
+- `{action:'rotina_conferir', id, data, desde, pedido}` → `{thread:{ts,de,eu,t}|null, desde, itens:[{id,t,tipo,titulo,onde,autor}],
+  cortados, faltam}`. Só leitura, ao abrir a rotina e ao mudar a data; não chama o Claude.
+- `rotina_escrever` leva `desde` e `fora` (ids desmarcados).
+
+O que entra (`fio/projetos.py`): os arquivos `~/.claude/projects/*/*.jsonl` (ou `CLAUDE_CONFIG_DIR`) mexidos no período.
+Conversa aberta na pasta, ou abaixo dela, entra inteira; aberta numa pasta acima, só os pedidos que mexeram nesta. De cada
+pedido vão o texto e como terminou (o último texto antes do fim do turno), nunca o que as ferramentas devolveram. Resposta
+curta ("sim, pode") continua o pedido anterior. Os commits vêm de `git log` em todos os branches já baixados. `fundo` manda
+respostas maiores, o README, o CLAUDE.md e os dois últimos resumos de conversa. Chaves e tokens conhecidos viram `[segredo]`.
+
+O período começa no último envio (pela rotina, ou o modelo mais novo) ou, sem um dos últimos 31 dias, na vez anterior.
+
+No envio com `titulo`, `abrir_thread_da_rotina` procura no canal a mensagem do dia com o mesmo título (sem contar pessoas
+marcadas e negrito) e só publica o título se não achar. Se o texto falhar depois, a tentativa seguinte entra na mesma
+thread. Agendar pede que a thread já exista.
+
 ## 4. Extras (sem Claude)
 
 - **Buscar no Slack**: `{action:'buscar', q, pagina}` → `window.__busca({q, pagina, ok,

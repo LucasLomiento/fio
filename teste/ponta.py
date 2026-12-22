@@ -35,7 +35,7 @@ os.environ.update({
     # lembrete e app do Slack de mentira (teste/bin-falso): "Lembrar" e "Abrir no Slack" só ficam no BIN_LOG
     "PATH": os.pathsep.join([os.path.join(AQUI, "teste", "bin-falso"), os.path.join(AQUI, "teste", "claude-falso"),
                              os.environ["PATH"]]),
-    "FIO_SEM_AVISO": "1", "FIO_AGENDA_FALSA": "1", "FIO_SLACK_PORT": str(PORT), "XDG_DATA_HOME": os.path.join(DIR, "data"),
+    "FIO_IDIOMA": "pt", "FIO_SEM_AVISO": "1", "FIO_AGENDA_FALSA": "1", "FIO_SLACK_PORT": str(PORT), "XDG_DATA_HOME": os.path.join(DIR, "data"),
     "FIO_RITMO_ESCALA": str(ESCALA), "FAKE_CLAUDE_LOG": LOG, "FIO_CADENCIA": "2",
     "FAKE_BIN_LOG": BIN_LOG, "FIO_SLACK_BIN": os.path.join(AQUI, "teste", "bin-falso", "slack"),
     "FIO_SLACK_PERFIL": os.path.join(DIR, "slack-perfil"), "XDG_STATE_HOME": os.path.join(DIR, "state"),
@@ -399,6 +399,153 @@ def rodar() -> int:
         abriu = [x["args"] for x in bin_falso() if x["cmd"] == "slack"]
         ok("abrir no Slack: vai para o Slack de mentira, com o link da conversa",
            any(a and a[-1].startswith("slack://channel?") and "id=C0GERAL" in a[-1] for a in abriu), str(abriu))
+
+    # 13) pergunta sobre o Slack inteiro: o Claude pede a busca, o Fio procura e lê a thread, e a resposta traz a fonte
+    avisos, emit = [], b.emit
+    b.emit = lambda nome, dados: avisos.append(dados) if nome == "__consulta" else None
+    try:
+        antes, mandadas = len(chamadas()), len(enviadas())
+        b.consultar("p1", "Quem cuida do onboarding?", [])
+    finally:
+        b.emit = emit
+    fim, novas = avisos[-1] if avisos else {}, chamadas()[antes:]
+    ok("pergunta: procura no Slack e responde com a fonte", bool(fim.get("ok")) and "[1]" in fim.get("texto", "")
+       and "onboarding" in (fim.get("fontes") or [{}])[0].get("texto", "").lower() and fim["fontes"][0].get("channel"), str(fim)[:300])
+    ok("pergunta: diz o que está fazendo", [a.get("fase") for a in avisos if a.get("fase") in ("buscando", "lendo")][:1] == ["buscando"]
+       and "lendo" in [a.get("fase") for a in avisos], str(avisos)[:300])
+    ok("pergunta: três chamadas no máximo, com o Sonnet, e nada mandado no Slack",
+       1 < len([c for c in novas if c["tipo"] == "consulta"]) <= 3 and all(c["modelo"] == "sonnet" for c in novas if c["tipo"] == "consulta")
+       and len(enviadas()) == mandadas, str(novas))
+
+    # 14) rotina: cria, acha as mensagens antigas, escreve só quando pedido e, no envio, marca a vez
+    from fio.nucleo import Nucleo as _N
+    n = _N.__new__(_N)
+    n.store, n.bridge, saidas = store, b, []
+    n._push, n._resultado, n._na_ui = (lambda *a: None), saidas.append, (lambda fn, *a: fn(*a))
+    hoje, antes, mandadas = dt.date.today().isoformat(), len(chamadas()), len(enviadas())
+    n._mensagem(json.dumps({"action": "rotina_salvar", "nome": "Resumo da semana", "hora": "00:00", "tipo": "claude", "repete": {"cada": "dia"},
+                            "destino": {"channel": "C0GERAL", "nome": "#geral", "tipo": "canal"}, "contexto": "Resumo para o time"}))
+    rid = saidas[-1].get("id")
+    r = b.rotina_antigas({"channel": "C0GERAL"})
+    ok("rotina: acha as mensagens antigas da pessoa na conversa", bool(r.get("ok")) and bool(r.get("itens"))
+       and all(x.get("texto") or x.get("arquivos") for x in r["itens"]), str(r)[:300])
+    b._avisar_rotinas()
+    ok("rotina: no dia, só avisa", store.snapshot()["rotinas"][rid]["vez"] == hoje and len(chamadas()) == antes
+       and len(enviadas()) == mandadas and "r:" + rid not in store.data["rascunhos"])
+    b.rotina_escrever(rid, "Fechamos a API", ["horas.xlsx"])
+    ras = store.data["rascunhos"].get("r:" + rid) or {}
+    ok("rotina: o Claude escreve quando pedem, e o texto espera a revisão", bool(ras.get("texto")) and ras.get("do_claude")
+       and len(chamadas()) == antes + 1 and chamadas()[-1]["modelo"] == "sonnet" and len(enviadas()) == mandadas, str(ras)[:200])
+    n._mensagem(json.dumps({"action": "enviar_chat", "pedido": "r1", "channel": "C0GERAL", "texto": "Resumo de hoje", "exibicao": "Resumo de hoje",
+                            "arquivos": [], "revisao": ras.get("revisao"), "rotina": rid, "data": hoje}))
+    fim = time.time() + 20
+    while time.time() < fim and not any(x.get("acao") == "enviar_chat" for x in saidas):
+        time.sleep(0.2)
+    v = store.data["rotinas"][rid]["vezes"].get(hoje) or {}
+    ok("rotina: enviada pela tela, marca a vez e tira o rascunho", v.get("como") == "enviada" and bool(v.get("ts"))
+       and len(enviadas()) == mandadas + 1 and "r:" + rid not in store.data["rascunhos"], str(v))
+
+    # relatório numa thread com título: abre a thread uma vez, e o texto seguinte entra nela
+    n._mensagem(json.dumps({"action": "rotina_salvar", "nome": "Relatório", "hora": "00:00", "tipo": "claude", "repete": {"cada": "dia"},
+                            "destino": {"channel": "C0GERAL", "nome": "#geral", "tipo": "canal"}, "titulo": "[Relatório - 2026-12-18] <@U0ANA01|Ana Prado>"}))
+    rid = saidas[-1].get("id")
+    ok("relatório: antes de alguém abrir, não há thread", b.rotina_conferir(rid).get("thread") is None and len(enviadas()) == mandadas + 1)
+    for i in (1, 2):
+        n._mensagem(json.dumps({"action": "enviar_chat", "pedido": f"t{i}", "channel": "C0GERAL", "texto": f"parte {i}", "exibicao": f"parte {i}",
+                                "arquivos": [], "revisao": "", "rotina": rid, "data": hoje}))
+        fim = time.time() + 20
+        while time.time() < fim and not any(x.get("pedido") == f"t{i}" for x in saidas):
+            time.sleep(0.2)
+        b._threads_rotina = {}      # a segunda acha a thread lendo o canal, como depois de reabrir o Fio
+    novas = enviadas()[mandadas + 1:]
+    ok("relatório: o título abre a thread uma vez e os textos entram nela", len(novas) == 3 and novas[0]["text"] == f"[Relatório - {hoje}] <@U0ANA01>"
+       and not novas[0]["thread_ts"] and novas[1]["thread_ts"] and novas[1]["thread_ts"] == novas[2]["thread_ts"]
+       and [x["text"] for x in novas[1:]] == ["parte 1", "parte 2"], str(novas))
+    ok("relatório: a tela mostra a thread de hoje", (b.rotina_conferir(rid).get("thread") or {}).get("ts") == novas[1]["thread_ts"])
+    feita = store.data["rotinas"][rid]["vezes"][hoje]
+    t = b.rotina_modelo({"channel": "C0GERAL"}, feita["ts"], feita["th"])
+    ok("relatório: reconhece o título de um modelo escrito na thread", t.get("titulo", "").startswith(f"[Relatório - {hoje}] <@U0ANA01|")
+       and t.get("texto") == "parte 2", str(t))
+
+    # 15) o placar na barra do Slack: aparece, abre a lista, o clique chega ao Fio, volta depois de recarregar e some no fim
+    def espera(js, seg=10):
+        fim = time.time() + seg
+        while time.time() < fim:
+            try:
+                if b._call(js):
+                    return True
+            except Exception:
+                pass
+            time.sleep(0.2)
+        return False
+    pedidos, vigia = [], __import__("threading").Thread(target=b._vigiar_placar, daemon=True)
+    b.pedido_do_slack = lambda p: (pedidos.append(p), n._pedido_do_slack(p))
+    vigia.start()
+    linha = {"k": "aw:C0GERAL", "t": "Consegue revisar o <b>texto</b>?", "d": "Ana Prado · #geral", "q": "há 2 h", "channel": "C0GERAL", "msg": "1783000000.000100",
+             "ok": "Não preciso responder", "pronto": "Saiu da lista"}
+    hoje = {"k": "tar:C0GERAL:t1", "t": "Mandar as horas", "d": "#geral", "q": "hoje", "ok": "Marcar como feita", "pronto": "Tarefa concluída"}
+    dados = {"partes": [{"tipo": "responder", "n": 1, "c": "responder", "txt": "1 para responder"}, {"tipo": "hoje", "n": 1, "c": "hoje", "txt": "1 para hoje"}],
+             "listas": [{"tipo": "responder", "titulo": "Para responder", "n": 1, "itens": [linha], "mais": ""},
+                        {"tipo": "hoje", "titulo": "Para hoje", "n": 1, "itens": [hoje], "mais": ""}],
+             "titulo": "O que espera você", "vazio": "Nada para hoje", "nada": "Nada vence hoje.", "pronto": "Tudo certo por aqui.", "abrir": "Abrir no Fio", "desfazer": "Desfazer", "dica": "Fio"}
+    n._mensagem(json.dumps({"action": "placar", "dados": dados}))
+    ok("placar: aparece na barra do Slack", espera("document.querySelector('.p-ia4_top_nav__right_container .fio-placar .fio-parte[data-tipo=responder]')?.getAttribute('aria-label') === '1 para responder'"))
+    ok("placar: cada assunto tem a sua cor", b._call("new Set([...document.querySelectorAll('.fio-placar .fio-n')].map(e => getComputedStyle(e).color)).size") == 2)
+    ok("placar: sem lugar, ficam o desenho e o número, com o nome para quem usa leitor de tela",
+       b._call("(() => { const m = document.querySelector('.p-ia4_top_nav__middle_container'); m.style.flex = '0 0 120px'; window.dispatchEvent(new Event('resize'));"
+               " const t = document.querySelector('.fio-placar .fio-txt'), curto = !t.offsetWidth; m.style.flex = ''; window.dispatchEvent(new Event('resize'));"
+               " return curto; })()"))
+    b._call("document.querySelector('.fio-placar').remove(); document.body.appendChild(document.createElement('i')); 1")
+    ok("placar: volta se o Slack redesenha a barra", espera("document.body.appendChild(document.createElement('i')) && !!document.querySelector('.fio-placar')"))
+    b._call("document.querySelector('.fio-parte').click(); 1")
+    ok("placar: a lista mostra o texto da mensagem sem virar HTML",
+       b._call("document.querySelector('#fio-lista .fio-t').textContent") == linha["t"])
+    veio = b._call("(() => { const p = t => document.querySelector(`.fio-parte[data-tipo=${t}]`), l = () => document.getElementById('fio-lista');"
+               " const ve = () => [l().dataset.tipo, l().querySelectorAll('.fio-item').length, l().getAttribute('aria-label')].join('/'), so = t => p(t).getAttribute('aria-expanded');"
+               " p('hoje').click(); const x = ve(), perto = Math.abs(l().getBoundingClientRect().left - p('hoje').getBoundingClientRect().left) < 2 || Math.abs(document.documentElement.clientWidth - 8 - l().getBoundingClientRect().right) < 2;"
+               " p('responder').click(); const y = ve(), um = document.querySelectorAll('#fio-lista').length; p('responder').click(); const z = !l();"
+               " p('responder').click(); return [x, perto, y, um, z, so('responder'), so('hoje')].join(); })()")
+    ok("placar: cada assunto abre só a lista dele, embaixo do botão, e o mesmo fecha",
+       veio == "hoje/1/Para hoje,true,responder/1/Para responder,1,true,true,false", str(veio))
+    ok("placar: a lista tem a cor do assunto dela",
+       b._call("(() => { const p = t => document.querySelector(`.fio-parte[data-tipo=${t}]`), c = s => getComputedStyle(document.querySelector(s)).color, t = c('#fio-lista .fio-t'), x = c('#fio-lista .fio-tit');"
+               " p('hoje').click(); const y = c('#fio-lista .fio-tit'); p('responder').click(); return x !== y && x !== t && y !== t; })()"))
+    ok("placar: a letra é a do Slack, no tamanho das mensagens",
+       b._call("(() => { document.body.style.fontFamily = 'Georgia'; const f = s => getComputedStyle(document.querySelector(s)); const r = [f('#fio-lista .fio-t').fontFamily, f('#fio-lista .fio-t').fontSize,"
+               " f('.fio-parte').fontFamily].join(); document.body.style.fontFamily = ''; return r; })()") == "Georgia,15px,Georgia")
+    marcas, n_js = [], n._js
+    n._js = lambda nome, d: marcas.append((nome, d))
+    estado = "[...document.querySelectorAll('.fio-parte')].map(p => p.dataset.tipo).join() + '|' + document.querySelectorAll('#fio-lista .fio-item').length + '|' + (document.querySelector('.fio-feito span')?.textContent || '')"
+    b._call("document.querySelector('#fio-lista .fio-ok').click(); document.querySelector('#fio-lista .fio-ok')?.click(); 1")
+    ok("placar: o ✓ tira a linha na hora, com a lista aberta, e o clique duplo tira uma só", b._call(estado) == "hoje|0|Saiu da lista", b._call(estado))
+    b._call(f"window.__FIO.placar({json.dumps(dados)}); 1")
+    ok("placar: uma conta antiga não traz a linha de volta", b._call(estado) == "hoje|0|Saiu da lista", b._call(estado))
+    b._call("document.querySelector('.fio-volta').click(); 1")
+    ok("placar: desfazer devolve a linha", b._call(estado) == "responder,hoje|1|", b._call(estado))
+    b._call("document.querySelector('.fio-parte[data-tipo=hoje]').click(); document.querySelector('.fio-parte[data-tipo=responder]').click(); 1")
+    fim = time.time() + 5
+    while time.time() < fim and len(marcas) < 2:
+        time.sleep(0.1)
+    ok("placar: o ✓ e o desfazer chegam ao Fio sem abrir a janela nem a conversa",
+       marcas == [("__feito", {"tipo": "responder", "k": "aw:C0GERAL", "volta": v}) for v in (False, True)], str(marcas))
+    n._js = n_js
+    b._call("document.querySelector('#fio-lista .fio-item').click(); 1")
+    fim = time.time() + 10
+    while time.time() < fim and not any("id=C0GERAL&message=1783000000.000100" in " ".join(x["args"]) for x in bin_falso() if x["cmd"] == "slack"):
+        time.sleep(0.2)
+    ok("placar: o clique abre a conversa no Slack", bool(pedidos) and any("id=C0GERAL&message=1783000000.000100" in " ".join(x["args"])
+       for x in bin_falso() if x["cmd"] == "slack") and b._call("!document.getElementById('fio-lista')"), str(pedidos))
+    b.cdp.call("Page.reload")
+    voltou = espera("window.__FIO && !!document.querySelector('.fio-placar') && typeof window.__fioPedido === 'function'")
+    ok("placar: volta sozinho depois que o Slack recarrega", voltou)
+    abertos, n._apresentar, n._js = [], (lambda: abertos.append("janela")), (lambda nome, d: abertos.append((nome, d)))
+    b._call("document.querySelector('.fio-parte').click(); document.querySelector('.fio-abrir').click(); 1")
+    fim = time.time() + 5
+    while time.time() < fim and len(abertos) < 2:
+        time.sleep(0.1)
+    ok("placar: Abrir no Fio traz a janela", abertos == ["janela", ("__ir", {"k": ""})], str(abertos))
+    b.despedir()
+    ok("placar: some quando o Fio fecha", b._call("!document.querySelector('.fio-placar') && !document.getElementById('fio-lista')"))
 
     print(f"\n{len(falhas)} falha(s)" if falhas else "\ntudo certo")
     return 1 if falhas else 0

@@ -710,8 +710,24 @@ def pagina():
 [data-qa=message_container]{padding:8px 16px;position:relative;min-height:36px}
 .c-message_kit__gutter__right{display:inline}
 .c-message__sender_button{font-weight:700;color:#e8e8e8}
-.c-message_kit__text{display:block}</style></head>
-<body>
+.c-message_kit__text{display:block}
+/* a barra do topo com os mesmos nomes e espaços do Slack 4.53 */
+.p-ia4_top_nav{display:flex;align-items:center;height:40px;padding-right:4px;position:sticky;top:0;background:#0e0e0e;z-index:2}
+.p-ia4_top_nav__native_ui_spacer{width:76px}
+.p-ia4_top_nav__container_wrapper{display:flex;align-items:center;flex:1 1 auto}
+.p-ia4_top_nav__left_container{flex:0 0 280px}
+.p-ia4_top_nav__middle_container{flex:2 1 0;min-width:64px;max-width:1000px}
+.p-ia4_top_nav__right_container{display:flex;align-items:center;justify-content:flex-end;flex:1 0 auto;margin-right:4px}
+.p-ia4_top_nav__right_container--start{margin:0 auto 0 8px;width:36px}
+.p-ia4_top_nav button{background:none;border:0;color:#f8f8f8;font:13px system-ui;height:28px}
+.p-ia4_top_nav__middle_container button{width:100%;background:rgba(246,246,246,.25);border-radius:4px;text-align:left}
+#controles{display:flex;gap:4px;margin-right:4px}</style></head>
+<body class="sk-client-theme--dark">
+<div class="p-ia4_top_nav" data-qa="top-nav"><div class="p-ia4_top_nav__native_ui_spacer"></div>
+ <div class="p-ia4_top_nav__container_wrapper"><div class="p-ia4_top_nav__left_container"></div>
+  <div class="p-ia4_top_nav__middle_container"><button data-qa="top_nav_search">Pesquisar em Estúdio Norte</button></div>
+  <div class="p-ia4_top_nav__right_container"><div class="p-ia4_top_nav__right_container--start"><button data-qa="slackbot-ai-button">◆</button></div>
+   <div id="controles"><button>Agentes ▾</button><button>?</button></div></div></div></div>
 <div class="p-client_container">
  <div class="p-workspace__primary_view_body" data-qa="slack_kit_list">
 """ + "".join(

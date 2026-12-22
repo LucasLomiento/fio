@@ -23,7 +23,7 @@ def testar():
         for caso in ("bandeja", "desligada", "sem_painel", "recusada"):
             with tempfile.TemporaryDirectory(prefix="fio-bandeja-") as tmp:
                 env = dict(os.environ, GDK_BACKEND="x11", FIO_JANELA=motor, FIO_SEM_PONTE="1",
-                           FIO_SEM_BANDEJA="0", FIO_SEM_AVISO="1", FIO_AGENDA_FALSA="1",
+                           FIO_SEM_BANDEJA="0", FIO_SEM_AVISO="1", FIO_IDIOMA="pt", FIO_AGENDA_FALSA="1",
                            FIO_APP_ID="io.writechoice.fio.bandeja.teste", XDG_DATA_HOME=tmp, XDG_CACHE_HOME=tmp,
                            XDG_CONFIG_HOME=tmp, XDG_RUNTIME_DIR=tmp, GIO_USE_VFS="local",
                            GSETTINGS_BACKEND="memory", GTK_A11Y="none")
@@ -212,10 +212,21 @@ def roteiro():
     assert painel.props()["ToolTip"][2] == "Fio em segundo plano"
     prazo = (dt.datetime.now() + dt.timedelta(minutes=20)).isoformat(timespec="minutes")
     app.store.planejar({"action": "tarefa_salvar", "texto": "Chegou com a janela oculta", "prazo": prazo})
+    app.store.planejar({"action": "tarefa_salvar", "texto": "Vence hoje", "prazo": dt.date.today().isoformat()})
     app.bridge.ciclo()
     app.bridge.ciclo()
     app.bridge._notificar.assert_called_once()
     assert app._oculta and "Chegou com a janela oculta" in app.bridge._notificar.call_args.args[1]
+    # escondida, a janela não é desenhada, mas o placar do Slack continua contando
+    aguardar(lambda: "Vence hoje" in str(app.bridge._placar), "contar para o Slack com a janela oculta")
+    # o ✓ da lista do Slack vale com a janela escondida, e não a traz para a frente
+    vence = next(i for g in app.bridge._placar["listas"] for i in g["itens"] if i["t"] == "Vence hoje")
+    assert vence["ok"] == "Marcar como feita"
+    app.bridge.pedido_do_slack({"acao": "feito", "tipo": "hoje", "k": vence["k"]})
+    aguardar(lambda: vence["k"] in app.store.data["feitos"] and "Vence hoje" not in str(app.bridge._placar), "concluir pelo Slack")
+    app.bridge.pedido_do_slack({"acao": "desfazer", "tipo": "hoje", "k": vence["k"]})
+    aguardar(lambda: vence["k"] not in app.store.data["feitos"] and "Vence hoje" in str(app.bridge._placar), "desfazer pelo Slack")
+    assert app._oculta
     painel.chamar(ITEM, "Activate", GLib.Variant("(ii)", (0, 0)))
     aguardar(lambda: not app._oculta, "clique esquerdo")
     assert app.js("window.rascunhoDoTeste==='ainda aqui' && UI.sel==='ajustes'")

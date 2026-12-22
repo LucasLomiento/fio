@@ -53,15 +53,20 @@ app.whenReady().then(async () => {
   web.session.on('will-download', e => e.preventDefault());
   web.on('render-process-gone', () => app.exit(1));
   // Botão direito: copiar e colar, como em qualquer caixa de texto (sem recarregar nem inspecionar)
-  web.on('context-menu', (_e, p) => {
+  const EDITAR = {pt: ['Recortar', 'Copiar', 'Colar', 'Selecionar tudo'], en: ['Cut', 'Copy', 'Paste', 'Select all'],
+    es: ['Cortar', 'Copiar', 'Pegar', 'Seleccionar todo']};
+  web.on('context-menu', async (_e, p) => {
+    if(!p.isEditable && !p.selectionText) return;
+    const idioma = await web.executeJavaScript("localStorage.getItem('fio.idioma')").catch(() => 'pt');
+    const [recortar, copiar, colar, tudo] = EDITAR[idioma] || EDITAR.pt;
     const itens = p.isEditable ? [
-      {role: 'cut', label: 'Recortar', enabled: p.editFlags.canCut},
-      {role: 'copy', label: 'Copiar', enabled: p.editFlags.canCopy},
-      {role: 'paste', label: 'Colar', enabled: p.editFlags.canPaste},
+      {role: 'cut', label: recortar, enabled: p.editFlags.canCut},
+      {role: 'copy', label: copiar, enabled: p.editFlags.canCopy},
+      {role: 'paste', label: colar, enabled: p.editFlags.canPaste},
       {type: 'separator'},
-      {role: 'selectAll', label: 'Selecionar tudo'},
-    ] : p.selectionText ? [{role: 'copy', label: 'Copiar'}] : [];
-    if(itens.length) Menu.buildFromTemplate(itens).popup({window: win});
+      {role: 'selectAll', label: tudo},
+    ] : [{role: 'copy', label: copiar}];
+    Menu.buildFromTemplate(itens).popup({window: win});
   });
   ipcMain.on('fio', (event, texto) => {
     if(event.senderFrame !== web.mainFrame || web.getURL() !== pagina || typeof texto !== 'string') return;

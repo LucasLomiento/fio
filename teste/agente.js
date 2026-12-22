@@ -27,7 +27,7 @@ function carregar(api, semDoc, config) {
     },
     document: doc, MutationObserver: class { constructor(f) { obsCb = f; } observe() {} disconnect() {} },
     getComputedStyle: () => ({}), KeyboardEvent: class {}, Date: { now: () => agora },
-    URLSearchParams, setTimeout, Promise, console,
+    URLSearchParams, setTimeout, Promise, console, addEventListener() {}, removeEventListener() {},
   };
   g.window = g;
   const F = new Function(...Object.keys(g), fs.readFileSync(AGENT, "utf8") + "\nreturn window.__FIO;")(...Object.values(g));
@@ -346,13 +346,14 @@ const msg = (t, txt, extra) => ({ type: "message", ts: t, user: "U0ANA01", text:
     const g = { location: { origin: "http://t", pathname: "/" }, localStorage: { getItem: () => "{}" },
       fetch: async () => ({ status: 200, headers: { get: () => null }, json: async () => ({ ok: false }) }), document: doc,
       MutationObserver: class { observe() {} disconnect() { desligou.push(1); } }, getComputedStyle: () => ({}),
-      KeyboardEvent: class {}, Date: { now: () => agora }, URLSearchParams, setTimeout, Promise, console };
+      KeyboardEvent: class {}, Date: { now: () => agora }, URLSearchParams, setTimeout, Promise, console,
+      addEventListener: doc.addEventListener, removeEventListener: doc.removeEventListener };
     g.window = g;
     const fonte = fs.readFileSync(AGENT, "utf8");
     for (const v of ["v1", "v2"])
       new Function(...Object.keys(g), fonte.replace('const V = "dev"', `const V = "${v}"`))(...Object.values(g));
     r.versoes = [(ouvintes.click || []).length, (ouvintes.contextmenu || []).length, (ouvintes.pointerdown || []).length,
-                 desligou.length, g.__FIO.v, g.__FIO.iniciado];
+                 (ouvintes.resize || []).length, desligou.length, g.__FIO.v, g.__FIO.iniciado];
   }
   // 15) a sessão: a última resposta boa, o token recusado, entrar de novo sem recarregar a página e sair da conta
   {
@@ -364,7 +365,7 @@ const msg = (t, txt, extra) => ({ type: "message", ts: t, user: "U0ANA01", text:
     const g = { location: { origin: "http://t", pathname: "/" }, localStorage: { getItem: () => cfgTxt },
       fetch: async () => ({ status: 200, headers: { get: () => null }, json: async () => resposta }), document: doc,
       MutationObserver: class { observe() {} disconnect() {} }, getComputedStyle: () => ({}),
-      KeyboardEvent: class {}, Date: { now: () => agora }, URLSearchParams, setTimeout, Promise, console };
+      KeyboardEvent: class {}, Date: { now: () => agora }, URLSearchParams, setTimeout, Promise, console, addEventListener() {}, removeEventListener() {} };
     g.window = g;
     const F = new Function(...Object.keys(g), fs.readFileSync(AGENT, "utf8") + "\nreturn window.__FIO;")(...Object.values(g));
     const vistos = [], t0 = agora;
@@ -416,6 +417,21 @@ const msg = (t, txt, extra) => ({ type: "message", ts: t, user: "U0ANA01", text:
     recusado = "y"; await F.ultimas();
     cfgTxt = conta(null, "T2"); ver();                          // o espaço seguido saiu do Slack
     r.espacos = vistos;
+  }
+  // 18) os modelos de uma rotina: só mensagens suas e só desta conversa; sem achado na busca, vale o histórico
+  {
+    const eu = (t, txt, extra) => msg(t, txt, { user: "U0ME001", ...extra });
+    let achadas = [{ ...eu(ts(-50), "Resumo da semana"), channel: { id: "C1" } }, { ...eu(ts(-40), "de outro canal"), channel: { id: "C2" } },
+      { ...msg(ts(-30), "da Ana"), channel: { id: "C1" } }, { ...eu(ts(-20), "", { files: [{ name: "horas.xlsx" }], permalink: "https://t.slack.com/archives/C1/p1?thread_ts=77.5&cid=C1" }), channel: { id: "C1" } }];
+    const { F, chamadas } = carregar((m, p) => (m === "conversations.info" ? { ok: true, channel: p.channel === "D1" ? { id: "D1", is_im: true, user: "U0ANA01" } : { id: "C1", name: "aurora" } }
+      : m === "search.messages" ? { ok: true, messages: { matches: achadas } }
+      : historia([eu(ts(-10), "relatório novo"), msg(ts(-15), "da Ana"), eu(ts(-16), "outra coisa")], p)));
+    const a = await F.minhasEm("C1", "");
+    const q1 = chamadas.find((x) => x[0] === "search.messages")[1].query;
+    achadas = [];
+    const b = await F.minhasEm("D1", "relatório");
+    r.modelos = [a.itens.map((x) => [x.texto, x.arquivos, x.th]), q1, chamadas.filter((x) => x[0] === "search.messages")[1][1].query,
+      b.itens.map((x) => x.texto), chamadas.some((x) => /post|update|delete/i.test(x[0]))];
   }
   console.log(JSON.stringify(r));
 })().catch((e) => { console.log(JSON.stringify({ erro: String(e && e.stack || e) })); });

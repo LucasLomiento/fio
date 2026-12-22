@@ -39,8 +39,11 @@ uma mensagem. Na régua, +1 significa amanhã e −1 significa ontem na outra ci
 ### Ver o que depende de você
 
 O número ao lado de **Pendências** conta o que está com você. O filtro **Tudo**
-inclui também o que você aguarda de outras pessoas. Agrupe por *Prazo* ou
-*Conversa* e filtre por palavras do pedido, da pessoa ou da conversa, com ou sem
+inclui também o que você aguarda de outras pessoas. A tela abre com um quadro por
+conversa ou thread: as suas tarefas dela ficam juntas, cada uma com as etapas (quem
+pediu, falta responder, fazendo, feito). Clique em *Fazendo* para marcar que
+começou. O que está com outras pessoas aparece apagado, sem contar para você. Prefere
+a lista por data? Troque *Conversa* por *Prazo*. Filtre por palavras do pedido, da pessoa ou da conversa, com ou sem
 acentos. Clique no título para ver a origem, o histórico e as ações disponíveis.
 Em janelas estreitas ou com o painel fechado, os detalhes aparecem na própria lista.
 
@@ -62,8 +65,12 @@ Use **Nova tarefa** na lateral para anotar algo, mesmo sem Slack. O próximo
 passo, a data e a hora são opcionais. Sem hora, o prazo vale até o fim do dia
 no relógio do computador. Use **Criar tarefa** em uma mensagem ou pedido para
 guardar o trecho de origem. Repetir o clique abre a tarefa existente. As notas
-ficam neste computador. Criar ou concluir a tarefa deixa o pedido de resposta
-separado, sem enviar mensagens nem chamar o Claude.
+ficam neste computador. Criar ou concluir a tarefa não envia mensagens nem chama
+o Claude.
+
+Um pedido e a tarefa que saiu dele são uma pendência só, com a etapa *Falta
+responder*. Concluir encerra os dois. *Já respondi* tira só o aviso de resposta e
+mantém a tarefa.
 
 ### Escolher quando retomar
 
@@ -81,6 +88,54 @@ separado, sem enviar mensagens nem chamar o Claude.
   início do intervalo escolhido. Dá para desfazer o adiamento em lote. Os
   prazos originais continuam valendo.
 
+### Rotinas
+
+Em **Rotinas** ficam as mensagens que você manda de tempos em tempos: o resumo da semana para o cliente, a cobrança
+das horas do time, o relatório do mês. Cada rotina tem um destino (uma pessoa, um canal ou um grupo), os dias, a hora
+do lembrete e um de três jeitos:
+
+- **O Claude escreve quando eu pedir**: conte o contexto e, se quiser, marque mensagens antigas suas naquela conversa
+  para servirem de modelo.
+- **Texto pronto**: a mensagem é sempre a mesma.
+- **Só me lembre**: o Fio avisa e você escreve.
+
+No dia, a rotina aparece em *Meu dia* e na lateral, e o Fio avisa na hora marcada. **Ele não escreve nem envia nada
+sozinho.** Abra a rotina, diga o que entra desta vez, clique em *Escrever com o Claude*, revise e envie com o segundo
+clique. O que faltar para completar a mensagem fica marcado entre `[[` e `]]`, e o envio espera você preencher. Se a
+rotina leva arquivos, o Fio lembra de anexar antes de enviar. *Já mandei* e *Pular desta vez* tiram a rotina do dia.
+
+Para criar a partir de uma mensagem que você já mandou, use **Criar rotina com esta mensagem** no menu dela.
+
+**Relatório de um projeto.** Em *Projetos neste computador*, escolha as pastas em que você trabalha com o Claude Code.
+No dia, a rotina mostra o que você pediu e os commits feitos ali desde o último envio; desmarque o que não deve entrar,
+mude a data se quiser e clique em *Escrever com o Claude*. As mensagens antigas valem só para o formato. *Só o principal*
+serve para relatórios de uma ou duas linhas; *A fundo* lê também o que apresenta o projeto. O Fio lê esses arquivos no
+seu computador e só quando você abre a rotina; o que ficou marcado vai para o Claude no clique. Só entra o que foi feito
+neste computador, e o Claude Code usado dentro do WSL ainda não é lido.
+
+**Relatório na thread de um título.** Se o seu time abre "[Relatório - data] @pessoa" e responde na thread, marque *Vai na
+thread de um título*. A data acompanha o dia. Ao enviar, o Fio usa a thread de hoje, se alguém já abriu, ou abre uma.
+
+### Botão direito
+
+Clique com o botão direito em qualquer conversa da lateral para acompanhar ou parar de acompanhar, criar uma rotina,
+marcar como lida, fixar nos favoritos ou abrir no Slack, sem abrir a conversa antes. Parar de acompanhar tem
+*Desfazer*, que devolve a conversa com as tarefas. Em **Rascunhos**, o menu leva a cada rascunho e descarta. As
+pendências, as rotinas, as pessoas e as mensagens também têm o menu delas.
+
+### Dentro do Slack
+
+Na barra do topo do Slack, o Fio mostra o que espera você, um botão por assunto: para responder (azul), atrasadas
+(vermelho), hoje (amarelo) e rotinas (roxo). Clique em um deles para abrir a lista dele. Numa janela estreita
+ficam só o desenho e o número. Um item abre a conversa ali mesmo; rotinas e tarefas pessoais abrem no Fio.
+
+O ✓ de cada linha resolve o item sem abrir o Fio. Numa mensagem, quer dizer "não preciso responder": ela sai da lista e,
+se também for uma tarefa, a tarefa continua. Numa tarefa, marca como feita. **Desfazer** aparece embaixo por alguns
+segundos. Nada é enviado no Slack.
+
+A conta é a mesma da lateral, continua com o Fio na bandeja e some quando ele fecha. Para tirar, use
+**Ajustes → Avisos → Pendências na barra do Slack**.
+
 ### Conversas e pessoas
 
 Em **Pessoas**, *Com você* mostra o que cada pessoa espera de você e *Você aguarda*
@@ -90,7 +145,9 @@ pedidos, abrir a conversa de origem ou mandar uma mensagem direta.
 Use o **+** de **Acompanhadas** para escolher as conversas que o Claude pode
 ler. Abaixo, em **Slack**, abra *Favoritas*, *Diretas* ou *Canais e projetos*.
 Você pode conversar pelo Fio sem acompanhar o canal. Tarefas pessoais vinculadas
-a mensagens continuam acessíveis no painel da conversa.
+a mensagens continuam acessíveis no painel da conversa. Clique em **Acompanhadas**
+para recolher a lista. Com mais de cinco conversas ela rola no próprio espaço, e as
+que pedem algo de você ficam em cima.
 
 - Ao abrir uma conversa, você chega à primeira mensagem não lida carregada.
   Role para cima para buscar o histórico sem perder a posição. O aviso de novas
@@ -129,15 +186,20 @@ a mensagens continuam acessíveis no painel da conversa.
 Na primeira abertura, o Fio apresenta as conexões e oferece configurar a
 escrita e escolher conversas. Para rever, use **Ajustes → Geral → Rever introdução**.
 
-- **Geral** permite escolher o tema *Claro* (padrão), *Grafite* ou as cores
+- **Geral** permite escolher o idioma (português, inglês ou espanhol), o tema *Claro* (padrão), *Grafite* ou as cores
   do *Zed*, aumentar o texto, mudar os horários e ativar o modo líder.
 - **Avisos** controla as notificações de tarefas novas, prazos nos próximos
-  30 minutos, mensagens sem resposta e itens adiados de volta. Com o Fio
-  aberto, tarefas pessoais geram avisos mesmo sem conexão com o Slack.
+  30 minutos, mensagens sem resposta, itens adiados de volta e rotinas do dia. Com o Fio
+  aberto, tarefas pessoais geram avisos mesmo sem conexão com o Slack. Ali também se liga ou desliga
+  o que aparece na barra do Slack.
 - **Escrita** reúne as respostas prontas e o acesso ao guia **Seu jeito**.
 - **Conexões** confere Slack, Claude e agenda e permite escolher se a leitura
   das conversas acompanhadas é automática. Sem conexão com o Slack, use
   *Abrir o Slack pelo Fio* para voltar a conversar.
+
+O idioma vale para a janela, os avisos, a bandeja, o que o Fio põe dentro do Slack e o que o Claude escreve para você ler
+(resumos, tarefas, respostas às suas perguntas). As mensagens para mandar seguem o idioma da conversa. O que já estava
+guardado continua no idioma em que foi escrito. Na primeira vez, o Fio usa o idioma do computador.
 
 ### Fechar a janela no Linux
 
@@ -203,6 +265,11 @@ entre outras pessoas e as tarefas pessoais que elas criaram no Fio ficam de fora
   mostra também pendências, tarefas concluídas, adiados, rascunhos e envios
   agendados. A busca local funciona sem conexão e aceita palavras sem acento.
   Só o clique em *Buscar no Slack* consulta o histórico de mensagens.
+- **Perguntar ao Claude** (no meio da barra de baixo, em qualquer tela): pergunte
+  qualquer coisa sobre o seu Slack. O Claude diz o que procurar, o Fio faz a busca
+  nas mensagens que você pode ver e a resposta traz links para as mensagens de onde
+  saiu. Dá para fechar a janela da pergunta enquanto ele procura. As perguntas e
+  respostas não são gravadas: somem ao fechar o Fio.
 - **Enviar mais tarde** (o mesmo "agendar mensagem" do Slack; só texto).
 - **Respostas prontas**: guarde um texto e use com um clique.
 - **Lembrar se ninguém responder**: numa mensagem sua, escolha quando; se
@@ -242,7 +309,11 @@ Por essa porta o Fio:
 2. aceita o **link** de uma mensagem (⋯ → Copiar link) colado na busca de
    *Acompanhar*;
 3. a cada ~20 s, olha as novidades das conversas acompanhadas **pela sua própria
-   sessão autenticada** e, no ritmo descrito acima, manda o texto para o Claude.
+   sessão autenticada** e, no ritmo descrito acima, manda o texto para o Claude;
+4. mostra na barra do topo do Slack o que espera você, separado por assunto.
+
+Nada disso altera os arquivos do Slack: feche o Fio e recarregue o Slack, e ele
+volta a ser o de sempre.
 
 O **token do Slack nunca sai da página** — o Fio recebe só o texto das
 mensagens, que é o que o Claude precisa ler. As reuniões vêm da cópia local da
@@ -271,8 +342,8 @@ Para desinstalar, use **Configurações → Aplicativos** do Windows. Ficam `%LO
 **Linux**: do pacote (`fio-<versão>-linux.tar.gz`, na página de versões do GitHub):
 
 ```bash
-tar -xzf fio-0.2.0-linux.tar.gz
-cd fio-0.2.0-linux
+tar -xzf fio-0.3.0-linux.tar.gz
+cd fio-0.3.0-linux
 ./instalar.sh
 ```
 
@@ -399,6 +470,7 @@ GDK_BACKEND=x11 GDK_SCALE=1 FIO_JANELA=electron xvfb-run -a -s '-screen 0 1920x1
 TZ=America/New_York GDK_BACKEND=x11 GDK_SCALE=1 FIO_JANELA=electron xvfb-run -a -s '-screen 0 1920x1080x24' python3 teste/interface.py
 TZ=Europe/Lisbon GDK_BACKEND=x11 GDK_SCALE=1 FIO_JANELA=webkit xvfb-run -a -s '-screen 0 1920x1080x24' python3 teste/interface.py
 python3 teste/interface.py --fluidez  # rolagem simulada no monitor com 50 e 200 mensagens
+python3 teste/interface.py --idiomas  # as telas em inglês e espanhol: nada em português, nada cortado
 python3 teste/atualizacao.py  # GitHub simulado, aceite, integridade dos pacotes e recuperação da instalação
 python3 teste/bandeja.py   # fechar, reabrir e sair nos dois motores com Xvfb, python-xlib e dbus-run-session
 python3 teste/unidade.py   # o caderno: numerar, aplicar o que o Claude devolve, migrar o estado antigo
@@ -456,6 +528,13 @@ seletores (`window.__FIO._alvo(el)` mostra o que ele entende de um elemento).
 A versão do agente é o hash do próprio `agent.js`: não há número para subir à mão.
 Mudou o arquivo, reabra o Fio e o Slack aberto recebe o agente novo.
 
+### Texto novo na tela
+
+Escreva em português dentro de ``T`…` `` no JavaScript (``T`Olá, ${nome}` ``) ou de `T("…")` no Python
+(`T("Olá, {nome}", nome=nome)`) e ponha a tradução em `ui/idiomas/en.js` e `ui/idiomas/es.js`, com a mesma chave
+(no JavaScript os valores viram `{0}`, `{1}`…). O `teste/unidade.py` acusa frase sem tradução, valor trocado e
+tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em português.
+
 ## Mapa
 
 | arquivo | o que é |
@@ -466,6 +545,7 @@ Mudou o arquivo, reabra o Fio e o Slack aberto recebe o agente novo.
 | `fio/pendencias.py` | quem espera você, promessas e prazos no texto, esperando dos outros (sem Claude) |
 | `fio/claude.py` | `claude -p` com JSON Schema (caderno, resposta, resumos) |
 | `fio/caderno.py` | o caderno de cada conversa: aplica o que o Claude devolve, tarefas com número |
+| `fio/consulta.py` | "Perguntar ao Claude": as buscas que ele pede, a leitura das threads e as fontes da resposta |
 | `fio/extras.py` | busca, enviar mais tarde, respostas prontas, "lembrar se ninguém responder" |
 | `docs/caderno-ritmo-lider.md` | o contrato entre a ponte e a janela (ritmo, caderno, modo líder, extras) |
 | `fio/calendario.py` | reuniões de hoje (cache do Thunderbird; marca as da equipe no modo líder) |
@@ -473,12 +553,16 @@ Mudou o arquivo, reabra o Fio e o Slack aberto recebe o agente novo.
 | `fio/store.py` | estado em `~/.local/share/fio/state.json` |
 | `fio/tema.py` | temas Claro e Grafite e integração com o Zed |
 | `fio/pessoais.py` | validação de tarefas locais e da mensagem de origem |
+| `fio/rotinas.py` | rotinas: que dia cai cada uma, o aviso na hora, a thread do dia e a mensagem escrita a pedido |
+| `fio/projetos.py` | o que foi feito nas pastas de um projeto: conversas do Claude Code e commits, só leitura |
+| `fio/idioma.py` | idioma dos avisos, erros e bandeja; lê os mesmos dicionários da janela |
 | `fio/chat.py` | o chat: ler ao vivo, imagens, enviar com arquivos, reagir, editar, apagar, baixar |
 | `fio/app.py` | instância única no Linux, seleção da janela e WebKit |
 | `fio/bandeja.py` | ícone da bandeja e menu do Linux via StatusNotifierItem e D-Bus |
 | `fio/janela_electron.py`, `fio/janela.cjs`, `fio/preload.cjs` | janela opcional para monitores de alta frequência, ligada ao Python por pipes |
 | `ui/index.html`, `ui/fio.css` | estrutura da janela, navegação e estilos comuns |
 | `ui/pendencias.css`, `ui/conversa.css`, `ui/pessoas.css`, `ui/preferencias.css` | estilos das áreas de trabalho |
+| `ui/js/idioma.js`, `ui/idiomas/` | idioma da janela: a chave de cada texto é a frase em português; um dicionário por idioma |
 | `ui/js/base.js` | estado, ícones, emojis, texto do Slack → HTML, pendências |
 | `ui/js/lateral.js` | barra de cima, lateral (seções do Slack) e barra de baixo |
 | `ui/js/chat.js` | mensagens, caixa de escrever, anexos, @menção, emojis, menus |
@@ -486,11 +570,15 @@ Mudou o arquivo, reabra o Fio e o Slack aberto recebe o agente novo.
 | `ui/js/inicio.js` | linha do dia, lista, conflitos de horário, tempo livre e sugestão local |
 | `ui/js/horarios.js` | limites do dia, segundo fuso e preferências de exibição |
 | `ui/js/pessoais.js` | editor, foco diário e vínculo com a mensagem |
-| `ui/js/agora.js` | fila unificada, filtros, detalhes, conclusão e histórico |
+| `ui/js/agora.js` | fila unificada, quadros por conversa com as etapas, filtros, detalhes, conclusão e histórico |
 | `ui/js/adiados.js` | escolha de data, retorno, avisos de prazo e adiamento em lote |
 | `ui/js/telas.js` | navegação, fechar o dia, seu jeito, ajustes, boas-vindas |
 | `ui/js/painel.js` | painel da direita (thread, Claude, detalhes, hoje) e a paleta |
 | `ui/js/equipe.js` | Pessoas, pendências por contato e modo líder |
+| `ui/js/rotinas.js`, `ui/rotinas.css` | rotinas: lista, a de hoje com a caixa de escrever e o editor |
+| `ui/js/direito.js` | botão direito: as ações de conversas, rascunhos, rotinas, pessoas, pendências e mensagens |
+| `ui/js/placar.js` | o que aparece na barra do Slack: a conta e a lista, prontas para o `agent.js` desenhar |
+| `ui/js/consulta.js` | "Perguntar ao Claude": o botão da barra, o diálogo e a resposta com as fontes |
 | `ui/js/extras.js` | busca nas mensagens, enviar mais tarde, respostas prontas, "lembrar se ninguém responder" |
 | `ui/js/eventos.js` | cliques, digitação, arrastar e soltar, respostas do app |
 | `slack/manifest.json.ref` | o caminho "app no workspace" — **não usado** (pedia aprovação do admin) |

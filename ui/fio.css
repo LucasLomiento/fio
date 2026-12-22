@@ -149,6 +149,19 @@ input,textarea{caret-color:var(--action);accent-color:var(--action)}
   letter-spacing:.005em;padding:0 7px 0 10px;margin:21px 0 5px;min-height:22px}
 #list .rotulo-fio:first-child{margin-top:4px}
 .seg-titulo .tbtn.icon{margin-left:auto;width:24px;height:24px;min-height:24px}
+.seg-titulo .recolher{display:inline-flex;align-items:center;gap:4px;border:0;background:none;color:inherit;font:inherit;letter-spacing:inherit;
+  padding:3px 5px;margin:0 -1px 0 -5px;border-radius:5px;cursor:pointer}
+.seg-titulo .recolher:hover{background:var(--hover);color:var(--fg)}
+.recolher .chev{width:13px;height:13px}
+.recolher.fechada .chev{transform:rotate(-90deg)}
+.seg-titulo .n{font-weight:500;font-variant-numeric:tabular-nums}
+.seg-titulo .n.warn{color:var(--warn)}
+.seg-titulo:has(.fechada)+.sec-corpo{display:none}
+/* cinco conversas e meia: a do fim, cortada, mostra que a lista continua, e o Slack segue à vista embaixo */
+.sec-corpo.rola{max-height:min(302px,38vh);overflow-y:auto;overscroll-behavior:auto;scrollbar-width:thin;
+  --topo:0px;--fim:0px;mask-image:linear-gradient(transparent,#000 var(--topo),#000 calc(100% - var(--fim)),transparent)}
+.sec-corpo.rola.acima{--topo:20px}
+.sec-corpo.rola.abaixo{--fim:26px}
 .sep{height:1px;background:var(--line);margin:8px 6px}
 .sec{font-size:13px;font-weight:470;color:var(--fg);gap:8px}
 .sec>span:not(.emo):not(.n){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -567,7 +580,14 @@ body.arr-pessoa .zona-dica{display:flex}
 #status b{font-weight:550;color:var(--muted)}
 #status .ev{color:var(--muted);overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
 #status .ev span{color:var(--muted)}
-#status .r{display:flex;gap:14px;color:var(--muted);flex:none;align-items:center}
+/* Perguntar ao Claude: no meio da barra, em todas as telas. */
+#status .perguntar-claude{display:inline-flex;align-items:center;gap:7px;flex:none;border:0;border-radius:6px;background:none;
+  color:var(--action);font:inherit;font-size:12.5px;font-weight:600;padding:4px 11px;cursor:pointer}
+#status .perguntar-claude:hover{background:var(--hover)}
+#status .perguntar-claude .ic{width:14px;height:14px}
+#status .perguntar-claude .spin{width:12px;height:12px}
+#status .perguntar-claude.pronta{background:var(--selected)}
+#status .r{display:flex;gap:14px;color:var(--muted);flex:1 1 0;min-width:max-content;justify-content:flex-end;align-items:center}
 #status .atu{display:flex;gap:8px;align-items:center;color:var(--fg)}
 #status .atu .btn{padding-top:1px;padding-bottom:1px}
 #status .r .dot{margin-right:4px}
@@ -579,6 +599,8 @@ body.arr-pessoa .zona-dica{display:flex}
   #status .r{margin-left:auto}
 }
 @container estado (max-width:530px){
+  #status .perguntar-claude{padding-inline:7px}
+  #status .perguntar-claude>span:not(.spin){display:none}
   #status .r{min-width:0;flex-shrink:1}
   #status .r .warn{min-width:0;overflow:hidden;text-overflow:ellipsis}
 }
@@ -947,3 +969,37 @@ button.conv.busca{color:var(--fg);margin-top:6px}
 .barra-novas{display:flex;flex:none;justify-content:center}
 .barra-novas .btn{margin:2px 0 4px;border-radius:15px}
 .barra-novas .btn[hidden]{display:none}
+
+/* ---------- Perguntar ao Claude ---------- */
+#consulta{width:min(680px,100% - 32px);height:min(720px,100% - 48px)}
+#consulta.vazia{height:fit-content}
+#consulta .cab-editor .row{gap:4px;flex-wrap:nowrap}
+#consulta .rodape-editor{border-top:0;padding-top:6px}
+#consulta .rodape-editor p{margin-top:9px;font-size:12px}
+.caixa-consulta{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+#consulta .caixa-consulta textarea{resize:none;min-height:36px;max-height:132px;padding-block:7px;overflow-y:auto}
+.caixa-consulta .btn{min-height:36px}
+#consulta .exemplos{display:flex;flex-direction:column;align-items:flex-start;gap:2px;margin:12px 0 0 -9px}
+#consulta .exemplos .btn{color:var(--action);white-space:normal;text-align:left}
+#consulta .corpo-editor .warn{margin-top:12px}
+.consulta-item+.consulta-item{margin-top:26px;padding-top:22px;border-top:1px solid var(--line)}
+.consulta-item h3{margin:0 0 9px;font-size:15.5px;line-height:1.4;font-weight:620;letter-spacing:-.01em;white-space:pre-wrap;overflow-wrap:anywhere}
+.consulta-item .busy-line{padding:4px 0}
+#consulta .procurou{display:flex;gap:7px;color:var(--muted);font-size:12.5px;margin-bottom:9px}
+.procurou .ic{width:13px;height:13px;margin-top:3px}
+.resposta{font-size:14.5px;line-height:1.6;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+#consulta .resposta p{font-size:inherit;line-height:inherit;margin:0 0 9px}
+.resposta ul{margin:0 0 9px;padding-left:19px}
+.resposta li{margin:3px 0}
+.fonte{display:inline-grid;place-items:center;min-width:17px;height:17px;padding:0 4px;margin:0 1px 0 4px;border:0;border-radius:5px;vertical-align:1px;
+  background:var(--selected);color:var(--action);font:600 11px/1 var(--ui);font-variant-numeric:tabular-nums}
+button.fonte{cursor:pointer}
+button.fonte:hover{background:var(--action);color:var(--bg)}
+.fontes{margin-top:15px}
+.fontes>small{display:block;font-size:12.5px;font-weight:600;color:var(--muted);margin-bottom:3px}
+.linha-fonte{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px;align-items:start;width:calc(100% + 16px);margin:0 -8px;padding:6px 8px;
+  border:0;border-radius:7px;background:none;color:inherit;font:inherit;font-size:13px;line-height:1.45;text-align:left;cursor:pointer}
+.linha-fonte:hover{background:var(--hover)}
+.linha-fonte .fonte{margin:1px 0 0}
+.linha-fonte b{display:block;font-weight:560}
+.linha-fonte span>span{color:var(--muted);overflow-wrap:anywhere}

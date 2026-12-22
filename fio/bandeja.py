@@ -12,6 +12,8 @@ import gi
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf, Gio, GLib  # noqa: E402
 
+from .idioma import T  # noqa: E402
+
 _OBSERVADOR = "org.kde.StatusNotifierWatcher"
 _ITEM = "org.kde.StatusNotifierItem"
 _MENU = "com.canonical.dbusmenu"
@@ -21,7 +23,7 @@ _UI = Path(__file__).resolve().parent.parent / "ui"
 _V = GLib.Variant
 
 # O painel lê o ícone e chama Activate no clique. O clique direito usa um
-# menu D-Bus estático, inclusive no Wayland, sem abrir outro popup do GTK.
+# menu D-Bus fixo, inclusive no Wayland, sem abrir outro popup do GTK.
 _INTERFACES = Gio.DBusNodeInfo.new_for_xml("""
 <node>
   <interface name="org.kde.StatusNotifierItem">
@@ -67,15 +69,17 @@ _INTERFACES = Gio.DBusNodeInfo.new_for_xml("""
 </node>
 """)
 
-_OPCOES = {
-    0: {"children-display": _V("s", "submenu")},
-    1: {"label": _V("s", "Abrir o Fio")},
-    2: {"label": _V("s", "Sair do Fio")},
-}
+_OPCOES = (0, 1, 2)   # o menu, "Abrir o Fio" e "Sair do Fio"
+
+
+def _opcao(item):
+    if item == 0:
+        return {"children-display": _V("s", "submenu")}
+    return {"label": _V("s", {1: T("Abrir o Fio"), 2: T("Sair do Fio")}[item])}
 
 
 def _propriedades(item, nomes):
-    return {k: v for k, v in _OPCOES[item].items() if not nomes or k in nomes}
+    return {k: v for k, v in _opcao(item).items() if not nomes or k in nomes}
 
 
 def _icone():
@@ -105,6 +109,7 @@ class Bandeja:
         self._repetir = 0
         self._cancelar = Gio.Cancellable()
         self._oculta = False
+        self._revisao = 1
         if not conexao:
             return
         self._props = {
@@ -206,13 +211,25 @@ class Bandeja:
         self._repetir = GLib.timeout_add_seconds(10, repetir)
 
     def _dica(self):
-        titulo = "Fio em segundo plano" if self._oculta else "Fio"
-        return _V("(sa(iiay)ss)", ("fio", [], titulo, "Clique para abrir. Botão direito para sair."))
+        titulo = T("Fio em segundo plano") if self._oculta else "Fio"
+        return _V("(sa(iiay)ss)", ("fio", [], titulo, T("Clique para abrir. Botão direito para sair.")))
 
     def ocultou(self, oculta):
         if self._oculta == oculta or not self._objetos:
             return
         self._oculta = oculta
+        self._mostrar_dica()
+
+    def traduzir(self):
+        """O idioma mudou: a dica e o menu de novo (quem mostra a bandeja guarda o menu até a revisão subir)."""
+        if not self._objetos:
+            return
+        self._mostrar_dica()
+        self._revisao += 1
+        if self.ativa and not self._bus.is_closed():
+            self._bus.emit_signal(None, _MENU_CAMINHO, _MENU, "LayoutUpdated", _V("(ui)", (self._revisao, 0)))
+
+    def _mostrar_dica(self):
         dica = self._dica()
         self._props[_ITEM]["ToolTip"] = dica
         if self.ativa and not self._bus.is_closed():
@@ -246,20 +263,19 @@ class Bandeja:
         else:
             chamada.return_value(resultado)
 
-    @staticmethod
-    def _menu(metodo, args):
+    def _menu(self, metodo, args):
         if metodo == "GetLayout":
             pai, profundidade, nomes = args
             filhos = []
             if pai == 0 and profundidade != 0:
                 filhos = [_V("(ia{sv}av)", (i, _propriedades(i, nomes), [])) for i in (1, 2)]
-            return _V("(u(ia{sv}av))", (1, (pai, _propriedades(pai, nomes), filhos)))
+            return _V("(u(ia{sv}av))", (self._revisao, (pai, _propriedades(pai, nomes), filhos)))
         if metodo == "GetGroupProperties":
             ids, nomes = args
             linhas = [(i, _propriedades(i, nomes)) for i in (ids or _OPCOES) if i in _OPCOES]
             return _V("(a(ia{sv}))", (linhas,))
         if metodo == "GetProperty":
-            return _V("(v)", (_OPCOES[args[0]][args[1]],))
+            return _V("(v)", (_opcao(args[0])[args[1]],))
         if metodo == "AboutToShow":
             return _V("(b)", (False,))
         if metodo == "AboutToShowGroup":

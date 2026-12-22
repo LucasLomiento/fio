@@ -3,7 +3,7 @@
 Entra na frente no PATH (teste/fotos.sh e teste/rodar.sh); o Fio de verdade usa o `claude` real.
 
 FAKE_CLAUDE_LOG=/arquivo.jsonl   uma linha JSON por chamada: {t, modelo, tipo, conversa}
-                                 (tipo: caderno | estilo | analise | pessoa | texto)
+                                 (tipo: caderno | consulta | estilo | analise | pessoa | texto)
 FAKE_CLAUDE_ESPERA=0.2           segundos "pensando" antes de responder (padrão 1.2)
 FAKE_CLAUDE_LIMITE=1             responde como o plano no limite ("usage limit reached|<epoch>")
 """
@@ -37,6 +37,8 @@ if schema and "guia" in props:
     tipo = "estilo"
 elif schema and "tarefas_novas" in props:
     tipo = "caderno"
+elif schema and "buscas" in props:
+    tipo = "consulta"
 elif schema:
     tipo = "analise"
 elif prompt.lstrip().startswith("Pessoa:"):
@@ -316,6 +318,24 @@ def caderno():
 
 
 # ---------------------------------------------------------------------------
+# pergunta sobre o Slack inteiro (fio/consulta.py): procura as palavras maiores da pergunta e cita o que voltou
+# ---------------------------------------------------------------------------
+def consulta():
+    pergunta = prompt.rsplit("PERGUNTA: ", 1)[-1].splitlines()[0]
+    achadas = re.findall(r"^\[(\d+)\] (.+)$", prompt.split("MENSAGENS ACHADAS:")[1], re.M) if "MENSAGENS ACHADAS:" in prompt else []
+    if "BUSCAS JÁ FEITAS:" not in prompt and "desconectado" not in prompt:
+        pal = sorted(re.findall(r"[\wÀ-ÿ]{4,}", re.sub(r"\b(?:quando|quem|qual|quais|onde|como|sobre)\b", " ", pergunta.lower())), key=len)[::-1]
+        responder({"resposta": None, "buscas": [{"q": p, "ordem": "relevantes"} for p in pal[:2]] or
+                   [{"q": "to:me", "ordem": "recentes"}], "abrir": []})
+    if achadas and "li a conversa" not in prompt and "Não há mais buscas" not in prompt:
+        responder({"resposta": None, "buscas": [], "abrir": [int(achadas[0][0])]})
+    if not achadas:
+        responder({"resposta": "Não achei nenhuma mensagem sobre isso.", "buscas": [], "abrir": []})
+    responder({"resposta": f"Achei {len(achadas)} mensagens. A primeira é esta: {achadas[0][1][:120]} [{achadas[0][0]}]",
+               "buscas": [], "abrir": []})
+
+
+# ---------------------------------------------------------------------------
 # resumo de uma pessoa da equipe (modo líder), texto livre
 # ---------------------------------------------------------------------------
 def pessoa():
@@ -349,6 +369,8 @@ if schema and "guia" in props:
     sys.exit(0)
 elif tipo == "caderno":
     caderno()
+elif tipo == "consulta":
+    consulta()
 elif schema:
     p = prompt.lower()
     if "aurora" in p:

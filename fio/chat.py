@@ -18,6 +18,7 @@ import urllib.request
 from typing import Optional
 
 from . import claude, sistema
+from .idioma import T
 
 VIVO_A_CADA = 6.0               # segundos entre leituras de uma conversa aberta
 MAX_ARQUIVO = 50 * 1024 * 1024  # o mesmo limite que a janela mostra
@@ -73,7 +74,7 @@ def nome_livre(pasta: str, nome: str, windows: Optional[bool] = None) -> str:
     return alvo
 
 
-INCERTO = "O Slack demorou para responder. Confira a conversa antes de enviar de novo."
+INCERTO = T("O Slack demorou para responder. Confira a conversa antes de enviar de novo.")
 
 
 def talvez_enviou(e: Exception) -> bool:
@@ -276,9 +277,9 @@ class ChatMixin:
         postando = False   # o pedido que publica a mensagem já saiu
         try:
             if not texto and not arquivos:
-                return {"ok": False, "error": "nada para mandar"}
+                return {"ok": False, "error": T("nada para mandar")}
             if not self._slack():
-                return {"ok": False, "error": "o Slack não está conectado"}
+                return {"ok": False, "error": T("o Slack não está conectado")}
             self._marcar(k, "enviando")
             if not arquivos:
                 postando = True
@@ -288,9 +289,9 @@ class ChatMixin:
                 for a in arquivos:
                     up = self._call(f"window.__FIO.upPedir({json.dumps(a['nome'])}, {int(a['tamanho'])})") or {}
                     if not up.get("ok"):
-                        return {"ok": False, "error": f"o Slack recusou {a['nome']} ({up.get('error')})"}
+                        return {"ok": False, "error": T("o Slack recusou {arquivo} ({erro})", arquivo=a["nome"], erro=up.get("error"))}
                     if not self._subir(up["url"], up["id"], a):
-                        return {"ok": False, "error": f"não consegui subir {a['nome']}"}
+                        return {"ok": False, "error": T("não consegui subir {arquivo}", arquivo=a["nome"])}
                     ids.append({"id": up["id"], "title": a["nome"]})
                 postando = True
                 r = self._call(f"window.__FIO.upConcluir({json.dumps(ids)}, {json.dumps(ch)}, {json.dumps(th)}, "
@@ -300,10 +301,10 @@ class ChatMixin:
                     self._depois_de_responder(ch, th, revisao)
                 except OSError:
                     # O envio já aconteceu. Uma falha ao limpar o estado local não deve sugerir reenvio.
-                    r["aviso_local"] = "Mensagem enviada. Não consegui atualizar os rascunhos deste computador."
+                    r["aviso_local"] = T("Mensagem enviada. Não consegui atualizar os rascunhos deste computador.")
                 threading.Thread(target=self._reler_depois, args=(ch, th), daemon=True).start()
             else:
-                self.store.evento("O Slack não aceitou a mensagem")   # o motivo, traduzido, vai no aviso da janela
+                self.store.evento(T("O Slack não aceitou a mensagem"))   # o motivo, traduzido, vai no aviso da janela
             return r
         except Exception as e:
             if postando and talvez_enviou(e):
@@ -360,13 +361,13 @@ class ChatMixin:
         for x in list(p.get("voce") or []):
             if _pedido_do_destino(x, ch, th):
                 self.store.tirar_pendencia(x["key"], self._titulo_item(x))
-                self.store.evento(f"Você respondeu {self._titulo_item(x)}")
+                self.store.evento(T("Você respondeu {nome}", nome=self._titulo_item(x)))
                 if x.get("tipo") == "mencao" and not th and x.get("root"):
                     mudou.update(root=x["root"], L=float(x["root"]))   # menção solta respondida no canal
                 break
         else:
             nome = next((r.get("label") for r in self.store.data.get("recentes") or [] if r.get("id") == ch), None)
-            self.store.evento(f"Você mandou uma mensagem em {nome or 'uma conversa'}")
+            self.store.evento(T("Você mandou uma mensagem em {nome}", nome=nome or T("uma conversa")))
         self._pendencia_mudou(mudou)
         self.on_change()
 
@@ -379,7 +380,7 @@ class ChatMixin:
     # ---- reagir, editar, apagar, marcar como lida ---------------------------------------
     def _acao_msg(self, expr: str, ch: str, th: Optional[str]) -> dict:
         if not self._slack():
-            return {"ok": False, "error": "o Slack não está conectado"}
+            return {"ok": False, "error": T("o Slack não está conectado")}
         try:
             r = self._call(expr) or {}
         except Exception as e:
@@ -417,9 +418,9 @@ class ChatMixin:
     # ---- baixar um arquivo para a pasta Downloads ------------------------------------------
     def baixar(self, url: str, nome: str) -> dict:
         if not url:
-            return {"ok": False, "error": "arquivo sem endereço"}
+            return {"ok": False, "error": T("arquivo sem endereço")}
         if not self._slack():
-            return {"ok": False, "error": "o Slack não está conectado"}
+            return {"ok": False, "error": T("o Slack não está conectado")}
         alvo = nome_livre(pasta_downloads(), nome)
         parcial = alvo + ".parcial"
         try:
@@ -500,9 +501,9 @@ class ChatMixin:
                 r = claude.rascunhar(self._nome(), rotulo, msgs, self._pergunta_aberta(ch, th))
             if r.get("texto"):
                 if not self.store.set_rascunho_item(k, r["texto"], do_claude=True, se_revisao=revisao):
-                    self.store.evento("Mantive sua edição mais recente no rascunho.")
+                    self.store.evento(T("Mantive sua edição mais recente no rascunho."))
             else:
-                self.store.evento("O Claude não conseguiu escrever: " + claude.explicar(r.get("_erro") or ""))
+                self.store.evento(T("O Claude não conseguiu escrever: {motivo}", motivo=claude.explicar(r.get("_erro") or "")))
         finally:
             self._marcar(k, None)
 
@@ -514,7 +515,7 @@ class ChatMixin:
             r = claude.perguntar(self._nome(), self._rotulo_chat(ch, th), msgs, None, [],
                                  "Resuma esta conversa em poucos tópicos curtos: o que foi decidido, o que está "
                                  "pendente e o que esperam de mim (se esperam algo).")
-            erro = r.get("_erro") and "Não consegui resumir agora: " + claude.explicar(r["_erro"]) + "."
+            erro = r.get("_erro") and T("Não consegui resumir agora: {motivo}.", motivo=claude.explicar(r["_erro"]))
             self._resumos.pop(k, None)
             self._resumos[k] = {"texto": r.get("texto") or "", "erro": erro, "t": time.time()}
             for velho in list(self._resumos)[:-CACHE_CONVERSAS]:   # só os últimos ficam na memória

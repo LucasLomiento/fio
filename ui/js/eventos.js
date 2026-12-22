@@ -15,6 +15,7 @@ function applyTheme(t){
 }
 function render(data){
   D=data;
+  if(idiomaMudou(cfg().idioma)) return;
   if(data.theme) applyTheme(data.theme);
   // seleções do Fio antigo viram conversas
   if(UI.sel && /^(seg|rec):/.test(UI.sel)) UI.sel='c:'+UI.sel.slice(4).split(':')[0];
@@ -25,6 +26,7 @@ function render(data){
     UI.focoVisto=D.foco.t; localStorage.setItem('fio.foco', String(D.foco.t));
     if(!$('#bv').classList.contains('on')){
       const [ch, th]=String(D.foco.chave).split(':');
+      if(ch==='rotina'){ primeiraVez=false; selecionar('rotina:'+th); renderStatus(); return; }
       const ja = UI.sel==='c:'+ch && ((UI.thread&&UI.thread.ts)||undefined)===th;
       if(!ja) abrirChat(ch, {thread:th, painel:true});
     }
@@ -136,15 +138,16 @@ const ABRIVEIS=new Set(('pdf txt md csv tsv log json rtf odt ods odp doc docx xl
 function abrivel(nome){ const m=/\.([a-z0-9]+)$/i.exec(String(nome||'').replace(/[. ]+$/,'')); return !!m && ABRIVEIS.has(m[1].toLowerCase()); }
 window.__resultado = function(json){
   const r=typeof json==='string'?JSON.parse(json):json;
-  if(r.acao==='lembrar'){ toast(r.ok?'Lembrete criado no sino da barra':r.error); return; }
+  if(r.acao==='lembrar'){ toast(r.ok?T`Lembrete criado no sino da barra`:r.error); return; }
   if(r.acao==='rascunho_chat'){ resultadoRascunho(r); return; }
   if(['adiar','dispensar','cobrar','descobrar'].includes(r.acao) && !r.ok){ toast(r.error); return; }
   if(['tarefa_salvar','tarefa_excluir','priorizar'].includes(r.acao)){ resultadoPlanejamento(r); return; }
   if(['agendar','desagendar','abrir_dm'].includes(r.acao)){ resultadoExtra(r); return; }
   if(r.acao==='enviar_chat'){ enviou(r); return; }
+  if(r.acao?.startsWith('rotina_')){ resultadoRotina(r); return; }
   if(['reagir','editar_msg','apagar_msg'].includes(r.acao)){
     if(!r.ok){
-      toast({reagir:'A reação não foi',editar_msg:'A edição não foi',apagar_msg:'A mensagem não foi apagada'}[r.acao]+(r.acao==='apagar_msg'?'':' salva')+'. '+erroSlack(r.error));
+      toast({reagir:T`A reação não foi`,editar_msg:T`A edição não foi`,apagar_msg:T`A mensagem não foi apagada`}[r.acao]+(r.acao==='apagar_msg'?'':T` salva`)+'. '+erroSlack(r.error));
       const ch=chatAberto(); if(ch) send({action:'abrir_chat', channel:ch});
       if(UI.thread) send({action:'abrir_chat', channel:UI.thread.channel, thread_ts:UI.thread.ts});
     }
@@ -152,9 +155,9 @@ window.__resultado = function(json){
   }
   if(r.acao==='baixar'){
     // "Abrir" só para documento, imagem ou mídia comum; programa, script ou atalho fica só na pasta
-    if(r.ok) toast('Salvo em Downloads: '+r.nome, [...(abrivel(r.nome)?[{t:'Abrir', fn:()=>send({action:'abrir_arquivo', caminho:r.caminho})}]:[]),
-      {t:'Mostrar na pasta', fn:()=>send({action:'abrir_arquivo', caminho:r.caminho, pasta:true})}]);
-    else toast('Não consegui baixar. '+erroSlack(r.error));
+    if(r.ok) toast(T`Salvo em Downloads: ${r.nome}`, [...(abrivel(r.nome)?[{t:T`Abrir`, fn:()=>send({action:'abrir_arquivo', caminho:r.caminho})}]:[]),
+      {t:T`Mostrar na pasta`, fn:()=>send({action:'abrir_arquivo', caminho:r.caminho, pasta:true})}]);
+    else toast(T`Não consegui baixar. ${erroSlack(r.error)}`);
     return;
   }
   if(r.acao==='checar'){
@@ -167,8 +170,8 @@ window.__resultado = function(json){
   }
   if(r.acao==='abrir_slack'){
     // o Slack já estava aberto do jeito normal: o clique só trouxe esse Slack para a frente
-    if(r.aberto_sem_porta) toast('O Slack já estava aberto sem a conexão do Fio',
-      [{t:'Fechar e reabrir', fn:()=>{ send({action:'reabrir_slack'}); toast('Fechando o Slack e abrindo pelo Fio…'); }}]);
+    if(r.aberto_sem_porta) toast(T`O Slack já estava aberto sem a conexão do Fio`,
+      [{t:T`Fechar e reabrir`, fn:()=>{ send({action:'reabrir_slack'}); toast(T`Fechando o Slack e abrindo pelo Fio…`); }}]);
     return;
   }
 };
@@ -178,7 +181,8 @@ window.__resultado = function(json){
 // ======================================================================
 function claudeEscrever(onde, instrucao){
   const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta) return;
-  if(!D.slack_ok){ toast('O Slack não está conectado ao Fio'); return; }
+  if(c.rotina){ escreverRotina(instrucao); return; }
+  if(!D.slack_ok){ toast(T`O Slack não está conectado ao Fio`); return; }
   if(onde==='main' && compacta() && painelVisivel()) alternarPainel();
   salvarRascunho(c);
   send({action:'rascunhar_chat',revisao:rascunhoDe(c)?.revisao||'', channel:c.ch, thread_ts:c.th, instrucao:instrucao||null, texto:ta.value});
@@ -187,9 +191,9 @@ function claudeEscrever(onde, instrucao){
 }
 function menuAjustar(el, onde){
   const op=(t,i)=>({t, ic:ICON.spark, fn:()=>claudeEscrever(onde, i)});
-  abrirMenu(el, [op('Outra versão','Escreva de novo, de outro jeito.'), op('Mais curta','Deixe mais curta e direta.'),
-    op('Mais formal','Deixe mais formal e cuidadosa.'), op('Mais simpática','Deixe mais calorosa e simpática, sem exagero.'),
-    op('Corrigir o português','Só corrija ortografia e gramática, sem mudar o tom.'), op('Em inglês','Traduza para inglês, mesmo tom.')], 'Pedir ao Claude');
+  abrirMenu(el, [op(T`Outra versão`,'Escreva de novo, de outro jeito.'), op(T`Mais curta`,'Deixe mais curta e direta.'),
+    op(T`Mais formal`,'Deixe mais formal e cuidadosa.'), op(T`Mais simpática`,'Deixe mais calorosa e simpática, sem exagero.'),
+    op(T`Corrigir o português`,'Só corrija ortografia e gramática, sem mudar o tom.'), op(T`Em inglês`,'Traduza para inglês, mesmo tom.')], T`Pedir ao Claude`);
 }
 function perguntar(txt){
   txt=(txt||'').trim(); const ch=chatAberto(); if(!txt||!ch) return;
@@ -200,28 +204,34 @@ function perguntar(txt){
   renderRight(); const R=$('#rbody'); R.scrollTop=R.scrollHeight;
 }
 function baixar(fid){
-  const f=ARQ[fid]; if(!f||!f.url){ toast('Este arquivo não pode ser baixado por aqui'); return; }
-  send({action:'baixar', url:f.url, nome:f.arquivo||f.nome}); toast('Baixando '+f.nome+'…');
+  const f=ARQ[fid]; if(!f||!f.url){ toast(T`Este arquivo não pode ser baixado por aqui`); return; }
+  send({action:'baixar', url:f.url, nome:f.arquivo||f.nome}); toast(T`Baixando ${f.nome}…`);
 }
 function seguirConversa(ch){
   const r=conversa(ch); send({action:'seguir', channel:ch, name:r?r.label:ch});
   mostrarPainel('claude');
-  toast('O Claude está lendo '+(r?r.label:'a conversa')); renderTop(); renderRight();
+  toast(T`O Claude está lendo ${r?r.label:T`a conversa`}`); renderTop(); renderRight();
 }
 
 const SELETOR='[data-bv],[data-bvesc],[data-ti],[data-mi],[data-emoji],[data-mencao],[data-it],[data-act],[data-sel],[data-abrir],[data-sec],[data-todas],'+
   '[data-ir-item],[data-descartar],[data-desadiar],[data-readiar],[data-desfazer],[data-seguir],[data-seguir-thread],[data-fav],[data-noslack],[data-rtab],[data-mact],[data-reacao],'+
   '[data-ver],[data-baixar],[data-arqslack],[data-fecharlb],[data-edsalvar],[data-edcancelar],[data-fer],[data-claude],[data-enviar],[data-rmanx],'+
-  '[data-av],[data-tar],[data-lembrar],[data-pend],[data-ask],[data-parar],[data-analisar],[data-resumir],[data-estilo],[data-cfg],[data-texto],[data-tema],[data-exp],'+
+  '[data-av],[data-tar],[data-lembrar],[data-pend],[data-ask],[data-parar],[data-analisar],[data-resumir],[data-estilo],[data-cfg],[data-texto],[data-tema],[data-idioma],[data-exp],'+
   '[data-antigas],[data-recarregar],[data-thread],[data-url],[data-canal],[data-pi],#team,'+
   '[data-agenda],[data-reler],[data-reabrir],[data-tirar],[data-dm],[data-resumo-pessoa],[data-pequipe],[data-seguir-frente],[data-x]';
+function favoritar(ch){
+  const sim=!(D.favoritos||[]).includes(ch);
+  send({action:'favorito', id:ch, sim});
+  D.favoritos=sim?(D.favoritos||[]).concat([ch]):(D.favoritos||[]).filter(x=>x!==ch);
+  toast(sim?T`Fixado nos favoritos`:T`Tirado dos favoritos`); renderSide(); if(chatAberto()) pintarCabecalho(chatAberto()); renderRight();
+}
 // confirmação de dois cliques que sobrevive a um redesenho da tela: armado('tirar:U1') -> true por 4 s
 function armado(k){ return !!(UI.armado && UI.armado.k===k && Date.now()<UI.armado.ate); }
 function armar(k, repintar){ UI.armado={k, ate:Date.now()+4000}; repintar(); setTimeout(()=>{ if(UI.armado && UI.armado.k===k){ UI.armado=null; repintar(); } }, 4100); }
 document.addEventListener('click', e=>{
   const t=e.target.closest(SELETOR); if(!t) return;
   const ds=t.dataset;
-  if(UI.q && t.closest('#list') && (ds.abrir||ds.irItem)){ limparFiltro(); renderSide(); }
+  if(UI.q && t.closest('#list') && (ds.abrir||ds.irItem||ds.sel?.startsWith('rotina:'))){ limparFiltro(); renderSide(); }
   // boas-vindas
   if(ds.x){ acaoExtra(ds.x, t); return; }
   if(ds.bv!==undefined){ bvAcao(ds.bv); return; }
@@ -262,9 +272,9 @@ document.addEventListener('click', e=>{
     else if(a==='concluidas'){ UI.verConcluidas=t.getAttribute('aria-expanded')!=='true'; renderMain(); }
     else if(a==='pal') abrirPal();
     else if(a==='pal-pessoas') abrirPal('pessoas');
-    else if(a==='slack'){ send({action:'abrir_slack'}); toast('Abrindo o Slack…'); setTimeout(()=>send({action:'checar'}),4000); }
-    else if(a==='reabrir-slack'){ send({action:'reabrir_slack'}); toast('Fechando o Slack e abrindo pelo Fio…'); }
-    else if(a==='entrar-claude'){ send({action:'entrar_claude'}); toast('Abri um terminal: entre na sua conta do Claude e volte aqui'); }
+    else if(a==='slack'){ send({action:'abrir_slack'}); toast(T`Abrindo o Slack…`); setTimeout(()=>send({action:'checar'}),4000); }
+    else if(a==='reabrir-slack'){ send({action:'reabrir_slack'}); toast(T`Fechando o Slack e abrindo pelo Fio…`); }
+    else if(a==='entrar-claude'){ send({action:'entrar_claude'}); toast(T`Abri um terminal: entre na sua conta do Claude e volte aqui`); }
     else if(a==='checar'){ CHK=null; renderAjustes($('#main')); send({action:'checar'}); }
     else if(a.startsWith('atu-')) acaoAtualizacao(a);
     else if(a==='boas-vindas') abrirBoasVindas();
@@ -286,7 +296,7 @@ document.addEventListener('click', e=>{
   }
   if(ds.abrir){ if(t.classList.contains('bres')) limparFiltro(); abrirChat(ds.abrir, {thread:ds.thread||null, msg:ds.msg||null}); return; }
   if(ds.sec){ alternarSecao(t); return; }
-  if(ds.todas){ UI.todas[ds.todas]=true; renderSide(); if(ds.todas.startsWith('feitas:')) renderRight(); return; }
+  if(ds.todas){ UI.todas[ds.todas]=true; renderSide(); if(ds.todas.startsWith('feitas:')) renderRight(); if(ds.todas.startsWith('quadro:')) renderMain(); return; }
   if(ds.irItem){ irItem(ds.irItem); return; }
   if(ds.descartar){ descartarRascunho(ds.descartar); return; }
   if(ds.desadiar){ desadiar(ds.desadiar); return; }
@@ -295,11 +305,9 @@ document.addEventListener('click', e=>{
   if(ds.seguir){ seguirConversa(ds.seguir); return; }
   if(ds.seguirFrente){ const [ch, th]=ds.seguirFrente.split('|'); const r=conversa(ch);
     send(th ? {action:'seguir', channel:ch, ts:th, thread_ts:th} : {action:'seguir', channel:ch, name:r?r.label:ch});
-    toast('O Claude vai ler '+(th?'a thread':(r?label(r.label):'a conversa'))+' e marcar a entrega quando ela acontecer'); return; }
-  if(ds.seguirThread){ if(UI.thread){ send({action:'seguir', channel:UI.thread.channel, ts:UI.thread.ts, thread_ts:UI.thread.ts}); toast('O Claude está lendo a thread'); } return; }
-  if(ds.fav){ const sim=!(D.favoritos||[]).includes(ds.fav); send({action:'favorito', id:ds.fav, sim});
-    D.favoritos=sim?(D.favoritos||[]).concat([ds.fav]):(D.favoritos||[]).filter(x=>x!==ds.fav);
-    toast(sim?'Fixado nos favoritos':'Tirado dos favoritos'); renderSide(); if(chatAberto()) pintarCabecalho(chatAberto()); renderRight(); return; }
+    toast(T`O Claude vai ler ${th?T`a thread`:(r?label(r.label):T`a conversa`)} e marcar a entrega quando ela acontecer`); return; }
+  if(ds.seguirThread){ if(UI.thread){ send({action:'seguir', channel:UI.thread.channel, ts:UI.thread.ts, thread_ts:UI.thread.ts}); toast(T`O Claude está lendo a thread`); } return; }
+  if(ds.fav){ favoritar(ds.fav); return; }
   if(ds.noslack){ send({action:'abrir_conversa', channel:ds.noslack}); return; }
   if(ds.rtab){ mostrarPainel(ds.rtab); renderTop(); if(!UI.sel) renderMain(); renderRight(); return; }
   // mensagens
@@ -308,7 +316,7 @@ document.addEventListener('click', e=>{
     if(ds.mact==='tarefa') tarefaDoChat(alvo);
     else if(ds.mact==='reagir') abrirEmojis(t, {tipo:'reagir', alvo});
     else if(ds.mact==='thread') abrirThread(alvo.ch, alvo.m.ts);
-    else if(ds.mact==='copiar'){ send({action:'copiar', texto:textoCopiar(alvo.m.text)}); toast('Texto copiado'); }
+    else if(ds.mact==='copiar'){ send({action:'copiar', texto:textoCopiar(alvo.m.text)}); toast(T`Texto copiado`); }
     else if(ds.mact==='mais') menuMensagem(alvo, t);
     return;
   }
@@ -338,7 +346,7 @@ document.addEventListener('click', e=>{
     if(ds.claude==='ajustar') menuAjustar(t, o); else claudeEscrever(o, null); return; }
   if(ds.enviar){ enviar(ds.enviar); return; }
   if(ds.rmanx){ const c=UI.comp[ds.onde]; if(c){ const a=c.arquivos.find(x=>x.id===ds.rmanx); if(a&&a.url) URL.revokeObjectURL(a.url);
-    c.arquivos=c.arquivos.filter(x=>x.id!==ds.rmanx); pintarAnexos(ds.onde); pintarComposer(ds.onde); renderSide(); } return; }
+    c.arquivos=c.arquivos.filter(x=>x.id!==ds.rmanx); pintarAnexos(ds.onde); pintarComposer(ds.onde); renderSide(); if(c.rotina) renderMain(); } return; }
   // aviso "fulano espera sua resposta" no topo do chat
   if(ds.av){
     const i=UI.avisoItem; if(!i) return;
@@ -353,26 +361,31 @@ document.addEventListener('click', e=>{
   // painel do Claude
   if(ds.tar){
     if(feito(ds.tar)) desfazer(ds.tar);
-    else resolver(ds.tar,t.closest('.task')?.querySelector('.tt')?.textContent||'Tarefa');
+    else{
+      const titulo=t.closest('.task')?.querySelector('.tt')?.textContent||T`Tarefa`;
+      const pedido=filaAgora().find(i=>i.key===ds.tar)?.pedido;   // o pedido de resposta da mesma mensagem vai junto
+      if(pedido) resolverVarios([ds.tar,pedido.ok],titulo,T`Tarefa concluída`);
+      else resolver(ds.tar,titulo);
+    }
     return;
   }
   if(ds.lembrar){ lembrarTarefa(ds.lembrar); return; }
   if(ds.pend){
     // O mesmo título do aviso no topo do chat, para entrar em "O que você fechou".
     const pedido=precisaTodos().find(x=>x.ok===ds.pend||x.key===ds.pend);
-    resolver(ds.pend, pedido?pedido.de+' · '+pedido.onde:t.closest('.rs')?.querySelector('.ask')?.textContent||'Pedido');
+    resolver(ds.pend, pedido?pedido.de+' · '+pedido.onde:t.closest('.rs')?.querySelector('.ask')?.textContent||T`Pedido`);
     return;
   }
   if(ds.ask){ perguntar(ds.ask); return; }
   if(ds.parar){
-    if(armado('parar:'+ds.parar)){ UI.armado=null; send({action:'parar',channel:ds.parar}); toast('O Claude parou de acompanhar'); }
+    if(armado('parar:'+ds.parar)){ UI.armado=null; pararDeAcompanhar(ds.parar); }
     else armar('parar:'+ds.parar, renderRight);
     return;
   }
   if(ds.reler){
     const k=ds.reler;
     if(armado('reler:'+k)){ UI.armado=null; send({action:'reler_zero', chave:k}); D.ocupado=D.ocupado||{}; D.ocupado[k]='lendo';
-      toast('O Claude vai reler a conversa e refazer o resumo. As tarefas continuam.'); renderRight(); renderSide(); }
+      toast(T`O Claude vai reler a conversa e refazer o resumo. As tarefas continuam.`); renderRight(); renderSide(); }
     else armar('reler:'+k, renderRight);
     return;
   }
@@ -381,7 +394,7 @@ document.addEventListener('click', e=>{
     send({action:'reabrir_tarefa', chave:k, id});
     if(s && s.analise && s.analise.feitas) s.analise.feitas=s.analise.feitas.filter(f=>String(f.id)!==String(id));
     if(s && s.caderno) for(const x of s.caderno.tarefas||[]) if(String(x.id)===String(id)){ x.status='aberta'; x.prova=null; }
-    toast('A tarefa voltou para a lista. O Claude não vai mais contar aquela mensagem.'); render(D); return;
+    toast(T`A tarefa voltou para a lista. O Claude não vai mais contar aquela mensagem.`); render(D); return;
   }
   // modo líder
   if(ds.agenda){ UI.agenda=ds.agenda; renderRight(); return; }
@@ -404,7 +417,7 @@ document.addEventListener('click', e=>{
     }
     UI.armado=null;
     clearTimeout(UI._gt);
-    send({action:'estilo_aprender'}); D.ocupado=D.ocupado||{}; D.ocupado.__estilo='começando';
+    send({action:'estilo_aprender'}); D.ocupado=D.ocupado||{}; D.ocupado.__estilo=T`começando`;
     if(UI.sel==='estilo') renderEstilo($('#main'),true);
     renderTop(); pintarBV(); return;
   }
@@ -418,11 +431,12 @@ document.addEventListener('click', e=>{
     if(ds.cfg==='modo_lider'){
       renderSide(); renderRight();
       if(on){ if(!ESC.usuarios.length && !ESC.pedido){ ESC.pedido=true; send({action:'escrita'}); }
-        toast(equipe().length?'Sua equipe está em Pessoas':'Modo líder ligado. Arraste os nomes para “Pessoas”, na lateral',
-          equipe().length?[]:[{t:'Escolher pessoas', fn:()=>abrirPal('pessoas')}]); }
+        toast(equipe().length?T`Sua equipe está em Pessoas`:T`Modo líder ligado. Arraste os nomes para “Pessoas”, na lateral`,
+          equipe().length?[]:[{t:T`Escolher pessoas`, fn:()=>abrirPal('pessoas')}]); }
     }
     return; }
   if(ds.texto){ D.config.texto=ds.texto; send({action:'config', mudancas:{texto:ds.texto}}); renderTop(); renderAjustes($('#main')); return; }
+  if(ds.idioma){ trocarIdioma(ds.idioma); return; }
   if(ds.tema){ ajustarPreferencias({aparencia:ds.tema}); return; }
   if(ds.exp){ ajustarPreferencias({expediente:ds.exp==='dia'?null:(limitesDia().personalizado?cfg().expediente:[9,18])}); return; }
   // links
@@ -469,7 +483,7 @@ document.addEventListener('change', e=>{
 });
 document.addEventListener('keydown', e=>{
   const t=e.target;
-  if(editorTarefa.open||dialogoRetorno.open||dialogoAtualizacao.open) return;
+  if(editorTarefa.open||editorRotina.open||dialogoRetorno.open||dialogoAtualizacao.open) return;
   // a foto ampliada e o #menu ficam no fim da página: o Tab circula pelos botões deles em vez de sair da página
   // (na foto, também pelos do aviso por cima dela; no WebKitGTK o Shift+Tab chega como "Unidentified", só o code diz Tab)
   if((e.key==='Tab'||e.code==='Tab') && !e.ctrlKey && !e.altKey){
@@ -520,14 +534,15 @@ document.addEventListener('keydown', e=>{
 // ======================================================================
 let arrastoN=0;
 function ondeSoltar(e){
-  if(editorTarefa.open) return null;
+  if(editorTarefa.open || editorRotina.open) return null;
+  if($('#resp-rotina')) return 'rotina';
   if(UI.thread && UI.rtab==='thread' && painelVisivel() && e.target.closest && e.target.closest('#right')) return 'thread';
   return chatAberto() ? 'main' : (UI.thread && UI.rtab==='thread' ? 'thread' : null);
 }
 // arquivos de fora; arrastar uma pessoa dentro do Fio (equipe.js) não conta
 function temArquivos(e){ const ty=[...((e.dataTransfer&&e.dataTransfer.types)||[])]; return !ARR.p && ty.includes('Files') && !ty.includes('text/x-fio-pessoa'); }
 function mostrarSolta(onde){
-  ['main','thread'].forEach(o=>{ const s=$('#solta-'+o); if(s) s.classList.toggle('on', o===onde); const b=$('#cbox-'+o); if(b) b.classList.toggle('arrastando', o===onde); });
+  ['main','thread','rotina'].forEach(o=>{ const s=$('#solta-'+o); if(s) s.classList.toggle('on', o===onde); const b=$('#cbox-'+o); if(b) b.classList.toggle('arrastando', o===onde); });
 }
 // o resto (link, imagem, texto) só cai num campo de texto. Fora dele não acontece nada: no Windows
 // não há guarda de navegação, e soltar um link trocaria a página do Fio
@@ -547,8 +562,8 @@ document.addEventListener('drop', e=>{
   e.preventDefault(); arrastoN=0;
   const o=ondeSoltar(e); mostrarSolta(null);
   const fs=[...e.dataTransfer.files];
-  if(!o){ toast('Abra uma conversa para mandar arquivos'); return; }
-  if(fs.length) adicionarArquivos(o, fs); else toast('Não consegui ler o que foi solto. Use o botão de anexar.');
+  if(!o){ toast(T`Abra uma conversa para mandar arquivos`); return; }
+  if(fs.length) adicionarArquivos(o, fs); else toast(T`Não consegui ler o que foi solto. Use o botão de anexar.`);
 });
 document.addEventListener('paste', e=>{
   const t=e.target; if(!(t.classList && t.classList.contains('resp'))) return;
@@ -595,7 +610,7 @@ document.addEventListener('input',e=>{
   } else return;
   const el=$('#main .home'); if(el) el.scrollTop=0;
 });
-$('#btn-refresh').onclick=()=>{ send({action:'refresh'}); send({action:'recentes'}); const ch=chatAberto(); if(ch) send({action:'abrir_chat', channel:ch}); toast('Lendo o Slack agora'); };
+$('#btn-refresh').onclick=()=>{ send({action:'refresh'}); send({action:'recentes'}); const ch=chatAberto(); if(ch) send({action:'abrir_chat', channel:ch}); toast(T`Lendo o Slack agora`); };
 $('#brand').innerHTML=LOGO+'<span>Fio</span>';
 $('#btn-ajustes').innerHTML=ICON.gear;
 setInterval(()=>{ if(!D || document.hidden) return; renderStatus(); renderSide(); renderTop();
