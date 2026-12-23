@@ -33,14 +33,18 @@ function carregar(api, semDoc, config) {
   const F = new Function(...Object.keys(g), fs.readFileSync(AGENT, "utf8") + "\nreturn window.__FIO;")(...Object.values(g));
   return { F, doc, ouvintes, chamadas, obs: (n) => obsCb([{ addedNodes: [n] }]) };
 }
-// páginas como o Slack: history da mais nova para a mais antiga, replies da mais antiga para a mais nova
+// páginas como o Slack: history da mais nova para a mais antiga (só com oldest, começando pelas mais antigas), replies
+// da mais antiga para a mais nova
 function pagina(l, p) {
   const lim = +p.limit, cur = +(p.cursor || 0);
   return { ok: true, messages: l.slice(cur, cur + lim), has_more: cur + lim < l.length,
            response_metadata: { next_cursor: cur + lim < l.length ? String(cur + lim) : "" } };
 }
 function historia(desc, p) {
-  return pagina(desc.filter((x) => (!p.oldest || +x.ts > +p.oldest) && (!p.latest || +x.ts < +p.latest)), p);
+  const l = desc.filter((x) => (!p.oldest || +x.ts > +p.oldest) && (!p.latest || +x.ts < +p.latest));
+  if (!p.oldest || p.latest) return pagina(l, p);
+  const r = pagina(l.slice().reverse(), p);
+  return { ...r, messages: r.messages.reverse() };
 }
 function respostas(l, p) {
   const raiz = l[0];
@@ -169,6 +173,33 @@ const msg = (t, txt, extra) => ({ type: "message", ts: t, user: "U0ANA01", text:
     r.extras = [a.conversas.map((x) => x.label), b.conversas.map((x) => x.label), n, infos(),
                 ch.mensagens[0].userName, ch.mensagens[0].user, ch.mensagens[0].sistema, ch.mensagens[1].arquivos.map((f) => f.tipo)];
   }
+  // 7b) a barra lateral do Slack: a ordem das seções, o que cada uma mostra, o emoji do espaço e as marcas das conversas
+  {
+    const sec = (id, tipo, prox, ids, x) => ({ channel_section_id: id, name: id, type: tipo, next_channel_section_id: prox, channel_ids_page: { channel_ids: ids || [] }, ...x });
+    const secs = [sec("S2", "stars", "S3"), sec("S3", "standard", "S4", ["C2", "G9"], { emoji: ":norte:" }), sec("S1", "standard", "S2", ["C1"], { emoji: "rocket" }),
+                  sec("S4", "direct_messages", "S5"), sec("S5", "channels", "S6"), sec("S6", "slack_connect", null)];
+    let prefs = { sidebar_behavior: "hide_read_channels_unless_starred", channel_sort: "recent_dms", should_show_connect_section: false,
+      channel_sections: JSON.stringify({ S1: { sidebar: "mentions", c: "1", sort: "priority" }, S4: { sidebar: "all", c: "0" } }),
+      all_notifications_prefs: JSON.stringify({ channels: { C2: { muted: true } } }) }, boot = true;
+    const gente = { U0ME001: {}, U0ANA01: {}, U0APP: { is_bot: true, agent_status: "not_an_agent" }, U0IA: { is_bot: true, agent_status: "agent" }, U0SIS: { profile: { always_active: true } } };
+    const conv = [{ id: "C1", name: "a", priority: 0.123456 }, { id: "C2", name: "b" }, { id: "C3", name: "c", is_ext_shared: true },
+      ...Object.keys(gente).map((u, i) => ({ id: "D" + i, is_im: true, user: u, properties: i === 1 ? { is_dormant: true } : {} })), { id: "G9", is_mpim: true, name: "mpdm-rui--ana--lucas-1" }];
+    const { F, chamadas } = carregar((m, p) => m === "users.channelSections.list" ? { ok: true, channel_sections: secs }
+      : m === "client.userBoot" ? (boot ? { ok: true, prefs, starred: ["C3"] } : { ok: false, error: "fatal_error" })
+      : m === "emoji.list" ? { ok: true, emoji: { norte: "alias:sul", sul: "https://t/sul.png" } }
+      : m === "client.counts" ? { ok: true, channels: [{ id: "C1", latest: ts(-10) }, { id: "C2", latest: ts(-40 * 86400) }, { id: "C3", latest: ts(-10) }], ims: [0, 1, 2, 3, 4].map((i) => ({ id: "D" + i, latest: ts(-40 * 86400) })) }
+      : m === "users.conversations" ? { ok: true, channels: conv }
+      : m === "users.info" ? { ok: true, user: { id: p.user, name: p.user.toLowerCase(), real_name: p.user, ...gente[p.user] } } : { ok: false });
+    const ver = async () => (await F.secoes()).secoes.map((s) => [s.id, s.mostra, s.ordem, s.recolhida, s.ids.join("+"), s.emoji, s.imagem || "", !!s.fora].join(" "));
+    r.secoes = [await ver()];
+    const rec = await F.recentes(50, ["G9"]);
+    r.marcas = rec.conversas.map((c) => c.id + ":" + ["app", "externa", "muda", "parada", "eu", "fechada", "prioridade"].filter((k) => c[k]).map((k) => k + (k === "prioridade" ? c[k] : "")).join("+"));
+    boot = false; agora += 6 * 60000;
+    r.secoes.push((await ver())[0]);                                                      // sem resposta: fica com o que já sabia
+    boot = true; prefs = { sidebar_behavior: "show_mentions_only", channel_sort: "recent" }; await F.secoes();
+    r.secoes.push((await ver()).map((x) => x.split(" ").slice(1, 4).join(" ")).join(","));
+    r.secoes.push(chamadas.filter((c) => c[0] === "client.userBoot").length);
+  }
   const ana = (m) => (m === "users.info" ? { ok: true, user: { name: "ana", real_name: "Ana Prado" } } : { ok: false });
   // 8) resposta numa thread fora das 30 últimas e, logo depois, uma mensagem solta (o last_ts passa da resposta
   //    antes da varredura da semana): raiz sem resposta (acompanhada agora) e com respostas (Fio antigo, sem mapa)
@@ -231,6 +262,27 @@ const msg = (t, txt, extra) => ({ type: "message", ts: t, user: "U0ANA01", text:
     const { F, chamadas } = carregar((m, p) => m === "conversations.history" ? historia(desc, p) : ana(m));
     for (let k = 0; k < 3; k++) { await F.history("C1", desc[0].ts, null, {}); agora += 121000; }
     r.parado = chamadas.filter((c) => c[0] === "conversations.history").length;
+  }
+  // 10b) a consulta leve diz o que pode esperar você; a coleta pedida na hora não espera os 2 min da semana inteira
+  {
+    agora = NOW * 1000;
+    const { F, chamadas } = carregar((m, p) => m === "conversations.history" ? historia([msg(ts(-50), "oi")], p)
+      : m === "client.counts" ? { ok: true, channels: [{ id: "C1", latest: ts(-50), mention_count: 2 }, { id: "C2", latest: ts(-60), mention_count: 0 }],
+        ims: [{ id: "D1", latest: ts(-5), mention_count: 1 }], mpims: [{ id: "G1", latest: null }], threads: { has_unreads: true, mention_count: 3 } } : ana(m));
+    const u = await F.ultimas();
+    r.leve = [u.diretas, u.marcas, Object.keys(u.ultimas).length];
+    for (const inteira of [undefined, undefined, true]) await F.history("C1", ts(-100), null, {}, inteira);
+    r.inteira = chamadas.filter((c) => c[0] === "conversations.history").map((c) => Number(c[1].limit));
+  }
+  // 10c) conversa movimentada: o print e os áudios que acabaram de chegar vêm (sem texto, vale o nome do arquivo), e no
+  // canal com mais de 200 mensagens na semana também
+  {
+    agora = NOW * 1000;
+    const desc = [msg(ts(-10), "", { subtype: undefined, files: [{ name: "audio_message.m4a", subtype: "slack_audio" }] }), msg(ts(-20), "", { files: [{ name: "image.png" }] })];
+    for (let i = 0; i < 260; i++) desc.push(msg(ts(-100 - i * 60), "m" + i, { user: "U0ME001" }));
+    const { F } = carregar((m, p) => m === "conversations.history" ? historia(desc, p) : ana(m));
+    const l = (await F.ler("D1", null, ts(-7 * 86400), 20)).messages, h = (await F.history("C1", ts(-3600), null, {})).messages;
+    r.movimentada = [l.length, ...l.slice(-3).map((x) => x.text), h.length, h[h.length - 1].text, (await F.ler("D1", null, ts(-150), 20)).messages.length];
   }
   // 11) a segunda página de uma thread falha: ler() avisa que ficou pela metade, e a coleta do canal não dá a thread
   //     como lida até o fim (aponta para onde parou e a próxima segue dali)

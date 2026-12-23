@@ -629,7 +629,7 @@ class Store:
             for pre in ("ok:pend:", "pend:"):   # "Já resolvi": vale enquanto o Claude vir o mesmo pedido
                 if chave.startswith(pre):
                     c = seg.get(conversa(chave[len(pre):])) or {}
-                    return bool((c.get("analise") or {}).get("pendente_resposta"))
+                    return bool((c.get("analise") or {}).get("pendente_resposta") or c.get("esperando"))
             if chave.startswith("ok:"):
                 return not isinstance(quando, (int, float)) or quando > velho
             for pre in ("tar:", "ag:"):

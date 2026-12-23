@@ -50,13 +50,16 @@ Em janelas estreitas ou com o painel fechado, os detalhes aparecem na própria l
 - **Responder** distingue os pedidos de hoje dos anteriores. Menções na mesma
   thread aparecem juntas, a mais recente primeiro. Uma mensagem encontrada
   pelo grupo e pela busca aparece uma vez. Clique na mensagem para ir até ela
-  ou em *Responder na thread* para abrir a conversa.
+  ou em *Responder na thread* para abrir a conversa. Mensagem direta aparece aqui
+  em uns 30 segundos e marcação em até um minuto, também nas conversas
+  acompanhadas: o Claude lê depois e completa com o resumo e as tarefas.
 - **Tarefas** reúne as anotações pessoais e os pedidos das conversas acompanhadas.
   Clique no círculo para concluir. Se precisar, use *Desfazer* ou procure a
   tarefa em *Concluídas* para reabri-la.
 - **Prometi** reúne os compromissos que você assumiu. Confira para quem é a
   entrega, volte à mensagem original ou marque o compromisso como entregue.
-- **Aguardando** mostra seus pedidos a outras pessoas. Use *Lembrar se ninguém
+- **Aguardando** mostra seus pedidos a outras pessoas. Uma pergunta sua entra aqui
+  depois de meia hora sem resposta. Use *Lembrar se ninguém
   responder* para escolher quando conferir. A pergunta e o lembrete ocupam
   uma linha. Você pode mudar ou cancelar o lembrete. Se o Fio não conseguir
   verificar a resposta, ele pede que você confira a conversa.
@@ -148,11 +151,18 @@ mostra o que ela ainda precisa devolver. Selecione um nome para conferir os
 pedidos, abrir a conversa de origem ou mandar uma mensagem direta.
 
 Use o **+** de **Acompanhadas** para escolher as conversas que o Claude pode
-ler. Abaixo, em **Slack**, abra *Favoritas*, *Diretas* ou *Canais e projetos*.
+ler. Abaixo, em **Slack**, estão as mesmas seções da sua barra lateral de lá.
 Você pode conversar pelo Fio sem acompanhar o canal. Tarefas pessoais vinculadas
 a mensagens continuam acessíveis no painel da conversa. Clique em **Acompanhadas**
 para recolher a lista. Com mais de cinco conversas ela rola no próprio espaço, e as
 que pedem algo de você ficam em cima.
+
+A parte **Slack** da lateral copia a sua barra de lá: as seções na mesma ordem, com o emoji,
+as conversas com estrela, a ordem das conversas e o que cada seção mostra (tudo, só as não lidas,
+só as menções ou só as ativas). Mudou no Slack, o Fio acompanha em até uns 7 minutos. Aplicativos e
+Salesforce ficam de fora, mas a conversa com um aplicativo ainda aparece na busca. Recolher uma seção no Fio não muda nada no
+Slack, e a seção recolhida continua mostrando o que tem novidade. A estrela do Fio é separada: as
+conversas marcadas nela aparecem em *Favoritas do Fio*.
 
 - Ao abrir uma conversa, você chega à primeira mensagem não lida carregada.
   Role para cima para buscar o histórico sem perder a posição. O aviso de novas
@@ -579,6 +589,7 @@ tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em
 | `ui/pendencias.css`, `ui/conversa.css`, `ui/pessoas.css`, `ui/preferencias.css` | estilos das áreas de trabalho |
 | `ui/js/idioma.js`, `ui/idiomas/` | idioma da janela: a chave de cada texto é a frase em português; um dicionário por idioma |
 | `ui/js/base.js` | estado, ícones, emojis, texto do Slack → HTML, pendências |
+| `ui/js/emojis.js` | nomes de emoji que o seletor não mostra (seções e mensagens do Slack usam) |
 | `ui/js/lateral.js` | barra de cima, lateral (seções do Slack) e barra de baixo |
 | `ui/js/chat.js` | mensagens, caixa de escrever, anexos, @menção, emojis, menus |
 | `ui/js/rascunhos.js` | gravação por conversa e por thread, revisão de rascunhos e agendadas |

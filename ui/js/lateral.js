@@ -137,7 +137,7 @@ function instalarDivisores(){
 instalarDivisores();
 
 // ======================================================================
-// lateral: atalhos do Fio + as seções do seu Slack
+// lateral: atalhos do Fio + a barra lateral do seu Slack
 // ======================================================================
 function casa(txt){ return !UI.q || combinarBusca(UI.q,txt); }
 // A consulta no Slack é uma ação separada. Digitar só filtra o que já está no Fio.
@@ -198,6 +198,8 @@ function iconeConversa(r){
   return `<span class="ci">${ICON.hash}</span>`;
 }
 function nomeCurto(r){ return r.tipo==='dm'||r.tipo==='canal'||r.tipo==='privado' ? String(r.label||'').replace(/^[#@]/,'') : r.label; }
+// tem algo novo para você; a conversa silenciada só conta quando mencionam você, como no Slack
+function novaNaLateral(r){ return !!(r.mentions || (r.unread && !r.muda)); }
 function itemConversa(r, pend){
   const sel = UI.sel==='c:'+r.id ? ' sel' : '';
   const seg = !!(D.seguidas||{})[r.id];
@@ -206,7 +208,7 @@ function itemConversa(r, pend){
   const fim = r.mentions ? `<span class="badge" role="img" aria-label="${r.mentions>1?T`${r.mentions} menções`:T`1 menção`}">${r.mentions}</span>` : '';
   // mensagem direta: dá para arrastar o nome para Pessoas (modo líder)
   const arr = r.tipo==='dm' && liderOn() ? attrPessoa(uidDaDM(r), nomeCurto(r), r.avatar) : '';
-  return `<button class="conv${sel}${r.unread?' unread':''}" data-abrir="${esc(r.id)}"${sel?' aria-current="true"':''} title="${esc(r.label)}" ${arr}>${iconeConversa(r)}<span class="nm">${esc(nomeCurto(r))}</span>${marcas}${fim}</button>`;
+  return `<button class="conv${sel}${novaNaLateral(r)?' unread':''}" data-abrir="${esc(r.id)}"${sel?' aria-current="true"':''} title="${esc(r.label)}" ${arr}>${iconeConversa(r)}<span class="nm">${esc(nomeCurto(r))}</span>${marcas}${fim}</button>`;
 }
 function estadoSeguida(c, fila){
   const a=c.analise, oc=D.ocupado?.[c.k];
@@ -238,7 +240,7 @@ function itemSeguida(c, {cor,estado}){
 }
 function secao(id,titulo,conversas,corpo,padrao=true){
   const fechada=!UI.q && (UI.fechadas[id]??padrao);
-  const novas=new Set(conversas.filter(r=>r.unread||r.mentions).map(r=>r.id)).size;
+  const novas=new Set(conversas.filter(novaNaLateral).map(r=>r.id)).size;
   return `<button class="sec${fechada?' fechada':''}" data-sec="${esc(id)}" aria-expanded="${!fechada}">${ICON.chev}<span>${esc(titulo)}</span>
     <span class="n${novas?' warn':''}">${novas?novas+(novas===1?T` nova`:T` novas`):conversas.length}</span></button>
     <div class="sec-corpo" ${fechada?'inert':''}><div>${corpo}</div></div>`;
@@ -265,6 +267,11 @@ function bordaSeguidas(){
 $('#list').addEventListener('scroll',e=>{ if(e.target.id==='seguidas') bordaSeguidas(); },true);
 function alternarSecao(el){
   const fechada=el.getAttribute('aria-expanded')==='true';
+  if(el.dataset.slack){   // seção do Slack: recolhida, ainda mostra as conversas com algo novo
+    UI.fechadas[el.dataset.sec]={fechada,slack:el.dataset.slack==='1'};
+    localStorage.setItem('fio.fechadas',JSON.stringify(UI.fechadas));
+    renderSide(); return;
+  }
   UI.fechadas[el.dataset.sec]=fechada;
   localStorage.setItem('fio.fechadas',JSON.stringify(UI.fechadas));
   el.classList.toggle('fechada',fechada);
@@ -291,40 +298,70 @@ function navegacao(fila){
     ${liderOn()?`<div class="zona" data-zona="equipe">${pessoas}<div class="zona-dica">${ICON.plus} ${T`Solte para pôr na equipe`}</div></div>`:pessoas}
     ${nav('lista:rascunhos',ICON.pen,ags&&!ras?T`Agendadas`:T`Rascunhos`,UI.sel==='lista:rascunhos',n(ras+ags))}`;
 }
-function secoesSlack(fila){
-  const rec=D.recentes||[], porId=new Map(rec.map(r=>[r.id,r]));
-  const pend=new Set(fila.filter(pedeResposta).map(i=>i.alvo.channel));
-  const linhas=(id,rs)=>lista(id,rs.map(r=>itemConversa(r,pend.has(r.id))),14);
-  const filtrar=rs=>rs.filter(r=>r && casa(r.label));
-  const novas=r=>!!(r.unread||r.mentions);
-  const ordenar=rs=>rs.sort((a,b)=>Number(novas(b))-Number(novas(a))||Number(b.latest||0)-Number(a.latest||0));
-  if(UI.q){
-    const todos=ordenar(filtrar(rec).filter(r=>!D.seguidas?.[r.id]));
-    return todos.length?`<div class="rotulo-fio">${T`Conversas`}</div>${linhas('busca',todos)}`:'';
-  }
-  if(!rec.length && !D.slack_ok) return `<div class="rotulo-fio">Slack</div><div class="side-empty">${T`Suas conversas aparecem aqui quando o Slack estiver conectado.`}</div>`;
+// ---------- a barra lateral do seu Slack: as mesmas seções, na mesma ordem, com o que cada uma mostra ----------
+// Aplicativos, agentes e Salesforce ficam de fora. As conversas de uma seção desconhecida vão para Canais ou Diretas.
+const SECOES_SLACK=new Set(['standard','stars','channels','direct_messages','slack_connect']);
+const porNome=new Intl.Collator(undefined,{sensitivity:'base',numeric:true});
+const ORDENS_SLACK={
+  nome:(a,b)=>Number(!!b.eu)-Number(!!a.eu)||porNome.compare(nomeCurto(a),nomeCurto(b)),
+  recente:(a,b)=>Number(b.latest||0)-Number(a.latest||0),
+  prioridade:(a,b)=>(b.prioridade||0)-(a.prioridade||0),
+};
+// Recolher aqui não mexe no Slack. Quando você recolhe ou abre a seção lá, o Fio volta a seguir o Slack.
+function recolhidaSlack(s){
+  const id='slack:'+s.id, sua=UI.fechadas[id];
+  if(!sua || sua.slack===!!s.recolhida) return sua ? sua.fechada : !!s.recolhida;
+  delete UI.fechadas[id]; localStorage.setItem('fio.fechadas',JSON.stringify(UI.fechadas));
+  return !!s.recolhida;
+}
+function apareceNaSecao(s,r,recolhida){
+  if(UI.sel==='c:'+r.id) return true;
+  if(novaNaLateral(r)) return recolhida || s.mostra!=='mencoes' || !!r.mentions;
+  if(recolhida || s.mostra==='nao_lidas' || s.mostra==='mencoes' || (r.muda && s.sem_mudas)) return false;
+  return !(r.parada && s.mostra==='ativas');
+}
+function secaoSlack(s,rs,linha){
+  const id='slack:'+s.id, recolhida=recolhidaSlack(s);
+  const vis=UI.todas[id]&&!recolhida?rs:rs.filter(r=>apareceNaSecao(s,r,recolhida));
+  const nome=s.nome||{stars:T`Com estrela`,channels:T`Canais`,direct_messages:T`Diretas`,slack_connect:'Slack Connect'}[s.tipo]||'';
+  const emoji=s.imagem?`<img class="emo" src="${esc(s.imagem)}" alt="">`:s.emoji?emojiHTML(s.emoji)||'':'';
+  const corpo=lista(id,vis.map(linha),60)||(recolhida?'':`<button class="more" data-todas="${esc(id)}">${T`Mostrar todas (${rs.length})`}</button>`);
+  return `<button class="sec${recolhida?' fechada':''}" data-sec="${esc(id)}" data-slack="${s.recolhida?1:0}" aria-expanded="${!recolhida}">${ICON.chev}${emoji}<span>${esc(nome)}</span>
+    ${recolhida?`<span class="n">${rs.length}</span>`:''}</button><div class="sec-corpo">${corpo}</div>`;
+}
+// Cada conversa na seção dela. Fora das suas seções: diretas em Diretas, canais em Canais, os de fora da empresa em Slack Connect.
+function conversasPorSecao(){
+  const rec=D.recentes||[], porId=new Map(rec.map(r=>[r.id,r])), usadas=new Set();
   // Uma conversa parada pode ficar fora das recentes. Se o Fio souber o nome, ela continua na lateral.
   const achar=id=>{ const r=porId.get(id), nome=r?'':nomeConversa(id); return r||(nome!==id?{id,label:nome,tipo:tipoDe(nome)}:null); };
-  const fav=filtrar((D.favoritos||[]).map(achar));
-  const diretas=ordenar(rec.filter(r=>['dm','grupo'].includes(r.tipo)&&(r.latest||novas(r))));
-  const usadas=new Set(), projetos=[];
-  let grupos='';
-  for(const s of D.secoes||[]){
-    if(!['standard','stars'].includes(s.tipo)) continue;
-    const rs=filtrar((s.ids||[]).map(achar));
-    if(!rs.length) continue;
-    for(const r of rs) usadas.add(r.id);
-    projetos.push(...rs);
-    grupos+=secao(s.id,s.nome||T`Com estrela`,rs,linhas(s.id,rs),false);
+  const secoes=(D.secoes||[]).filter(s=>SECOES_SLACK.has(s.tipo)&&!s.fora).map(s=>({...s,conversas:[]}));
+  for(const s of secoes) for(const id of s.ids||[]){
+    const r=usadas.has(id)?null:achar(id);
+    if(r){ usadas.add(id); if(!r.fechada) s.conversas.push(r); }
   }
-  const canais=ordenar(rec.filter(r=>['canal','privado'].includes(r.tipo)&&!usadas.has(r.id)));
-  projetos.push(...canais);
-  if(canais.length) grupos+=grupos?secao('canais',T`Outros canais`,canais,linhas('canais',canais),false):linhas('canais',canais);
-  const vazio=t=>`<div class="side-empty">${esc(t)}</div>`;
+  const daqui=tipo=>secoes.find(s=>s.tipo===tipo);
+  const geral=tipo=>{ let s=daqui(tipo); if(!s) secoes.push(s={id:tipo,tipo,mostra:'tudo',ordem:'nome',conversas:[]}); return s; };
+  for(const r of rec){
+    if(usadas.has(r.id) || r.fechada) continue;
+    const direta=['dm','grupo'].includes(r.tipo);
+    if(direta && (r.app || !(Number(r.latest)>0 || novaNaLateral(r)))) continue;
+    ((r.externa && daqui('slack_connect')) || geral(direta?'direct_messages':'channels')).conversas.push(r);
+  }
+  for(const s of secoes) s.conversas.sort((a,b)=>(ORDENS_SLACK[s.ordem]||ORDENS_SLACK.nome)(a,b)||ORDENS_SLACK.nome(a,b));
+  return {achar, secoes:secoes.filter(s=>s.conversas.length)};
+}
+function secoesSlack(fila){
+  const rec=D.recentes||[], pend=new Set(fila.filter(pedeResposta).map(i=>i.alvo.channel)), linha=r=>itemConversa(r,pend.has(r.id));
+  if(UI.q){
+    const todos=rec.filter(r=>casa(r.label)&&!D.seguidas?.[r.id])
+      .sort((a,b)=>Number(novaNaLateral(b))-Number(novaNaLateral(a))||ORDENS_SLACK.recente(a,b));
+    return todos.length?`<div class="rotulo-fio">${T`Conversas`}</div>${lista('busca',todos.map(linha),14)}`:'';
+  }
+  if(!rec.length && !D.slack_ok) return `<div class="rotulo-fio">Slack</div><div class="side-empty">${T`Suas conversas aparecem aqui quando o Slack estiver conectado.`}</div>`;
+  const {achar,secoes}=conversasPorSecao(), fav=(D.favoritos||[]).map(achar).filter(Boolean);
   return '<div class="rotulo-fio">Slack</div>'+
-    secao('favoritas',T`Favoritas`,fav,linhas('favoritas',fav)||vazio(T`Clique na estrela de uma conversa para fixá-la aqui.`))+
-    secao('diretas',T`Diretas`,diretas,linhas('diretas',diretas)||vazio(T`Nenhuma conversa direta recente.`))+
-    secao('projetos',T`Canais e projetos`,projetos,grupos||vazio(D.slack_ok?T`Nenhum canal disponível.`:T`Conecte o Slack para ver seus canais.`));
+    (fav.length?secao('favoritas',T`Favoritas do Fio`,fav,lista('favoritas',fav.map(linha),14)):'')+
+    (secoes.map(s=>secaoSlack(s,s.conversas,linha)).join('')||`<div class="side-empty">${T`Nenhum canal disponível.`}</div>`);
 }
 const ultimasSeguidas=new Map();
 function renderSide(){
@@ -341,10 +378,10 @@ function renderSide(){
   if(busca && !slack && !visiveis.length && !busca.quantidade)
     h+=`<div class="side-empty">${UI.q.length<2?T`Digite mais uma letra para incluir as tarefas e os rascunhos.`:T`Nenhum resultado no Fio.`}</div>`;
   if(L._html!==h){
-    const foco=L.contains(document.activeElement) && document.activeElement.matches('.recolher'), dentro=$('#seguidas')?.scrollTop||0;
+    const foco=L.contains(document.activeElement) && document.activeElement.dataset.sec, dentro=$('#seguidas')?.scrollTop||0;
     L.innerHTML=h; L._html=h; L.scrollTop=L._busca===UI.q?st:0; L._busca=UI.q;
     if($('#seguidas')) $('#seguidas').scrollTop=dentro;
-    if(foco) $('.recolher',L)?.focus({preventScroll:true});
+    if(foco) $$('[data-sec]',L).find(b=>b.dataset.sec===foco)?.focus({preventScroll:true});
     bordaSeguidas();
   }
   // Compara o timestamp da mensagem, nunca a hora da sincronização.

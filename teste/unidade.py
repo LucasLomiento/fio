@@ -1625,6 +1625,7 @@ def _ponte_sem_slack():
     b._aprendendo, b._estilo_tentado, b.ocupado, b._lendo, b._depois_ler = False, 0.0, {}, set(), {}
     b._acompanhar, b._atualizar_recentes = Mock(return_value=False), Mock(return_value=False)
     b._ver_cobrancas, b._notificar = Mock(return_value=False), Mock()
+    b._em_fundo = lambda fn, *args: fn(*args)   # a leitura do Claude na hora, sem outra thread
     return b
 
 
@@ -2328,6 +2329,10 @@ def agente_no_node_threads_nomes_menu_e_inicio():
     igual(v["menu"], [True, False, True, False], "o item entra só no menu da mensagem, logo depois do clique")
     igual(v["nomes"], ["U0ANA01", "U0ANA01", "Ana Prado", "U0SUMIU", "Ana, Bia"], "falha de rede não fica para sempre")
     igual(v["threads"], [10, 2, 12], "a thread que passou das 10 vem na coleta seguinte")
+    igual((list(v["leve"][0]), v["leve"][1:]), (["D1", "G1"], [{"C1": 2, "threads": 3}, 4]), "diretas, e marcações por canal e nas threads")
+    igual(v["inteira"], [200, 30, 200], "a semana a cada 2 min, ou já quando a ponte pede")
+    igual(v["movimentada"], [20, "m0", "📎 image.png", "📎 audio_message.m4a", 61, "📎 audio_message.m4a", 3],
+          "as mais novas, mesmo com muita conversa na semana")
     igual(v["longa"], [81, "raiz", "resposta 250", 201, "resposta 250", 201, "raiz", "resposta 250", [True, False],
                        "http://t/1024", "[]"], "thread longa pelo fim, resposta na thread, imagem grande, edição")
     igual(v["recentes"], ["#geral", "#geral"], "a lista de conversas não perde os nomes numa falha")
@@ -2640,7 +2645,30 @@ def agente_favorita_parada_tipo_de_arquivo_e_apagada():
 
 
 @teste
+def a_lateral_segue_a_barra_do_slack():
+    import json
+    import subprocess
+    if not shutil.which("node"):
+        print("        (sem node: pulado)")
+        return
+    r = subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "agente.js")],
+                       capture_output=True, text=True, timeout=60)
+    v = json.loads((r.stdout.strip().splitlines() or ["{}"])[-1])
+    certo("erro" not in v and v.get("secoes"), v.get("erro") or r.stderr[-400:])
+    igual(v["secoes"][0], ["S1 mencoes prioridade true C1 rocket  false", "S2 ativas nome false C3   false",
+                           "S3 ativas nome false C2+G9 sul https://t/sul.png false", "S4 tudo recente false    false",
+                           "S5 nao_lidas nome false    false", "S6 nao_lidas nome false    true"],
+          "na ordem do Slack, com o ajuste de cada seção, a estrela de lá e o emoji do espaço")
+    igual(v["secoes"][1], v["secoes"][0][0], "uma falha não apaga os ajustes conhecidos")
+    igual(v["secoes"][2], ",".join(["mencoes recente false"] * 3 + ["nao_lidas recente false"] + ["mencoes recente false"] * 2), "o ajuste geral vale para todas")
+    igual(v["secoes"][3], 3, "os ajustes são relidos a cada 5 min, não a cada leitura")
+    igual(v["marcas"], ["C1:prioridade0.12", "C3:externa", "C2:muda+parada", "D0:eu", "D1:parada", "D2:app", "D3:", "D4:app", "G9:fechada"],
+          "app e robô do sistema saem das diretas, o agente de IA fica; parada, silenciada, de fora e fechada")
+
+
+@teste
 def recentes_pedem_favoritas_e_secoes_do_slack():
+    import json
     from unittest.mock import Mock
     with _estado_local():
         b = _ponte_sem_slack()
@@ -2656,6 +2684,13 @@ def recentes_pedem_favoritas_e_secoes_do_slack():
         igual((b.store.data["secoes"], b.store.data["recentes"][0]["label"]), (secoes, "#fixada"))
         b._call = Mock(side_effect=lambda expr, timeout=25: {"ok": True, "secoes": []} if "secoes()" in expr else {"ok": False})
         certo(b._atualizar_recentes(), "seções novas contam como mudança mesmo com a lista falhando")
+        responde = {"ok": True, "ajustes": True, "secoes": [{"id": "S1", "tipo": "standard", "ids": ["C1"], "mostra": "ativas", "ordem": "recente", "recolhida": True}]}
+        b._call = Mock(side_effect=lambda expr, timeout=25: json.loads(json.dumps(responde)) if "secoes()" in expr else {"ok": False})
+        b._atualizar_recentes()
+        responde = {"ok": True, "ajustes": False, "secoes": [{"id": "S1", "tipo": "standard", "ids": ["C1", "C2"], "mostra": "tudo", "ordem": "nome", "recolhida": False}]}
+        b._atualizar_recentes()
+        [s] = b.store.data["secoes"]
+        igual([s["ids"], s["mostra"], s["ordem"], s["recolhida"]], [["C1", "C2"], "ativas", "recente", True], "sem os ajustes do Slack, valem os últimos conhecidos")
 
 
 @teste
@@ -3744,18 +3779,23 @@ def slack_recem_conectado_nao_mostra_sem_resposta():
         b._ciclo()
         igual(visto[0], (True, 0), "acabou de conectar: a janela mostra Slack conectado")
         igual(visto[-1], (True, 1765000000.0), "no fim do ciclo, a última resposta boa")
-        # a hora do Slack vai antes de cada leitura do Claude (que segura o ciclo)
+        # a leitura do Claude não segura o ciclo: ele termina, com a hora do Slack, antes de ela responder
         del b._acompanhar
         b._buscado, b._latest_visto, b._coletar = {}, {}, Mock(return_value=0)
         b.store.data["ultimo_ciclo"] = 0
         b.store.data["seguidas"]["C1"] = {"channel": "C1", "name": "#a", "mensagens": [_m(T0)], "pendentes": [],
                                           "caderno": None, "analise": None, "adicionado": T0}
-        horas = []
-        b._ler = Mock(side_effect=lambda k, modo: horas.append(b.store.data["ultimo_ciclo"]) or True)
+        fila = []
+        b._em_fundo = lambda fn, *args: fila.append((fn, args))
+        b._ler = Mock(return_value=True)
         b._call = Mock(side_effect=lambda expr, timeout=25: 1765000000000 if "ultimoOk" in expr
-                       else {"ok": True, "ultimas": {}})
-        b._acompanhar()
-        igual(horas, [1765000000.0], "a hora vai antes da leitura")
+                       else {"ok": True, "ultimas": {}} if "ultimas" in expr else [])
+        b._ciclo()
+        b._ciclo()
+        igual((b.store.data["ultimo_ciclo"], b._ler.call_count, len(fila)), (1765000000.0, 0, 1), "uma fila por vez")
+        [(fn, args)] = fila
+        fn(*args)
+        igual(([c.args for c in b._ler.call_args_list], b._lendo_fila, b._quer_rapida), ([("C1", "novas")], False, True))
         # o Slack respondeu neste ciclo: vale a hora de agora (duas leituras de 2 min não viram "sem resposta")
         b._inicio_ciclo = time.time() - 300
         b._call = Mock(return_value=(time.time() - 240) * 1000)
@@ -3764,6 +3804,171 @@ def slack_recem_conectado_nao_mostra_sem_resposta():
         b._inicio_ciclo = time.time()
         b._ver_lido()
         certo(b.store.data["ultimo_ciclo"] < time.time() - 200, "sem resposta neste ciclo: a hora para")
+
+
+def _conversa(ch, msgs, **x):
+    """Uma conversa acompanhada em que o Claude ainda não leu nada de msgs."""
+    return {"channel": ch, "name": "#aurora", "mensagens": msgs, "pendentes": [m["ts"] for m in msgs], "analise": None, **x}
+
+
+def _dita(t, quem, texto, **x):
+    return {"ts": f"{t:.6f}", "user": quem, "userName": {ME: "Lucas", "U0ANA01": "Ana Prado"}.get(quem, "Rui Campos"),
+            "text": texto, "eu": quem == ME, **x}
+
+
+@teste
+def pedido_na_conversa_acompanhada_nao_espera_o_claude():
+    import time
+    t = time.time() - 600
+    ana, eu, rui = "U0ANA01", ME, "U0RUI01"
+    marca = _dita(t, ana, "@Lucas revisa o contrato?", mencionaMe=True)
+    e = PD.esperando(_conversa("C1", [_dita(t - 9, rui, "bom dia"), marca, _dita(t + 5, rui, "subi")]))
+    igual((e["texto"], e["de"], e["ultima_ts"], e["desde"], e["n"], e["pessoas"]),
+          ("@Lucas revisa o contrato?", "Ana Prado", marca["ts"], marca["ts"], 1, ["Ana Prado"]), "quem marcou, e não quem falou por último")
+    igual(PD.esperando(_conversa("C1", [_dita(t, ana, "revisa o contrato?")])), None, "no canal, só quando marcam você")
+    igual(PD.esperando(_conversa("C1", [marca, _dita(t + 9, eu, "feito")])), None, "respondeu logo abaixo")
+    na = _dita(t, ana, "@Lucas e aí?", mencionaMe=True, thread_ts="5.000000")
+    igual(PD.esperando(_conversa("C1", [na, _dita(t + 9, eu, "outro assunto")]))["thread_ts"], "5.000000", "respondeu fora da thread: continua")
+    igual(PD.esperando(_conversa("C1", [na, _dita(t + 9, eu, "sim", thread_ts="5.000000")])), None, "respondeu na thread")
+    igual(PD.esperando(_conversa("C1", [marca, _dita(t + 9, eu, "sim", thread_ts=marca["ts"])])), None, "abriu a thread dela")
+    igual(PD.esperando({**_conversa("C1", [marca]), "pendentes": []}), None, "o Claude leu: vale o que ele disser")
+    igual(PD.esperando(_conversa("C1", [{**marca, "bot": True}])), None, "aplicativo não espera resposta")
+    igual(PD.esperando(_conversa("C1", [_dita(t - 8 * 86400, ana, "@Lucas oi", mencionaMe=True)])), None, "de mais de uma semana")
+    igual(PD.esperando(_conversa("D1", [_dita(t, ana, "subi o texto"), _dita(t + 2, ana, "dá uma olhada")]))["ultima_ts"],
+          f"{t + 2:.6f}", "direta: qualquer mensagem")
+    igual(PD.esperando(_conversa("D1", [_dita(t, ana, "valeu!"), _dita(t + 2, ana, "👍")])), None, "só agradeceu")
+
+
+@teste
+def pergunta_sem_resposta_entra_em_aguardando_depois_de_meia_hora():
+    import time
+    agora = time.time()
+    ana, eu, rui = "U0ANA01", ME, "U0RUI01"
+
+    def ver(c, k=None, grupos=()):
+        return [(x["key"], x["quem"], x["seguida"]) for x in PD.perguntas_seguidas({k or c["channel"]: c}, grupos, agora)]
+    t = agora - 1900
+    q = _dita(t, eu, "@Rui Campos consegue ver o build?", marquei=[rui])
+    achou = [(f"ao:C1:{q['ts']}", "Rui Campos", "C1")]
+    igual(ver(_conversa("C1", [q])), achou, "canal, com alguém marcado")
+    igual(ver(_conversa("C1", [_dita(agora - 1700, eu, "@Rui consegue?", marquei=[rui])])), [], "menos de meia hora")
+    igual(ver(_conversa("C1", [_dita(t, eu, "alguém consegue ver?")])), [], "solta no canal, sem marcar ninguém")
+    igual(ver(_conversa("C1", [q, _dita(t + 9, rui, "vejo já", thread_ts=q["ts"])])), [], "respondeu na thread")
+    igual(ver(_conversa("C1", [q, _dita(t + 9, rui, "@Lucas vejo já", mencionaMe=True)])), [], "respondeu solto, falando com você")
+    igual(ver(_conversa("C1", [q, _dita(t + 9, ana, "bom dia")])), achou, "outra pessoa, outro assunto")
+    igual(ver({**_conversa("C1", [q]), "pendentes": []}), [], "o Claude já leu: a espera é a que ele anotou")
+    th = _conversa("C1", [_dita(t - 50, ana, "pauta"), _dita(t, eu, "fechou?", thread_ts="5.000000")], thread_ts="5.000000")
+    igual(ver(th, "C1:5.000000"), [("ao:C1:5.000000", None, "C1:5.000000")], "na thread não precisa marcar")
+    dm = _conversa("D1", [_dita(t, eu, "chegou o contrato?")], name="@Ana Prado")
+    igual(ver(dm), [("ao:D1", "Ana Prado", "D1")], "direta")
+    igual(ver(_conversa("D1", dm["mensagens"] + [_dita(t + 9, eu, "deixa, achei")])), [], "a sua última mensagem é a que conta")
+    igual((ver(_conversa("G1", dm["mensagens"])), ver(_conversa("G1", dm["mensagens"]), None, {"G1"})),
+          ([], [("ao:G1", None, "G1")]), "grupo é como a direta")
+    # e a varredura das outras conversas usa a mesma meia hora
+    for idade, n in ((1900, 1), (1700, 0)):
+        minha = {**_dita(agora - idade, eu, "chegou?"), "channel": "D2", "tipo": "dm"}
+        r = PD.Varredura(ME, lambda *a: None, {}, agora).rodar([{"id": "D2", "tipo": "dm", "latest": minha["ts"], "label": "@Rui Campos"}], [], [minha], set())
+        igual(len(r["outros"]), n, f"direta com {idade} s")
+
+
+@teste
+def mensagem_direta_e_marcacao_entram_em_responder_no_ciclo_seguinte():
+    import time
+    from unittest.mock import Mock, patch
+    with _estado_local(), patch("fio.bridge.calendario.consultar_hoje", return_value=("ok", [])):
+        b = _ponte_sem_slack()
+        b._lembretes, b._preparar = Mock(return_value=False), lambda ms: ms
+        agora = time.time()
+        slack = {"ultimas": {}, "diretas": {"D1": "1.000000"}, "marcas": {}}
+        mencoes, chamou = [], []
+
+        def chamar(expr, timeout=25):
+            nome = expr.split("__FIO.")[1].split("(")[0]
+            chamou.append(nome)
+            return {"ultimas": {"ok": True, **slack}, "mentions": {"ok": True, "matches": list(mencoes)},
+                    "meusTextos": {"ok": True, "mensagens": []}, "drainPending": [], "names": {}, "me": 0,
+                    "ler": {"ok": True, "messages": [_dita(agora - 5, "U0ANA01", "consegue ver hoje?")]}}[nome]
+        b._call = chamar
+
+        def ciclo():
+            chamou.clear()
+            b._ciclo()
+            return [x for x in chamou if x in ("mentions", "meusTextos", "ler")], b._atualizar_recentes.call_count
+        b.store.data["mencoes"] = [{"ts": "1.000000", "text": "antiga", "channel": "C9"}]
+        ciclo()
+        igual(ciclo(), ([], 1), "sem novidade, só a consulta leve")
+        slack["diretas"] = {"D1": f"{agora - 5:.6f}"}
+        b.store.data["recentes"] = [{"id": "D1", "tipo": "dm", "label": "@Ana Prado", "latest": f"{agora - 5:.6f}"}]
+        igual(ciclo(), (["ler"], 2), "direta nova: lê a conversa já, sem outra busca")
+        igual([x["texto"] for x in b.store.data["pendencias"]["voce"]], ["consegue ver hoje?"], "está em Responder")
+        ciclo()   # o quarto ciclo já procura menções
+        slack["marcas"] = {"threads": 1}
+        igual(ciclo()[0], ["mentions"], "marcação nova: procura já")
+        igual(ciclo()[0], ["mentions"], "a busca ainda não achou: procura de novo")
+        igual(ciclo()[0], ["mentions", "meusTextos"], "no sétimo, a varredura completa de cada 2 min")
+        mencoes.append({**_dita(agora - 9, "U0RUI01", "@Lucas olha isto"), "channel": "C1", "channelName": "#nimbus"})
+        igual(ciclo()[0], ["mentions", "ler"], "achou: entra na lista neste ciclo")
+        certo(any(x["channel"] == "C1" for x in b.store.data["pendencias"]["voce"]), "em Responder")
+        igual(ciclo()[0], [], "achou: para de procurar")
+
+
+@teste
+def print_e_audio_esperam_resposta_e_leitura_incompleta_nao_esconde():
+    agora = 1_800_000_000.0
+    print_, audio = _dita(agora - 1000, "U0ANA01", "📎 image.png"), _dita(agora - 990, "U0ANA01", "📎 audio_message.m4a")
+    minha = _dita(agora - 1200, ME, "me manda o print")
+    dm = {"id": "D1", "tipo": "dm", "latest": audio["ts"], "label": "@Ana Prado"}
+    leu = []
+
+    def rodar(cache, t, msgs=(minha, print_, audio), **x):
+        leu.clear()
+        r = PD.Varredura(ME, lambda *a: leu.append(a) or [dict(m) for m in msgs], cache, t).rodar([{**dm, **x}], [], [], set())
+        return [i["texto"] for i in r["voce"]], len(leu)
+    igual(rodar({}, agora), (["📎 audio_message.m4a"], 1), "só arquivos também pede resposta")
+    # o que a versão antiga guardou: parou antes do print e concluiu que a última mensagem era a sua
+    velho = {"dm:D1": {"latest": audio["ts"], "checked": agora - 1000, "eu_ultimo": True, "minha": minha, "depois": [], "contexto": [minha]}}
+    igual(rodar(velho, agora), (["📎 audio_message.m4a"], 1), "relê e corrige")
+    igual(rodar(velho, agora + 60)[1], 0, "corrigido, não relê à toa")
+    curto = {}
+    rodar(curto, agora, [minha])
+    igual((rodar(curto, agora + 60, [minha])[1], rodar(curto, agora + 1000)), (0, (["📎 audio_message.m4a"], 1)), "faltou a última: tenta de novo em 15 min")
+    rodar(so_app := {}, agora, [], app=True)
+    igual(rodar(so_app, agora + 1000, [], app=True)[1], 0, "direta de aplicativo não gasta leitura")
+
+
+@teste
+def marcacao_em_thread_da_conversa_acompanhada_vem_na_hora():
+    import time
+    from unittest.mock import Mock
+    with _estado_local():
+        b = _ponte_sem_slack()
+        b._preparar, b._buscado = (lambda ms: ms), {}
+        agora = time.time()
+        b.store.seguir("C1", "#aurora")
+        c = b.store.data["seguidas"]["C1"]
+        c["mensagens"], c["last_ts"] = [_dita(agora - 900, "U0ANA01", "pauta")], agora - 900
+        b.store.data["mencoes"] = [{"ts": "1.000000", "text": "antiga", "channel": "C9"}]
+        m = _dita(agora - 9, "U0ANA01", "@Lucas fecha isso?", thread_ts=c["mensagens"][0]["ts"], mencionaMe=True)
+        pediu = []
+        b._call = lambda expr, timeout=25: ({"ok": True, "matches": [{**m, "channel": "C1", "channelName": "#aurora"}]} if "mentions" in expr
+                                            else pediu.append(expr) or {"ok": True, "messages": [dict(m)], "threads": {}})
+        certo(b._atualizar_mencoes(), "mudou")
+        certo(len(pediu) == 1 and pediu[0].endswith(", true)"), "busca as threads da semana, sem esperar 2 min")
+        igual(c["esperando"]["texto"], "@Lucas fecha isso?", "em Responder antes de o Claude ler")
+        # "Já resolvi" e "Adiar" antes da leitura valem como nos outros pedidos
+        chave = f"ok:pend:C1:{m['ts']}"
+        b.store.dispensar(chave)
+        b.store.limpar_feitos()
+        certo(chave in b.store.data["feitos"], "o resolvido fica")
+        b.store.adiar("pend:C1", agora + 3600, "Fechar", ts=m["ts"])
+        b._lembretes()
+        certo("pend:C1" in b.store.data["adiados"], "o adiado fica")
+        b._atualizar_mencoes()
+        igual(len(pediu), 1, "a mesma marcação não busca de novo")
+        # você respondeu pelo Fio, na thread: a próxima coleta não espera os 2 min
+        b.pedir_pendencias = Mock()
+        b._pendencia_mudou({"ch": "C1", "root": m["thread_ts"], "L": None})
+        igual(b._coletar_ja, {"C1"})
 
 
 @teste

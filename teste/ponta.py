@@ -103,9 +103,16 @@ def rodar() -> int:
     emitidos: list = []
     b.emit = lambda nome, dados: emitidos.append((nome, dados))
 
+    def ciclo():
+        """Um ciclo e a leitura do Claude que ele começou (ela corre à parte)."""
+        b.ciclo()
+        fim = time.time() + 130
+        while b._lendo_fila and time.time() < fim:
+            time.sleep(0.05)
+
     # 1) as 3 conversas marcadas no Slack falso entram e o Claude monta o caderno de cada uma
     for _ in range(3):
-        b.ciclo()
+        ciclo()
     seg = store.data["seguidas"]
     ok("3 conversas acompanhadas", len(seg) == 3, ", ".join(seg))
     cads = [c for c in seg.values() if c.get("caderno")]
@@ -135,7 +142,7 @@ def rodar() -> int:
         base = len([x for x in chamadas() if x.get("tipo") == "caderno"])
         fim = time.time() + 20
         while time.time() < fim and cad0.get("regras") != REGRAS:
-            b.ciclo()
+            ciclo()
             time.sleep(0.3)
         ok("caderno antigo relido uma vez", len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base == 1
            and cad0.get("regras") == REGRAS)
@@ -144,13 +151,13 @@ def rodar() -> int:
         ok("as que já estavam ficaram com o mesmo número",
            sorted(t["id"] for t in cad0["tarefas"] if t["id"] in ids_antes) == ids_antes)
         for _ in range(2):
-            b.ciclo()
+            ciclo()
         ok("releitura só uma vez", len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base == 1)
 
     # 2) ciclos sem novidade: o Claude não é chamado
     antes = len(chamadas())
     for _ in range(3):
-        b.ciclo()
+        ciclo()
     ok("sem novidade, sem Claude", len(chamadas()) == antes)
 
     # 3) uma mensagem nova: espera a conversa acalmar e o espaço entre leituras, e lê UMA vez
@@ -161,7 +168,7 @@ def rodar() -> int:
     c = seg[k]
     fim = time.time() + 15   # thread acompanhada: o Fio olha a cada minuto (aqui, segundos)
     while time.time() < fim and not c.get("pendentes"):
-        b.ciclo()
+        ciclo()
         time.sleep(0.5)
     ok("mensagem nova fica pendente", len(c.get("pendentes") or []) >= 1, str(c.get("pendentes")))
     ok("não lê na hora (conversa acabou de mexer)", len([x for x in chamadas() if x.get("tipo") == "caderno"]) == base3,
@@ -169,9 +176,29 @@ def rodar() -> int:
     fim = time.time() + 40
     while time.time() < fim and c.get("pendentes"):
         time.sleep(1)
-        b.ciclo()
+        ciclo()
     ok("leu depois de acalmar", not c.get("pendentes"))
     ok("só uma leitura a mais", len([x for x in chamadas() if x.get("tipo") == "caderno"]) == base3 + 1)
+
+    # 3b) marcaram você enquanto o Claude lê outra conversa, devagar: o ciclo não espera por ele, e o pedido aparece já
+    os.environ["FAKE_CLAUDE_ESPERA"] = "6"
+    kn = next(x for x in seg if x.startswith("C0AURO1"))
+    injetar("C0SALES", "U0RUI01", "a sala mudou também", th_sales)
+    fim = time.time() + 40
+    while time.time() < fim and not b._lendo_fila:
+        b.ciclo()
+        time.sleep(0.3)
+    lendo, t0 = b._lendo_fila, time.time()
+    ts = injetar("C0AURO1", "U0ANA01", "<@U0ME001> consegue conferir a pauta?")
+    b.ciclo()
+    ok("pedido em conversa acompanhada aparece com o Claude ocupado", lendo and b._lendo_fila
+       and (seg[kn].get("esperando") or {}).get("ultima_ts") == ts, f"ciclo de {time.time() - t0:.1f} s")
+    os.environ["FAKE_CLAUDE_ESPERA"] = AMB.get("FAKE_CLAUDE_ESPERA", "1.2")
+    fim = time.time() + 40
+    while time.time() < fim and seg[kn].get("pendentes"):
+        ciclo()
+        time.sleep(0.5)
+    ok("lido, vale o que o Claude disser", not seg[kn].get("esperando") and not seg[kn].get("pendentes"))
 
     # 4) rajada de mensagens: nenhuma leitura durante a rajada, uma só depois
     kp = next(k for k in seg if k.startswith("C0AURO1"))
@@ -179,14 +206,14 @@ def rodar() -> int:
     base = len([x for x in chamadas() if x.get("tipo") == "caderno"])
     for i in range(8):
         injetar("C0AURO1", "U0ANA01" if i % 2 else "U0RUI01", f"discussão rápida, ponto {i + 1}")
-        b.ciclo()
+        ciclo()
         time.sleep(0.3)
     durante = len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base
     ok("nenhuma leitura no meio da rajada", durante == 0, f"{durante} leituras")
     fim = time.time() + 45
     while time.time() < fim and cp.get("pendentes"):
         time.sleep(1)
-        b.ciclo()
+        ciclo()
     depois = len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base
     ok("uma leitura para a rajada inteira", depois == 1, f"{depois} leituras")
 
@@ -194,13 +221,13 @@ def rodar() -> int:
     base = len([x for x in chamadas() if x.get("tipo") == "caderno"])
     for i in range(45):
         injetar("C0AURO1", "U0ANA01" if i % 3 else "U0RUI01", f"enquanto você estava fora, mensagem {i + 1}")
-    b.ciclo()
+    ciclo()
     pend = len(cp.get("pendentes") or [])
     ok("depois de muito tempo fechado, traz todas as mensagens", pend >= 45, f"{pend} pendentes")
     fim = time.time() + 45
     while time.time() < fim and cp.get("pendentes"):
         time.sleep(1)
-        b.ciclo()
+        ciclo()
     ok("e lê tudo numa leitura", len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base == 1,
        f"{len([x for x in chamadas() if x.get('tipo') == 'caderno']) - base} leituras, "
        f"{len(cp.get('pendentes') or [])} pendentes, ritmo {cp.get('ritmo')}, falhas {cp.get('falhas')}")
@@ -211,10 +238,10 @@ def rodar() -> int:
     if alvo:
         ts = injetar("C0AURO1", "U0RUI01", f"feito: {alvo['texto'].lower()}, pode conferir")
         fim = time.time() + 45
-        b.ciclo()
+        ciclo()
         while time.time() < fim and cp.get("pendentes"):
             time.sleep(1)
-            b.ciclo()
+            ciclo()
         t = next(x for x in cp["caderno"]["tarefas"] if x["id"] == alvo["id"])
         ok("tarefa concluída com a mensagem que prova", t["status"] == "feita" and (t.get("prova") or {}).get("ts") == ts,
            f"{t['texto']}: {t.get('status')}")
@@ -234,7 +261,7 @@ def rodar() -> int:
     fim = time.time() + 30
     while time.time() < fim and not c.get("analise_pendente"):
         time.sleep(1)
-        b.ciclo()
+        ciclo()
     ok("sem leitura automática: fica esperando o clique", bool(c.get("analise_pendente")) and len(chamadas()) == base)
     store.set_config({"claude_auto": True})
 
@@ -265,12 +292,12 @@ def rodar() -> int:
     fim = time.time() + 45
     while time.time() < fim and not store.data.get("claude_pausa"):
         time.sleep(1)
-        b.ciclo()
+        ciclo()
     ok("limite do plano: pausa a leitura", bool(store.data.get("claude_pausa")))
     tentativas = len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base
     for _ in range(8):
         time.sleep(1)
-        b.ciclo()
+        ciclo()
     depois = len([x for x in chamadas() if x.get("tipo") == "caderno"]) - base
     ok("limite do plano: não fica tentando", depois == tentativas, f"{tentativas} → {depois}")
     ok("limite do plano: o painel sabe até quando", (cp.get("ritmo") or {}).get("motivo") == "limite")
@@ -306,17 +333,17 @@ def rodar() -> int:
     b.pedir_seguir("C0GERAL")
     fim = time.time() + 60
     while time.time() < fim and not (seg.get("C0GERAL") or {}).get("caderno"):
-        b.ciclo()
+        ciclo()
         time.sleep(1)
     longa = "relatório do cliente com muitos detalhes sobre a migração e os prazos combinados. " * 12
     for i in range(140):
         injetar("C0GERAL", "U0ANA01" if i % 2 else "U0BIA01", f"parte {i + 1}: {longa}")
     cg = seg["C0GERAL"]
-    b.ciclo()
+    ciclo()
     fim = time.time() + 60
     while time.time() < fim and cg.get("pendentes"):
         time.sleep(1)
-        b.ciclo()
+        ciclo()
     maior = max((int(x) for x in open(tam).read().split()), default=0) if os.path.exists(tam) else 0
     ok("pedido grande ao Claude (mais de 128 KiB) funciona", not cg.get("pendentes") and not cg.get("falhas")
        and maior > 131072, f"{maior // 1024} KiB, falhas {cg.get('falhas')}")
@@ -329,11 +356,11 @@ def rodar() -> int:
     injetar("C0GERAL", "U0RUI01", "e a pauta de sexta, alguém fechou?")
     fim = time.time() + 90
     while time.time() < fim and (cg.get("ritmo") or {}).get("motivo") != "parou":
-        b.ciclo()
+        ciclo()
         time.sleep(1)
     feitas = len(chamadas()) - base
     for _ in range(10):
-        b.ciclo()
+        ciclo()
         time.sleep(1)
     ok("falha sempre: para depois de 3 tentativas", (cg.get("ritmo") or {}).get("motivo") == "parou" and feitas == 3
        and len(chamadas()) - base == 3, f"{feitas} → {len(chamadas()) - base} tentativas, {cg.get('ritmo')}")

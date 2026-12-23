@@ -17,6 +17,7 @@ import time
 from typing import Callable, Optional
 
 SETE_DIAS = 7 * 86400
+SEM_RESPOSTA = 1800   # a sua pergunta entra em Aguardando depois de meia hora sem resposta
 JANELA_PROMESSAS = 21 * 86400   # mensagem de até 3 semanas: o que vale é o prazo (vencido há 2 dias sai)
 RAJADA = 1800  # mensagens com menos de 30 min entre si contam como uma cobrança só
 
@@ -173,6 +174,7 @@ def sem_citacao(texto: str) -> str:
     return "\n".join(x for x in t.splitlines() if not x.lstrip().startswith((">", "&gt;"))).strip()
 
 
+_NOME_MARCADO = re.compile(r"@([A-ZÀ-Ý][\wÀ-ÿ]+(?: [A-ZÀ-Ý][\wÀ-ÿ]+)?)")
 _CODIGO = re.compile(r"```.*?```|`[^`\n]+`", re.S)
 # o link não leva a pontuação colada no fim ('revisa <PR>?' continua pergunta), o mesmo critério do linkify da tela
 _URL = re.compile(r"https?://\S*[^\s?!.,;:)\]]")
@@ -398,6 +400,80 @@ def juntar_promessas(antigas: list[dict], novas: list[dict], agora: Optional[flo
 
 
 # ---------------------------------------------------------------------------
+# conversas acompanhadas: o que já dá para dizer antes de o Claude ler (com as mensagens que o Fio já guardou)
+# ---------------------------------------------------------------------------
+def _raiz(m: dict) -> str:
+    return m.get("thread_ts") or m["ts"]
+
+
+def esperando(c: dict, agora: Optional[float] = None) -> Optional[dict]:
+    """O pedido que chegou numa conversa acompanhada e que o Claude ainda não leu: na direta, qualquer mensagem
+    depois da sua última; no canal, a que marca você e ficou sem a sua resposta. Lida, vale o que o Claude disser."""
+    pend = set(c.get("pendentes") or [])
+    if not pend:
+        return None
+    dm = (c.get("channel") or "").startswith("D")
+    agora = agora or time.time()
+    msgs = [m for m in c.get("mensagens") or [] if not m.get("bot")]
+    minhas: dict = {}   # raiz -> a sua última mensagem naquela thread ("": fora de thread)
+    for m in msgs:
+        if m.get("eu"):
+            for r in {_raiz(m), m.get("thread_ts") or ""}:
+                minhas[r] = max(minhas.get(r, 0), _f(m["ts"]))
+    pedidos = []
+    for m in msgs:
+        ts = _f(m["ts"])
+        if m.get("eu") or m["ts"] not in pend or agora - ts > SETE_DIAS or not (dm or m.get("mencionaMe")):
+            continue
+        if max(minhas.get(_raiz(m), 0), 0 if m.get("thread_ts") and not dm else minhas.get("", 0)) > ts:
+            continue   # você já respondeu, na thread dela ou logo abaixo
+        pedidos.append(m)
+    if not pedidos or all(_fechamento(m.get("text")) for m in pedidos):
+        return None
+    ult = pedidos[-1]
+    return {"desde": pedidos[0]["ts"], "ultima_ts": ult["ts"], "n": _cobrancas(pedidos), "de": ult.get("userName"),
+            "avatar": ult.get("avatar"), "texto": ult.get("text"), "thread_ts": ult.get("thread_ts"),
+            "pessoas": sorted({m.get("userName") or "?" for m in pedidos})}
+
+
+def perguntas_seguidas(seguidas: dict, grupos=(), agora: Optional[float] = None) -> list[dict]:
+    """As suas perguntas sem resposta nas conversas acompanhadas. O Claude só lê quando outra pessoa escreve: se
+    ninguém responde, ele não vê a pergunta. As regras são as da varredura, sem nenhuma leitura no Slack.
+    grupos: os ids das conversas em grupo (como na direta, conta a sua última mensagem ali)."""
+    agora, out = agora or time.time(), []
+    for k, c in list(seguidas.items()):
+        ch, th = c.get("channel") or k.split(":")[0], c.get("thread_ts")
+        dm, pend = ch.startswith("D"), set(c.get("pendentes") or [])
+        direta = (dm or ch in grupos) and not th
+        msgs = [m for m in c.get("mensagens") or [] if not m.get("bot")]
+        vistas = set()
+        for i in range(len(msgs) - 1, -1, -1):
+            m = msgs[i]
+            raiz, idade, txt = _raiz(m), agora - _f(m["ts"]), sem_citacao(m.get("text") or "")
+            if not m.get("eu") or raiz in vistas:
+                continue
+            vistas.add(raiz)   # a sua última mensagem ali é a que conta
+            if (m["ts"] not in pend or not _tem_pergunta(txt)
+                    or not (SEM_RESPOSTA < idade < (SETE_DIAS if direta else 3 * 86400))
+                    or not (direta or th or m.get("thread_ts") or m.get("marquei"))):
+                continue
+            depois = msgs[i + 1:]
+            if any(_raiz(x) == raiz for x in depois) or (direta and any(not x.get("thread_ts") for x in depois)):
+                continue
+            # pergunta solta no canal: também vale a resposta solta de quem você marcou, falando com você
+            if not direta and not m.get("thread_ts") and any(
+                    x.get("user") in (m.get("marquei") or []) and x.get("mencionaMe") and not _tem_pergunta(x.get("text"))
+                    for x in depois):
+                continue
+            nome = c.get("name") or ""
+            quem = nome.lstrip("@") if dm else ", ".join(sorted(set(_NOME_MARCADO.findall(txt)))) or None
+            out.append({"key": f"ao:{ch}" if direta else f"ao:{ch}:{raiz}", "tipo": "dm" if dm else "canal", "channel": ch,
+                        "thread_ts": m.get("thread_ts") or th or None, "ts": m["ts"], "texto": txt, "quem": quem,
+                        "label": nome, "permalink": m.get("permalink"), "seguida": k})
+    return out
+
+
+# ---------------------------------------------------------------------------
 # a varredura
 # ---------------------------------------------------------------------------
 class Varredura:
@@ -510,9 +586,12 @@ class Varredura:
                 espera = _depois_pendente(c, minhas_thread, ch) if c else []
                 if r.get("tipo") == "grupo":
                     espera = [d for d in espera if d.get("mencionaMe") or _tem_pergunta(d.get("text"))]
-                if ((not c or c.get("latest") != r["latest"] or (espera and agora - c.get("checked", 0) > 900))
+                # a última mensagem que o Slack conta não está entre as lidas (a leitura veio antes dela): não dá para
+                # dizer que você já respondeu
+                falta = bool(c) and not r.get("app") and _f(((c.get("contexto") or [{}])[-1]).get("ts")) < latest - 1e-6
+                if ((not c or c.get("latest") != r["latest"] or ((espera or falta) and agora - c.get("checked", 0) > 900))
                         and self._pode()):
-                    msgs = self.ler(ch, None, f"{agora - SETE_DIAS:.6f}", 20)   # o Slack ignora tudo com mais de 6 casas
+                    msgs = self.ler(ch, None, f"{agora - SETE_DIAS:.6f}", 20)
                     if msgs is not None:
                         self.cache[ck] = self._resumo_dm(msgs, r["latest"])
             c = self.cache.get(ck)
@@ -551,7 +630,7 @@ class Varredura:
             elif c.get("eu_ultimo") and c.get("minha"):
                 mi = c["minha"]
                 idade = agora - _f(mi["ts"])
-                if _tem_pergunta(mi.get("text")) and 3600 < idade < SETE_DIAS:
+                if _tem_pergunta(mi.get("text")) and SEM_RESPOSTA < idade < SETE_DIAS:
                     outros.append({"key": f"ao:{ch}", "tipo": r["tipo"], "channel": ch, "thread_ts": None,
                                    "ts": mi["ts"], "texto": mi.get("text"), "quem": (r.get("label") or "").lstrip("@"),
                                    "label": r.get("label"), "avatar": r.get("avatar")})
@@ -563,7 +642,7 @@ class Varredura:
                 continue
             ts = _f(m["ts"])
             txt, raw = sem_citacao(m.get("text") or ""), m.get("raw") or ""
-            if not _tem_pergunta(txt) or not (3600 < agora - ts < 3 * 86400):
+            if not _tem_pergunta(txt) or not (SEM_RESPOSTA < agora - ts < 3 * 86400):
                 continue
             if not (m.get("thread_ts") or "<@" in raw):
                 continue
@@ -584,7 +663,7 @@ class Varredura:
                         # pergunta solta no canal: vale como resposta uma mensagem de quem você marcou,
                         # falando com você e que não seja outra pergunta (o canal pode estar movimentado)
                         marcados = set(re.findall(r"<@([A-Z0-9]+)>", raw)) - {self.me}
-                        sol = self.ler(ch, None, m["ts"], 15) or []
+                        sol = self.ler(ch, None, m["ts"], 100) or []
                         c["respondida"] = any(x.get("user") in marcados and x.get("mencionaMe")
                                               and not _tem_pergunta(x.get("text")) for x in sol)
                     self.cache[ck] = c
@@ -593,7 +672,7 @@ class Varredura:
                 apuradas.add((ch, m["ts"]))
             if not c or c.get("ts") != m["ts"] or c.get("respondida"):
                 continue
-            quem = ", ".join(sorted(set(re.findall(r"@([A-ZÀ-Ý][\wÀ-ÿ]+(?: [A-ZÀ-Ý][\wÀ-ÿ]+)?)", txt)))) or None
+            quem = ", ".join(sorted(set(_NOME_MARCADO.findall(txt)))) or None
             outros.append({"key": f"ao:{ch}:{root}", "tipo": m.get("tipo"), "channel": ch,
                            "thread_ts": m.get("thread_ts") or None, "ts": m["ts"], "texto": txt, "quem": quem,
                            "label": m.get("label"), "permalink": m.get("permalink")})
