@@ -589,6 +589,7 @@ tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em
 | `ui/pendencias.css`, `ui/conversa.css`, `ui/pessoas.css`, `ui/preferencias.css` | estilos das áreas de trabalho |
 | `ui/js/idioma.js`, `ui/idiomas/` | idioma da janela: a chave de cada texto é a frase em português; um dicionário por idioma |
 | `ui/js/base.js` | estado, ícones, emojis, texto do Slack → HTML, pendências |
+| `ui/js/emojis.js` | nomes de emoji que o seletor não mostra (seções e mensagens do Slack usam) |
 | `ui/js/lateral.js` | barra de cima, lateral (seções do Slack) e barra de baixo |
 | `ui/js/chat.js` | mensagens, caixa de escrever, anexos, @menção, emojis, menus |
 | `ui/js/rascunhos.js` | gravação por conversa e por thread, revisão de rascunhos e agendadas |
