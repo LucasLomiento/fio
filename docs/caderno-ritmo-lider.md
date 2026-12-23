@@ -23,7 +23,16 @@ a ponte (Python) e a janela (ui/js).
 - Mensagem já lida pelo Claude e editada depois no Slack (só as do canal, não as respostas em
   thread): o texto guardado muda, ela ganha `editada` (a hora da edição, que conta como
   mensagem nova para a calma e o teto) e volta para `pendentes`; o Claude a vê marcada "(editada)".
-- No máximo 2 leituras por ciclo, menções/DM primeiro.
+- No máximo 2 leituras por vez, menções/DM primeiro. Elas correm numa thread à parte (`_ler_fila`): o ciclo segue.
+- `conversations.history` só com `oldest` devolve as mais ANTIGAS do período: nenhuma leitura usa `oldest` sozinho.
+- O que pede você não espera o Claude. A mesma consulta leve traz `diretas` (última mensagem de cada DM e grupo) e
+  `marcas` (marcações não lidas por canal, e `threads`): DM nova roda já a varredura de pendências (`rapida`, com as suas
+  mensagens da última completa); marcação nova procura a menção já, e por mais 3 ciclos se a busca do Slack demorar.
+- Na conversa acompanhada, `c.esperando = {desde, ultima_ts, n, de, avatar, texto, thread_ts, pessoas}` é o pedido que o
+  Claude ainda não leu (`pendencias.esperando`, só com as mensagens guardadas). A janela o mostra em Responder com a mesma
+  chave de depois da leitura; lido, some e vale `analise.pendente_resposta`.
+- Pergunta sua sem resposta há 30 min (`SEM_RESPOSTA`) entra em Aguardando. Na conversa acompanhada, enquanto o Claude não a
+  leu, ela vem de `pendencias.perguntas_seguidas` (em `pendencias.outros`, com `seguida` = a chave da conversa).
 - Leitura automática desligada (Ajustes): só marca `analise_pendente` e espera o clique.
 - Falhou: espera 5, 10, 20 min… (até 2 h). Depois de 3 falhas seguidas (`c.falhas`) para de
   tentar sozinho (`ritmo.motivo:'parou'`, só pelo clique), menos quando a última foi passageira

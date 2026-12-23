@@ -270,6 +270,7 @@ function emojiHTML(nome, cls='emo'){
   let v=ESC.emojis[n];
   if(typeof v==='string' && v.startsWith('alias:')){ const a=v.slice(6); if(EMOJI[a]) return `<span class="${cls}" title=":${esc(n)}:">${EMOJI[a]}</span>`; v=ESC.emojis[a]; }
   if(typeof v==='string' && /^https?:/.test(v)) return `<img class="${cls}" src="${esc(v)}" alt=":${esc(n)}:" title=":${esc(n)}:">`;
+  if(Object.hasOwn(EMOJI_MAIS,n)) return `<span class="${cls}" title=":${esc(n)}:">${EMOJI_MAIS[n]}</span>`;
   return null;
 }
 
@@ -393,10 +394,12 @@ function avatarConversa(c){
 function chavePend(c){ return 'pend:'+c.k; }
 function okPend(c){
   const ms=c.mensagens||[], dm=String(c.channel||c.k).startsWith('D'), eu=(D.me&&D.me.nomeCompleto)||'\u0000';
+  if(c.esperando) return 'ok:pend:'+c.k+':'+c.esperando.ultima_ts;
   const u=[...ms].reverse().find(m=>!m.eu && (dm || m.mencionaMe || (m.text||'').includes('@'+eu)));
   return 'ok:pend:'+c.k+':'+(u?.ts||'');
 }
-function pendente(c){ const a=c.analise; return !!(a && a.pendente_resposta && !feito(okPend(c))
+// esperando: chegou um pedido que o Claude ainda não leu (a ponte vê pelas mensagens); lido, vale o que ele disser
+function pendente(c){ const a=c.analise; if(c.esperando) return !feito(okPend(c)); return !!(a && a.pendente_resposta && !feito(okPend(c))
   && !feito('pend:'+c.k+':'+hash(a.pergunta||a.resumo||''))); }   // a marcação de antes da chave estável
 // chaves de "feito": com o número fixo da tarefa no caderno (t.id); sem ele, o antigo hash do texto
 function chaveTar(k, t){ return t && t.id!=null ? 'tar:'+k+':t'+t.id : 'tar:'+k+':'+hash(t.texto); }
@@ -430,6 +433,7 @@ function cobrou(i){
   return (i.pessoas||[]).length>1 ? T`${i.n} pedidos` : T`cobrou ${i.n}×`;
 }
 function esperaSeguida(c){
+  if(c.esperando) return {...c.esperando, desde:Number(c.esperando.desde)};
   const ms=c.mensagens||[]; let ult=-1; ms.forEach((m,i)=>{ if(m.eu) ult=i; });
   const dep=ms.slice(ult+1).filter(m=>!m.eu);
   if(!dep.length){ const u=ms.slice(-1)[0]; return {desde:Number(u?u.ts:c.atualizado||agora()), n:1, de:u&&u.userName, avatar:u&&u.avatar, pessoas:[]}; }
@@ -444,6 +448,8 @@ function esperaSeguida(c){
 // cada item sabe abrir a conversa certa no chat: {channel, thread}
 function alvoAw(x){ return {channel:x.channel, thread: x.tipo==='mencao' && x.thread_ts ? x.thread_ts : null}; }
 function alvoSeg(c){ return {channel:c.channel||c.k.split(':')[0], thread:c.thread_ts||null}; }
+// o pedido que o Claude ainda não leu abre na mensagem dele, também quando está numa thread do canal
+function alvoPedido(c){ const e=c.esperando, a=alvoSeg(c); return e ? {channel:a.channel, thread:a.thread||e.thread_ts||null, msg:e.ultima_ts} : a; }
 // a mensagem de onde saiu (ou que provou) uma tarefa: abre a conversa, a thread dela se tiver, e mostra a mensagem
 function alvoOrigem(c, o){
   const a=alvoSeg(c); if(!o) return a;
@@ -486,7 +492,7 @@ function emojiTexto(t){
   t=String(t||'');
   const r=t.replace(/:([a-z0-9_+'\-]+(?:::skin-tone-\d)?):/g,(x,nome)=>{
     const n=emojiNome(nome), v=Object.hasOwn(ESC.emojis,n) && ESC.emojis[n], a=typeof v==='string' && v.startsWith('alias:') ? v.slice(6) : n;
-    return Object.hasOwn(EMOJI,a) ? EMOJI[a] : v || Object.hasOwn(ESC.emojis,a) ? '' : x;
+    return Object.hasOwn(EMOJI,a) ? EMOJI[a] : v || Object.hasOwn(ESC.emojis,a) ? '' : Object.hasOwn(EMOJI_MAIS,a) ? EMOJI_MAIS[a] : x;
   });
   return r.trim() ? r : t;
 }
@@ -562,10 +568,10 @@ function precisaTodos(){
   }
   // conversa acompanhada em que a última mensagem é sua: você já respondeu (o Claude confirma na próxima leitura)
   const respondeu=c=>{ const u=(c.mensagens||[]).slice(-1)[0]; return !!(u && u.eu); };
-  for(const c of seguidas().filter(c=>pendente(c) && !respondeu(c))){
+  for(const c of seguidas().filter(c=>pendente(c) && (c.esperando || !respondeu(c)))){
     const w=esperaSeguida(c);
     out.push({kind:'seg', key:chavePend(c), ok:okPend(c), desde:w.desde, ultima_ts:w.ultima_ts, n:w.n, pessoas:w.pessoas, de:w.de||label(c.name), avatar:w.avatar,
-      onde:label(c.name), titulo:(c.analise&&c.analise.titulo)||c.titulo, texto:c.analise.pergunta||c.analise.resumo||'', alvo:alvoSeg(c), c});
+      onde:label(c.name), titulo:(c.analise&&c.analise.titulo)||c.titulo, texto:c.esperando?textoPlano(c.esperando.texto):c.analise.pergunta||c.analise.resumo||'', alvo:alvoPedido(c), c});
   }
   const peso=i=>({fervendo:2,quente:1})[calor(i.desde,i.n)]||0;
   return out.sort((a,b)=>peso(b)-peso(a) || a.desde-b.desde);
@@ -591,10 +597,14 @@ function promessasItens(){ return promessasTodas().filter(x=>!adiado(x.key,0)); 
 function outrosTodos(){
   const out=[];
   for(const x of P().outros||[]){ const ok='ok:'+x.key+':'+x.ts; if(feito(ok)) continue;
+    // pergunta sua numa conversa acompanhada: depois que o Claude lê, vale a espera que ele anotou
+    if(x.seguida && !(D.seguidas?.[x.seguida]?.pendentes||[]).includes(x.ts)) continue;
     out.push({kind:'ao', key:x.key, ok, quem:x.quem||'', avatar:x.avatar, texto:x.texto||'', desde:Number(x.ts),
       onde:x.tipo==='dm'?T`mensagem direta`:label(x.label), alvo:{channel:x.channel, thread:x.thread_ts||null}, x}); }
   for(const c of seguidas()) for(const a of ((c.analise||{}).aguardando_de||[])){
-    const key=chaveAg(c.k,a); if(feito(key)) continue;
+    const key=chaveAg(c.k,a), o=a.origem, ch=c.channel||c.k.split(':')[0]; if(feito(key)) continue;
+    // resolvida antes de o Claude ler: a mesma mensagem não volta com outra chave
+    if(o?.ts && [ch,ch+':'+(o.thread_ts||c.thread_ts||o.ts)].some(k=>feito('ok:ao:'+k+':'+o.ts))) continue;
     const u=a.quem_id && pessoaPorId(a.quem_id);
     out.push({kind:'ag', chave:c.k, origem:a.origem, prazo:a.prazo, quem_id:a.quem_id, key, ok:key, quem:a.quem, avatar:u&&u.avatar, texto:a.o_que, desde:Number(a.desde||c.atualizado||agora()), temDesde:!!a.desde, onde:label(c.name), alvo:alvoOrigem(c, a.origem)}); }
   // A pergunta detectada e o lembrete criado sobre a mesma mensagem são uma espera só.

@@ -69,6 +69,7 @@ function tarefaDoMesmoPedido(p,tarefas){
     const marcas=p.x?.marcacoes?.length?p.x.marcacoes.map(m=>m.ts):[p.x?.ultima_ts||p.x?.ts];
     return marcas.every(ts=>de(ts).length)?de(marcas.at(-1))[0]:null;
   }
+  if(p.c.esperando) return null;   // o Claude ainda não leu este pedido: nenhuma tarefa saiu dele
   const daqui=tarefas.filter(t=>t.chave===p.c.k), palavras=_pal(p.texto);
   const nota=t=>{ const w=_pal(t.texto); let n=0; for(const x of w) if(palavras.has(x)) n++; return n>1?n/Math.min(w.size,palavras.size):0; };
   const ts=p.c.analise?.pergunta_ts, mesma=ts?daqui.filter(t=>t.o?.ts===ts):[];

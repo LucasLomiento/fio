@@ -168,8 +168,9 @@ input,textarea{caret-color:var(--action);accent-color:var(--action)}
 .sec .chev{width:14px;height:14px;color:var(--muted)}
 .sec.fechada .chev{transform:rotate(-90deg)}
 .sec .n.warn{color:var(--action);font-weight:600}
-.sec.fechada+.sec-corpo{display:none}
-.sec-corpo .sec-corpo,.sec-corpo .sec{padding-left:14px}
+.sec .emo{flex:none;width:18px;font-size:14px;line-height:1;text-align:center}
+.sec img.emo{height:16px;object-fit:contain}
+.sec.fechada:not([data-slack])+.sec-corpo{display:none}
 .conv{gap:9px;padding:6px 10px;color:var(--muted);font-size:13.5px;min-height:32px}
 .conv.unread{color:var(--fg);font-weight:600}
 .conv .ci{width:20px;height:20px;flex:none;display:flex;align-items:center;justify-content:center;color:var(--muted);

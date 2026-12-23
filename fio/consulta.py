@@ -217,8 +217,9 @@ class ConsultaMixin:
             if not a or cabe <= 0:
                 continue
             partes = [_curto(a.get("resumo"), 500)]
-            if a.get("pendente_resposta") and a.get("pergunta"):
-                partes.append("Esperam resposta dele: " + _curto(a["pergunta"], 200))
+            pedido = (c.get("esperando") or {}).get("texto") or (a.get("pendente_resposta") and a.get("pergunta"))
+            if pedido:
+                partes.append("Esperam resposta dele: " + _curto(pedido, 200))
             minhas = [t for t in a.get("tarefas") or [] if f"tar:{k}:t{t.get('id')}" not in feitos]
             if minhas:
                 partes.append("Tarefas dele: " + "; ".join(_curto(t["texto"], 160) + prazo(t) + pediu(t) for t in minhas[:12]))

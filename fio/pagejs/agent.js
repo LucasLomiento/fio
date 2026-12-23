@@ -99,8 +99,14 @@
   // pessoa apagada ou de fora: o id fica como nome. Rede ou limite de chamadas: tenta de novo em 1 min
   const SEM_PESSOA = new Set(["user_not_found", "user_not_visible", "users_not_found", "account_inactive"]);
   const falhou = {}; // id -> quando o users.info falhou
+  // id -> é o robô de um app ou do sistema: a direta dele fica fora de "Mensagens diretas". O agente de IA fica dentro.
+  const ehApp = {};
+  function robo(u) {
+    return u.is_bot ? !u.agent_status || u.agent_status === "not_an_agent" : u.id === "USLACKBOT" || !!(u.profile || {}).always_active;
+  }
   function apelido(id, u) {
     const cfg = meCache || (meCache = readConfig());
+    if (u) ehApp[id] = robo(u);
     if (!u || !u.name) return;
     apelidoCache[u.name] = userCache[id];
     if (id === cfg.userId) meApelido = u.name;
@@ -326,6 +332,10 @@
              messages: todas.filter((x) => useful(x) && parseFloat(x.ts) > old && !vistas.has(x.ts) && vistas.add(x.ts)) };
   }
 
+  // conversations.history só com `oldest` começa pelas mensagens mais ANTIGAS do período: numa conversa movimentada, as
+  // que acabaram de chegar ficam de fora. Aqui nenhuma chamada usa `oldest` sozinho: vêm as mais novas, e o corte é nosso.
+  const desdeTs = (ts) => (x) => parseFloat(x.ts) > parseFloat(ts || 0);
+
   // Mensagens novas (depois de oldestTs) de uma conversa acompanhada.
   //  - com threadTs: a thread inteira (pai + respostas);
   //  - sem threadTs: o canal/DM, INCLUINDO respostas novas nas threads dele —
@@ -333,7 +343,7 @@
   //    respostas daquela thread já foram lidas; volta em `threads`, atualizado.
   const semanaVista = {}; // canal -> quando o Fio olhou a última semana dele inteira
   const edicaoVista = {}; // canal -> desde quando as edições já foram devolvidas
-  async function history(channel, oldestTs, threadTs, conhecidas) {
+  async function history(channel, oldestTs, threadTs, conhecidas, inteira) { // inteira: a semana já, sem esperar os 2 min
     const old = parseFloat(oldestTs || 0);
     const conh = conhecidas || {};
     let msgs = [], lidas = null, editadas = [];
@@ -345,19 +355,18 @@
       // a cada 2 min, a última semana inteira: a raiz de uma thread que ganhou resposta pode estar longe do fim
       // (canal parado há mais de uma semana: desde o last_ts, numa chamada só, sem buscar o meio toda vez)
       const agora = Date.now() / 1000;
-      const semana = old && agora - (semanaVista[channel] || 0) >= 120;
-      const q = { channel, limit: semana ? 200 : 30 };
-      if (semana) q.oldest = old < agora - 7 * 86400 ? tsSlack(String(oldestTs)) : String(Math.floor(agora - 7 * 86400));
-      const r = await api("conversations.history", q);
+      const semana = old && (inteira || agora - (semanaVista[channel] || 0) >= 120);
+      const inicio = semana ? Math.min(old, Math.floor(agora - 7 * 86400)) : 0;
+      const r = await api("conversations.history", { channel, limit: semana ? 200 : 30 });
       if (!r.ok) return { ok: false, error: r.error, channel };
       if (semana) semanaVista[channel] = agora;
       // todas as raízes como vieram: a de app (webhook, Workflow), a de chamada (huddle) e a apagada não entram
       // como mensagem, mas a thread delas entra (é lá que alguém escreve "@você pega esse até amanhã?")
-      let todas = (r.messages || []).slice();
+      let todas = (r.messages || []).filter(desdeTs(inicio));
       // a conversa andou mais do que esta página desde a última vez (o Fio ficou fechado): busca o meio
       const brutas = r.messages || [];
       const maisVelha = r.has_more && brutas.length ? Math.min(...brutas.map((x) => parseFloat(x.ts)))
-        : parseFloat(q.oldest || 0);
+        : inicio;
       if (old && maisVelha > old) {
         let cursor = null;
         for (let n = 0; n < 3; n++) {
@@ -463,11 +472,12 @@
     return out;
   }
   function mpimLabel(name) {
-    // mpdm-ana--rui--lucas-1  ->  "Ana, Rui": o primeiro nome de cada um, sem você
+    // mpdm-rui--ana--lucas-1  ->  "Ana, Rui": o primeiro nome de cada um, em ordem como no Slack, sem você
     // (grupo com nome próprio fica com o nome)
     if (name && !/^mpdm-/.test(name)) return name;
     const p = name.replace(/^mpdm-/, "").replace(/-\d+$/, "").split("--").filter((h) => h && h !== meApelido);
-    const nomes = p.map((h) => String(apelidoCache[h] || h.replace(/[._]+/g, " ")).trim());
+    const nomes = p.map((h) => String(apelidoCache[h] || h.replace(/[._]+/g, " ")).trim())
+      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
     const primeiros = nomes.map((n) => n.split(/\s+/)[0]);
     // dois com o mesmo primeiro nome: os dois com o nome inteiro
     const lista = primeiros.map((n, i) => (primeiros.filter((x) => x === n).length > 1 ? nomes[i] : n));
@@ -571,7 +581,8 @@
         i = infoCache[id] = { c: novo, at: Date.now() };
       }
       const c = convCache[id] || (i && i.c);
-      if (c && !c.is_archived) { lista.push({ id, latest: null }); ja.add(id); }
+      // direta que você fechou no Slack: continua nas favoritas do Fio, mas não na seção, como lá
+      if (c && !c.is_archived) { lista.push({ id, latest: null, fechada: !!(c.is_im || c.is_mpim) }); ja.add(id); }
     }
     const out = [];
     for (const x of lista) {
@@ -583,10 +594,19 @@
         else if (user) label = "@" + (await resolveUsers([user]))[0];
       } else if (c.is_mpim) { tipo = "grupo"; label = mpimLabel(c.name || ""); }
       else if (c.is_private) tipo = "privado";
+      const pr = c.properties || {}, marcas = {};
+      if (user && ehApp[user]) marcas.app = true;
+      if (user && user === (meCache && meCache.userId)) marcas.eu = true;
+      if (x.fechada) marcas.fechada = true;
+      if (c.is_ext_shared) marcas.externa = true;
+      if (lateralCache && lateralCache.mudas.has(x.id)) marcas.muda = true;
+      // parada há mais de 30 dias: nas diretas e nos grupos o Slack diz; nos canais vale a data da última mensagem
+      if (pr.is_dormant || (/^(canal|privado)$/.test(tipo) && parseFloat(x.latest || 0) < Date.now() / 1000 - 30 * 86400)) marcas.parada = true;
+      if (lateralCache && lateralCache.usaPrioridade && c.priority) marcas.prioridade = Math.round(c.priority * 100) / 100;
       out.push({
         id: x.id, label, tipo, user, avatar: user ? avatarCache[user] || null : null,
         latest: x.latest || null, unread: !!x.has_unreads, mentions: x.mention_count || 0,
-        nome: c.name || null, tema: corta((c.topic || {}).value, 140) || null,
+        nome: c.name || null, tema: corta((c.topic || {}).value, 140) || null, ...marcas,
       });
     }
     return { ok: true, conversas: out, threads: cc.threads || null };
@@ -709,9 +729,12 @@
   async function ultimas() {
     const cc = await api("client.counts", {});
     if (!cc.ok) return { ok: false, error: cc.error };
-    const out = {};
+    const out = {}, diretas = {}, marcas = {};
     for (const x of [...(cc.channels || []), ...(cc.ims || []), ...(cc.mpims || [])]) out[x.id] = x.latest || null;
-    return { ok: true, ultimas: out };
+    // para a ponte saber já o que pede você: diretas e grupos pela última mensagem, canais e threads pelas marcações
+    for (const x of [...(cc.ims || []), ...(cc.mpims || [])]) diretas[x.id] = x.latest || null;
+    for (const x of [...(cc.channels || []), { id: "threads", ...(cc.threads || {}) }]) if (x.mention_count) marcas[x.id] = x.mention_count;
+    return { ok: true, ultimas: out, diretas, marcas };
   }
 
   // Quem é a pessoa agora: status do Slack ("Em reunião"), se está online, e-mail (para achar a agenda dela).
@@ -782,9 +805,9 @@
       brutas = (r.raiz ? [r.raiz] : []).concat(r.respostas);
       incompleta = r.incompleta;
     } else {
-      const r = await api("conversations.history", { channel, oldest: tsSlack(oldestTs), limit: limite || 20 });
+      const r = await api("conversations.history", { channel, limit: limite || 20 });
       if (!r.ok) return { ok: false, error: r.error };
-      brutas = (r.messages || []).slice().reverse();
+      brutas = (r.messages || []).filter(desdeTs(oldestTs)).reverse();
     }
     // a de app sem pessoa (webhook, Workflow: subtype bot_message) também vem, marcada `bot` (fmt): a varredura vê
     // que a menção chegou e que foi de um app, e não deixa o item em Responder de "?"
@@ -1573,21 +1596,74 @@
       return { ok: false, error: corta(e, 120) };
     }
   }
+  // Os ajustes da sua barra lateral do Slack (o que cada seção mostra, a ordem, o que está recolhido) e as
+  // conversas com estrela. É o que o próprio Slack lê ao abrir; aqui, a cada 5 min. Só leitura.
+  let lateralCache = null, lateralAt = 0, emojiCache = null, emojiAt = 0;
+  async function ajustesDaLateral() {
+    if (lateralCache && Date.now() - lateralAt < 5 * 60 * 1000) return lateralCache;
+    let r = null;
+    try { r = await api("client.userBoot", {}); } catch (e) {}
+    if (!r || !r.ok) return lateralCache; // sem resposta, fica com o que já sabia
+    const le = (t) => { try { return JSON.parse(t || "{}") || {}; } catch (e) { return {}; } };
+    const p = r.prefs || {}, canais = le(p.all_notifications_prefs).channels || {}, porSecao = le(p.channel_sections);
+    lateralAt = Date.now();
+    return (lateralCache = {
+      porSecao, geral: p.sidebar_behavior || "", ordem: p.channel_sort || "default",
+      escondeMudas: !!p.hide_muted_channels_from_sidebar, conexoes: p.should_show_connect_section !== false,
+      estrelas: (r.starred || []).map((x) => (typeof x === "string" ? x : x && (x.channel || x.id))).filter((x) => /^[CDG][A-Z0-9]+$/.test(x || "")),
+      mudas: new Set([...Object.keys(canais).filter((id) => canais[id] && canais[id].muted), ...String(p.muted_channels || "").split(",").filter(Boolean)]),
+      usaPrioridade: p.channel_sort === "priority" || Object.values(porSecao).some((s) => s && s.sort === "priority"),
+    });
+  }
+  // o que a seção mostra: "tudo", "nao_lidas", "mencoes" ou "ativas" (sem as paradas há mais de 30 dias)
+  function mostraNaSecao(tipo, aj) {
+    if (!aj) return "tudo";
+    const direta = tipo === "direct_messages", nomes = { all: "tudo", hid: "nao_lidas", mentions: direta ? "nao_lidas" : "mencoes", active: "ativas" };
+    const geral = { hide_read_channels: "nao_lidas", show_mentions_only: nomes.mentions, hide_inactive_channels: "ativas" };
+    if (aj.geral !== "hide_read_channels_unless_starred") return geral[aj.geral] || "tudo";
+    const seu = (aj.s || {}).sidebar;                          // "Personalizado por seção"
+    return nomes[seu] || (/^(today|d7|d30)$/.test(seu) ? "ativas" : ["standard", "stars"].includes(tipo) ? "ativas" : "nao_lidas");
+  }
+  function ordemDaSecao(tipo, aj) {
+    const nomes = { default: "nome", priority: "prioridade", recent: "recente", recent_dms: tipo === "direct_messages" ? "recente" : "nome" };
+    return aj ? nomes[(aj.s || {}).sort] || nomes[aj.ordem] || "nome" : "nome";
+  }
+  // o emoji próprio do espaço vira a imagem dele; o nome que não existe na lista é um emoji comum
+  async function imagemDoEmoji(nome) {
+    if (!emojiCache || (!(nome in emojiCache) && Date.now() - emojiAt > 60 * 60 * 1000)) {
+      const r = await emojis();
+      if (r.ok) { emojiCache = r.emoji; emojiAt = Date.now(); }
+    }
+    let v = (emojiCache || {})[nome];
+    for (let i = 0; i < 3 && /^alias:/.test(v || ""); i++) { nome = v.slice(6); v = emojiCache[nome]; }
+    return { nome, imagem: /^https:/.test(v || "") ? v : null };
+  }
   // as seções da sua barra lateral do Slack, na ordem em que aparecem lá
   async function secoes() {
     const r = await api("users.channelSections.list", {});
     if (!r.ok) return { ok: false, error: r.error };
-    const lista = (r.channel_sections || []).map((s) => ({
-      id: s.channel_section_id, nome: s.name || "", tipo: s.type, emoji: s.emoji || null,
-      ids: (s.channel_ids_page && s.channel_ids_page.channel_ids) || [], prox: s.next_channel_section_id || null,
-    }));
+    const aj = await ajustesDaLateral(), lista = [];
+    for (const s of r.channel_sections || []) {
+      const d = aj && { ...aj, s: aj.porSecao[s.channel_section_id] || {} }, x = {
+        id: s.channel_section_id, nome: s.name || "", tipo: s.type, emoji: s.emoji || null,
+        ids: (s.channel_ids_page && s.channel_ids_page.channel_ids) || [], prox: s.next_channel_section_id || null,
+        mostra: mostraNaSecao(s.type, d), ordem: ordemDaSecao(s.type, d), recolhida: !!d && String(d.s.c) === "1",
+      };
+      if (s.type === "stars" && aj) x.ids = [...new Set(x.ids.concat(aj.estrelas))];
+      if (s.type === "slack_connect" && aj && !aj.conexoes) x.fora = true;
+      if (aj && aj.escondeMudas) x.sem_mudas = true;
+      if (s.emoji && s.type === "standard") {
+        try { const e = await imagemDoEmoji(String(s.emoji).replace(/^:|:$/g, "")); x.emoji = e.nome; if (e.imagem) x.imagem = e.imagem; } catch (e) {}
+      }
+      lista.push(x);
+    }
     const porId = {}; lista.forEach((s) => (porId[s.id] = s));
     const alvos = new Set(lista.map((s) => s.prox).filter(Boolean));
     let cab = lista.find((s) => !alvos.has(s.id));
     const ord = [], vis = new Set();
     while (cab && !vis.has(cab.id)) { ord.push(cab); vis.add(cab.id); cab = porId[cab.prox]; }
     for (const s of lista) if (!vis.has(s.id)) ord.push(s);
-    return { ok: true, secoes: ord.map(({ prox, ...s }) => s) };
+    return { ok: true, ajustes: !!aj, secoes: ord.map(({ prox, ...s }) => s) };
   }
   // pessoas do espaço (para @menção ao escrever)
   let usersCache = null, usersAt = 0;

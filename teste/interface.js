@@ -357,8 +357,38 @@
   clicar('.texto-fila');
   ok(!$('.abre-fila .det-fila') && $('.texto-fila').getAttribute('aria-expanded')==='false','recolher em linha remove as ações ocultas');
   clicar('#btn-painel');
-  clicar('[data-sec="diretas"]');
-  ok(!UI.fechadas.diretas && $('[data-sec="diretas"]').getAttribute('aria-expanded')==='true','abrir grupo');
+  // a parte do Slack na lateral: as seções, a ordem, os emojis e o que cada uma mostra vêm da barra de lá
+  {
+    const antes=[D.secoes,D.recentes,D.favoritos,UI.sel,UI.fechadas], de=n=>agora()-n*86400;
+    const r=(id,tipo,label,x)=>({id,tipo,label,latest:String(de(1)),unread:false,mentions:0,...x});
+    const s=(id,tipo,ids,x)=>({id,tipo,nome:id,ids:ids||[],emoji:null,mostra:'tudo',ordem:'nome',recolhida:false,...x});
+    UI.fechadas={}; UI.sel=null; D.favoritos=[];
+    D.recentes=[r('C10','canal','#zebra'),r('C11','privado','#Abelha'),r('C12','canal','#abelha 10',{parada:true}),r('C13','canal','#abelha 9',{unread:true}),r('C14','canal','#solto'),
+      r('C15','canal','#parceiro',{externa:true}),r('C16','canal','#mudo',{muda:true,unread:true}),r('D10','dm','@Bia Nunes'),r('D11','dm','@Você',{eu:true}),r('D12','dm','@Robô',{app:true,unread:true}),
+      r('D13','dm','@Sem conversa',{latest:'0000000000.000000'}),r('D14','dm','@Rui Campos'),r('G10','grupo','Ana, Rui',{fechada:true})];
+    D.secoes=[s('Obras','standard',['C10','C11','C12','C13','C404'],{emoji:'blue_book'}),s('Equipe <b>','standard',['D10','G10'],{imagem:'http://127.0.0.1/x.png',emoji:'norte'}),s('Apps','recent_apps',[]),
+      s('dms','direct_messages',[],{nome:''}),s('can','channels',[],{nome:'',mostra:'nao_lidas'}),s('Parceiros','slack_connect')];
+    const mostra=()=>{ $('#list')._html=null; renderSide(); return $$('#list [data-slack]').map(b=>b.querySelector('span:not(.emo)').textContent+': '+[...b.nextElementSibling.querySelectorAll('[data-abrir]')].map(x=>x.dataset.abrir).join(' ')).join(' | '); };
+    const m1=mostra();
+    ok(m1==='Obras: C11 C13 C12 C10 | Equipe <b>: D10 | Diretas: D11 D14 | Canais:  | Parceiros: C15','as seções na ordem do Slack, por nome, sem apps nem fechadas: '+m1);
+    ok($('[data-sec="slack:Obras"] .emo').textContent==='📘' && $('[data-sec="slack:Equipe <b>"] img.emo') && !$('[data-sec="favoritas"]'),'o emoji da seção; Favoritas do Fio só para quem usa');
+    ok($('[data-abrir="C13"]').matches('.unread'),'a não lida em destaque');
+    clicar('[data-todas="slack:can"]'); ok(mostra().includes('Canais: C16 C14') && !$('[data-abrir="C16"]').matches('.unread'),'a seção sem novidade deixa ver as outras; a silenciada não se destaca');
+    delete UI.todas['slack:can'];
+    D.secoes[0].mostra='ativas'; ok(mostra().startsWith('Obras: C11 C13 C10 |'),'só as ativas esconde a parada');
+    D.secoes[0].mostra='nao_lidas'; ok(mostra().startsWith('Obras: C13 |'),'só as não lidas');
+    UI.sel='c:C10'; ok(mostra().startsWith('Obras: C13 C10 |'),'a conversa aberta continua à vista'); UI.sel=null;
+    D.secoes[0].mostra='mencoes'; ok(mostra().startsWith('Obras:  |'),'só as menções');
+    D.secoes[0].mostra='tudo'; D.secoes[0].ordem='recente'; D.recentes[0].latest=String(agora()); ok(mostra().startsWith('Obras: C10 C11'),'da mais recente para a mais antiga'); D.secoes[0].ordem='nome';
+    clicar('[data-sec="slack:Obras"]');
+    ok(mostra().startsWith('Obras: C13 |') && $('[data-sec="slack:Obras"]').getAttribute('aria-expanded')==='false' && $('[data-sec="slack:Obras"] .n').textContent==='4','recolhida, ainda mostra a que tem novidade');
+    D.secoes[0].recolhida=true; mostra(); D.secoes[0].recolhida=false;
+    clicar('[data-sec="slack:Obras"]'); ok(mostra().startsWith('Obras: C11 C13 C12 C10 |'),'abre de novo');
+    D.secoes[0].recolhida=true; ok(mostra().startsWith('Obras: C13 |'),'quando recolhe no Slack, o Fio acompanha');
+    D.favoritos=['C14']; mostra(); ok($('[data-sec="favoritas"]').textContent.includes('Favoritas do Fio'),'a estrela do Fio tem a seção dela');
+    D.secoes=[]; const m2=mostra(); ok(m2.includes('Canais: ') && m2.includes('Diretas: D11 D10 D14'),'sem seções no Slack, canais e diretas: '+m2);
+    [D.secoes,D.recentes,D.favoritos,UI.sel,UI.fechadas]=antes; localStorage.removeItem('fio.fechadas'); render(D);
+  }
   clicar('[data-sel="pessoas"]');
   clicar('[data-sel="p:U1"]');
   ok($('#rbody').textContent.includes('Terminou?') && $('#rbody').textContent.includes('Aprovar a revisão'),'pendências nos dois sentidos');
@@ -408,6 +438,29 @@
   ok(!pendente(pedLumen()) && !naFilaLumen(),'resolvi, respondi e outra pessoa escreveu sem menção: o pedido continua fechado');
   lumen.mensagens.push({ts:'1783509300.000100',user:'U1',userName:'Ana Prado',text:'<@U0> e agora?',mencionaMe:true});
   ok(pendente(pedLumen()) && naFilaLumen(),'menção nova reabre o pedido');
+  // o pedido que o Claude ainda não leu já está em Responder, com a mesma chave de depois da leitura
+  {
+    D.feitos={}; lumen.analise.pendente_resposta=false;
+    ok(!naFilaLumen(),'sem pedido, fora da fila');
+    lumen.mensagens.push({ts:'1783509400.000100',user:'U1',userName:'Ana Prado',text:'<@U0> <b>fecha</b> a pauta?',mencionaMe:true,thread_ts:'1783509000.000100'},
+      {ts:'1783509410.000100',user:'U0',userName:'Você',text:'outro assunto',eu:true});
+    lumen.esperando={desde:'1783509400.000100',ultima_ts:'1783509400.000100',n:1,de:'Ana Prado',texto:'<@U0> <b>fecha</b> a pauta?',thread_ts:'1783509000.000100',pessoas:['Ana Prado']};
+    const i=precisaTodos().find(i=>i.key==='pend:C7');
+    ok(i && i.texto.includes('a pauta?') && i.de==='Ana Prado' && i.alvo.thread==='1783509000.000100' && i.alvo.msg==='1783509400.000100','pedido novo aparece antes da leitura e abre na mensagem');
+    ok(estadoSeguida(pedLumen(),filaAgora()).estado.includes('a pauta?'),'e na lista de acompanhadas');
+    const semLer=okPend(pedLumen()); D.feitos={[semLer]:agora()};
+    ok(!naFilaLumen(),'Já resolvi vale antes da leitura');
+    lumen.esperando=null; lumen.analise.pendente_resposta=true;
+    ok(okPend(pedLumen())===semLer && !naFilaLumen(),'e continua valendo depois dela');
+    // pergunta sua sem resposta: some da varredura quando o Claude lê e anota a espera
+    const antes=D.pendencias, sua='1783509500.000100', esp=()=>outrosTodos().filter(i=>i.alvo.channel==='C7').map(i=>i.kind).join();
+    D.pendencias={...antes,outros:[{key:'ao:C7:'+sua,tipo:'canal',channel:'C7',thread_ts:null,ts:sua,texto:'Rui, consegue ver?',quem:'Rui Campos',label:'#lumen',seguida:'C7'}]};
+    lumen.pendentes=[sua]; ok(esp()==='ao','pergunta sua em conversa acompanhada entra em Aguardando');
+    lumen.pendentes=[]; lumen.analise.aguardando_de=[{id:3,quem:'Rui Campos',o_que:'ver o build',origem:{ts:sua}}];
+    ok(esp()==='ag','lida pelo Claude, fica só a espera que ele anotou');
+    D.feitos={['ok:ao:C7:'+sua+':'+sua]:agora()}; ok(esp()==='','resolvida antes da leitura não volta');
+    D.pendencias=antes; delete lumen.analise.aguardando_de; lumen.mensagens.splice(-2);
+  }
   D.feitos={['pend:C7:'+hash(lumen.analise.pergunta)]:agora()};
   ok(!pendente(pedLumen()),'a marcação antiga pela pergunta ainda vale');
   {

@@ -300,13 +300,21 @@ _com_thread("C0GERAL", -29 * 3600, "U0RUI01",
 ])
 for ch in HISTORY:
     HISTORY[ch].sort(key=lambda x: float(x["ts"]))
-EMOJIS = {"partyparrot": f"http://127.0.0.1:{PORT}/files/parrot.png", "shipit": "alias:rocket"}
+EMOJIS = {"partyparrot": f"http://127.0.0.1:{PORT}/files/parrot.png", "shipit": "alias:rocket",
+          "norte": f"http://127.0.0.1:{PORT}/files/parrot.png"}
 SECOES = [
     {"channel_section_id": "S0PROJ", "name": "Projetos", "type": "standard", "emoji": "rocket",
-     "channel_ids_page": {"channel_ids": ["C0AURO1", "C0SALES"]}, "next_channel_section_id": "S0CANAIS"},
-    {"channel_section_id": "S0CANAIS", "name": "", "type": "channels", "next_channel_section_id": "S0DMS"},
-    {"channel_section_id": "S0DMS", "name": "", "type": "direct_messages", "next_channel_section_id": None},
+     "channel_ids_page": {"channel_ids": ["C0SALES", "C0AURO1"]}, "next_channel_section_id": "S0EQUIPE"},
+    {"channel_section_id": "S0EQUIPE", "name": "Equipe", "type": "standard", "emoji": "norte",
+     "channel_ids_page": {"channel_ids": ["G0GRUPO1", "D0BIA01"]}, "next_channel_section_id": "S0DMS"},
+    {"channel_section_id": "S0CANAIS", "name": "", "type": "channels", "next_channel_section_id": "S0APPS"},
+    {"channel_section_id": "S0DMS", "name": "", "type": "direct_messages", "next_channel_section_id": "S0CANAIS"},
+    {"channel_section_id": "S0APPS", "name": "", "type": "recent_apps", "next_channel_section_id": None},
 ]
+# os ajustes da barra lateral, como o Slack devolve ao abrir (client.userBoot)
+AJUSTES_LATERAL = {"sidebar_behavior": "hide_read_channels_unless_starred", "channel_sort": "default",
+                   "channel_sections": json.dumps({"S0PROJ": {"sidebar": "all", "c": "0"}, "S0EQUIPE": {"sidebar": "all"},
+                                                   "S0DMS": {"sidebar": "all"}, "S0CANAIS": {"sidebar": "all", "c": "1"}})}
 INFO = {
     "C0AURO1": {"topic": {"value": "Migração do GitBook da Aurora · deploy sexta"},
                 "purpose": {"value": "Tudo do projeto Aurora"}, "num_members": 4, "created": NOW - 90 * 86400},
@@ -529,6 +537,9 @@ class H(BaseHTTPRequestHandler):
             lim = max(1, int(form.get("limit", 100) or 100))
             cur = int(form.get("cursor") or 0)
             pagina, mais = msgs[cur:cur + lim], cur + lim < len(msgs)
+            if oldest and not form.get("latest"):   # só com "oldest", as páginas começam pelas mais antigas
+                fim = len(msgs) - cur
+                pagina = msgs[max(0, fim - lim):fim]
             return {"ok": True, "messages": pagina, "has_more": mais,
                     "response_metadata": {"next_cursor": str(cur + lim) if mais else ""}}
         if path == "/api/conversations.replies":
@@ -566,6 +577,8 @@ class H(BaseHTTPRequestHandler):
                 HISTORY.setdefault(ch, []).append(x)
             ENVIADAS.append({"channel": ch, "thread_ts": th, "text": x["text"]})
             return {"ok": True, "ts": x["ts"], "channel": ch}
+        if path == "/api/client.userBoot":
+            return {"ok": True, "prefs": AJUSTES_LATERAL, "starred": [], "is_open": list(CHANNELS)}
         if path == "/api/users.channelSections.list":
             return {"ok": True, "channel_sections": SECOES}
         if path == "/api/users.list":

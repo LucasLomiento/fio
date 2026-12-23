@@ -375,6 +375,9 @@ class ChatMixin:
         """Você respondeu ou reagiu por aqui: a próxima varredura de pendências relê a conversa em vez de usar
         o que guardou dela (que ainda diz que esperam você). Entra no começo da varredura, na thread dela."""
         self.__dict__.setdefault("_pend_mudadas", []).append(e)
+        for k in (e["ch"], f"{e['ch']}:{e.get('root')}"):   # acompanhada: a sua resposta em thread não mexe no canal
+            if k in self.store.data["seguidas"]:
+                self.__dict__.setdefault("_coletar_ja", set()).add(k)
         self.pedir_pendencias()
 
     # ---- reagir, editar, apagar, marcar como lida ---------------------------------------
@@ -481,6 +484,8 @@ class ChatMixin:
     def _pergunta_aberta(self, ch, th) -> Optional[str]:
         c = self.store.data["seguidas"].get(f"{ch}:{th}" if th else ch)
         a = (c or {}).get("analise") or {}
+        if (c or {}).get("esperando"):   # chegou depois da última leitura do Claude
+            return texto_plano(c["esperando"].get("texto") or "")
         if a.get("pendente_resposta") and a.get("pergunta"):
             return a["pergunta"]
         for x in (self.store.data.get("pendencias") or {}).get("voce") or []:

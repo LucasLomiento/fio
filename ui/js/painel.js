@@ -199,8 +199,9 @@ function painelClaude(ch){
   if(c.analise_pendente && !oc && !parou(c)) h+=`<div class="aviso" style="margin:12px 0 0"><div class="tx"><div class="a">${T`Mensagens novas`}</div><div class="b">${T`O Claude ainda não leu.`}</div></div><button class="btn sm" data-analisar="${esc(c.k)}">${ICON.spark} ${T`Ler agora`}</button></div>`;
   if(oc==='lendo') h+=`<div class="busy-line" style="padding-top:12px"><span class="spin"></span>${T`Lendo as novidades…`}</div>`;
   h+=`<div class="rs"><h3>${T`Resumo`} <span class="r">${a.prioridade==='alta'?`<span class="prio alta">${T`PRIORIDADE ALTA`}</span> · `:''}${haQuanto(c.lido_claude_em||c.atualizado)}</span></h3><p>${esc(a.resumo)}</p>${ritmoHTML(c, oc)}</div>`;
-  if(pendente(c) && !pedidoAdiado({key:chavePend(c),...esperaSeguida(c)}) && a.pergunta){
-    h+=`<div class="rs"><h3>${T`Esperam de você`}</h3><p class="ask">${esc(a.pergunta)}</p>
+  const pedido=c.esperando?textoPlano(c.esperando.texto):a.pergunta;
+  if(pendente(c) && !pedidoAdiado({key:chavePend(c),...esperaSeguida(c)}) && pedido){
+    h+=`<div class="rs"><h3>${T`Esperam de você`}</h3><p class="ask">${esc(pedido)}</p>
       <div class="row"><button class="btn sm" data-claude="escrever" data-onde="${c.thread_ts&&th?'thread':'main'}">${ICON.spark} ${T`Rascunhar resposta`}</button><button class="btn sm ghost" data-pend="${esc(okPend(c))}">${ICON.check} ${T`Já resolvi`}</button></div></div>`;
   }
   if(a.assunto && a.assunto.trim()!==String(a.resumo||'').trim()) h+=`<div class="rs"><h3>${T`Do que se trata`}</h3><p>${esc(a.assunto)}</p></div>`;
