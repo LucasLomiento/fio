@@ -25,7 +25,8 @@ def executavel(taxas):
 
 
 class Janela:
-    def __init__(self, exe, titulo, fundo, ao_receber, ao_fechar, ao_mudar_visibilidade, ao_minimizar=None, ao_escolher_pasta=None):
+    def __init__(self, exe, titulo, fundo, ao_receber, ao_fechar, ao_mudar_visibilidade, ao_minimizar=None, ao_escolher_pasta=None,
+                 oculta=False):
         self._fila = queue.SimpleQueue()
         script = Path(__file__).with_name("janela.cjs")
         perfil = Path(sistema.pasta_dados()) / "janela"
@@ -34,6 +35,7 @@ class Janela:
         if os.getenv("GDK_BACKEND") == "x11":
             args.append("--ozone-platform=x11")
         env = {k: v for k, v in os.environ.items() if k != "ELECTRON_RUN_AS_NODE"}
+        env["FIO_OCULTA"] = "1" if oculta else "0"   # carrega a página e só aparece quando a pessoa pedir
         env["FIO_MOLDURA"] = "1" if sistema.moldura() else "0"   # a mesma escolha da janela do WebKit
         self.processo = subprocess.Popen(
             [*args, script, perfil, titulo, fundo], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

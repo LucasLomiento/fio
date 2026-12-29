@@ -357,12 +357,16 @@ function opt(chave, titulo, texto, on){
   </div>`;
 }
 function ajustesJanela(c){
-  if(typeof D.bandeja!=='boolean') return '';
+  if(typeof D.bandeja!=='boolean' && !DENTRO) return '';
   const manter=c.segundo_plano!==false;
   const texto=manter?T`Clique no ícone da bandeja para voltar. Para encerrar, clique com o botão direito e escolha “Sair do Fio”.`:
     T`Fechar a janela também encerra o acompanhamento das tarefas.`;
   return `<section class="grupo" id="aj-janela"><h2>${T`Janela`}</h2>
-    ${D.bandeja?opt('segundo_plano',T`Continuar em segundo plano ao fechar`,texto,manter):
+    ${DENTRO?`<div class="opt"><div class="tx"><div class="a">${T`Janela do Fio`}</div>
+      <div class="b">${T`Nela ficam as conversas que o Claude acompanha, com o resumo de cada uma.`}</div></div>
+      <button class="btn sm" data-act="janela">${ICON.ext} ${T`Abrir a janela`}</button></div>`:''}
+    ${D.bandeja?opt('segundo_plano',T`Continuar em segundo plano ao fechar`,texto,manter)+
+      (D.sistema!=='windows'&&manter&&c.mostrar_no_slack!==false?opt('janela_ao_iniciar',T`Abrir a janela ao iniciar`,T`Desligado, o Fio começa só dentro do Slack. Se o Slack não estiver conectado, a janela abre assim mesmo.`,c.janela_ao_iniciar===true):''):
       `<p class="nota-ajustes">${D.sistema==='windows'?T`No Windows, fechar a janela encerra o Fio e os avisos de tarefas.`:
         T`A bandeja do sistema está indisponível. Fechar a janela encerra o Fio.`}</p>`}
     </section>`;
@@ -371,14 +375,14 @@ function ajustesGerais(c){
   return `${preferenciasVisuais(c)+ajustesJanela(c)}<section class="grupo"><h2>${T`Equipe`}</h2>
     ${opt('modo_lider',T`Modo líder`,T`Veja as entregas da sua equipe nas conversas acompanhadas.`, c.modo_lider===true)}
     ${c.modo_lider===true?`<div class="opt"><div class="tx"><div class="a">${T`Sua equipe`}</div>
-      <div class="b">${equipe().length?esc(equipe().map(p=>p.nome).join(', ')):T`Escolha os nomes aqui ou arraste um contato para Pessoas na lateral.`}</div></div>
+      <div class="b">${equipe().length?esc(equipe().map(p=>p.nome).join(', ')):DENTRO?T`Escolha de quem você quer ver as entregas.`:T`Escolha os nomes aqui ou arraste um contato para Pessoas na lateral.`}</div></div>
       <button class="btn sm" data-act="pal-pessoas">${ICON.plus} ${T`Escolher pessoas`}</button></div>`:''}
     </section>
     ${D.atualizacao?atualizacoesHTML(D.atualizacao):''}
     <section class="grupo"><h2>${T`Sobre o Fio`}</h2><div class="opt">
       <div class="tx"><div class="a">${D.versao?T`Versão ${esc(D.versao)}`:T`Boas-vindas`}</div>
-      <div class="b">${T`Conheça a janela e veja como organizar o dia.`}</div></div>
-      <button class="btn sm" data-act="boas-vindas">${T`Rever introdução`}</button></div>
+      ${DENTRO?'':`<div class="b">${T`Conheça a janela e veja como organizar o dia.`}</div>`}</div>
+      ${DENTRO?'':`<button class="btn sm" data-act="boas-vindas">${T`Rever introdução`}</button>`}</div>
       <p class="nota-ajustes">${T`O Fio salva os dados neste computador e usa a sua conta do Slack. O Claude recebe o conteúdo das conversas que você escolhe acompanhar e o contexto dos pedidos de escrita e resumo.`}</p>
     </section>`;
 }
@@ -395,7 +399,7 @@ function ajustesAvisos(c){
       ${opt('avisar_cobrar',T`Mensagem sem resposta`,T`O prazo do lembrete que você criou terminou e ainda falta uma resposta.`,c.avisar_cobrar!==false)}
     </section>`:''}
     <section class="grupo"><h2>${T`Dentro do Slack`}</h2>
-      ${opt('mostrar_no_slack',T`Pendências na barra do Slack`,T`Mostra no topo do Slack o que espera você: respostas, atrasadas, tarefas de hoje e rotinas. Clique em um deles para ver a lista.`,c.mostrar_no_slack!==false)}
+      ${opt('mostrar_no_slack',T`Fio dentro do Slack`,T`Põe o botão Fio na barra da esquerda do Slack, com o seu dia, as pendências e as rotinas, e mostra no topo o que espera você.`,c.mostrar_no_slack!==false)}
     </section>`;
 }
 function ajustesEscrita(){

@@ -48,7 +48,7 @@ label.projeto-vez{cursor:pointer}
 .projeto-vez i{margin-left:6px;font-style:normal;font-size:12.5px;font-weight:560;color:var(--action)}
 .projeto-vez small{display:block;color:var(--muted);font-size:12.5px}
 .projeto-vez .btn{align-self:center}
-.projeto-vez:has(input:not(:checked)) b{color:var(--muted);text-decoration:line-through}
+.projeto-vez:has(input:not(:checked,:indeterminate)) b{color:var(--muted);text-decoration:line-through}
 .itens-feito{max-height:340px;overflow-y:auto;margin:0 -8px;padding:0 8px}
 .item-feito{display:grid;grid-template-columns:16px minmax(0,1fr);gap:10px;padding:6px 0;font-size:13.5px;line-height:1.45;cursor:pointer}
 .item-feito input{margin:2px 0 0;width:16px;height:16px}

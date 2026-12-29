@@ -73,6 +73,7 @@ function acaoAtualizacao(acao){
   if(acao==='atu-padrao') send({action:'atualizacao_pasta_padrao'});
 }
 window.__atualizacao=function(json){
+  if(!D) return;   // a página ainda não recebeu nada: a situação vem junto com o resto
   const a=typeof json==='string'?JSON.parse(json):json;
   D.atualizacao=a;
   renderStatus();

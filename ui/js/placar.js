@@ -17,7 +17,7 @@ function linhaPlacar(i){
 function montarPlacar(fila){
   const nome=(n,c,txt)=>({c:c(n),txt:txt?txt(n):n+' '+c(n)});
   const {minhas}=totaisFila(fila), tarefas=minhas.filter(i=>!pedeResposta(i)), tarde=i=>i.pi.cls==='late';
-  // a rotina e a tarefa pessoal não têm conversa para abrir no Slack: abrem no Fio
+  // a rotina e a tarefa pessoal não têm conversa para abrir no Slack: abrem na tela do Fio
   const rot=rotinasEsperando().map(r=>({k:'rotina:'+r.id,t:r.nome,d:r.destino.nome,q:r.atrasada?diaRotina(r.vez):r.hora,tarde:!!r.atrasada}));
   // um assunto por vez, sem repetir item: quem espera resposta, o que passou do dia, o que é de hoje e as rotinas
   const grupos=[
@@ -38,8 +38,8 @@ function enviarPlacar(fila=filaAgora()){
   placarAntes=txt;
   send({action:'placar',dados});
 }
-// com a janela na bandeja nada é desenhado, só contado
-window.__contar=function(json){ D=JSON.parse(json); enviarPlacar(); };
+// com a janela na bandeja nada é desenhado, só contado (no idioma de agora, que pode ter mudado na tela do Slack)
+window.__contar=function(json){ D=JSON.parse(json); if(!idiomaMudou(cfg().idioma)) enviarPlacar(); };
 // o ✓ de uma linha da lista do Slack, e o Desfazer dele
 const marcadosNoSlack=new Map();   // "assunto|item" -> as chaves que ele fechou
 window.__feito=function(json){
@@ -55,7 +55,7 @@ window.__feito=function(json){
     fecharItem(k,{tipo:TIPO_ITEM[i.tipo],item:i});
   }
 };
-// um clique na lista do Slack em algo que só existe no Fio
+// um clique no Slack em algo que não é conversa
 window.__ir=function(json){
   const {k}=JSON.parse(json);
   if(k==='lista:rotinas' || k?.startsWith('rotina:') && D.rotinas?.[k.slice(7)]) selecionar(k);

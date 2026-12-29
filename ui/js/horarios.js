@@ -134,8 +134,8 @@ function preferenciasVisuais(c){
     <div class="opt"><div class="tx"><div class="a">${T`Idioma do Fio`}</div><div class="b">${T`Vale também para os resumos e as respostas do Claude. As mensagens que ele escreve seguem a conversa.`}</div></div>
       ${escolherIdioma()}</div></section>
     <section class="grupo preferencias"><h2>${T`Aparência`}</h2>
-    <div class="opt"><div class="tx"><div class="a">${T`Tema`}</div><div class="b">${T`Zed usa as cores do seu editor.`}</div></div>
-      ${grupo(T`Tema`,temas)}</div>
+    ${DENTRO?'':`<div class="opt"><div class="tx"><div class="a">${T`Tema`}</div><div class="b">${T`Zed usa as cores do seu editor.`}</div></div>
+      ${grupo(T`Tema`,temas)}</div>`}
     <div class="opt"><div class="tx"><div class="a">${T`Tamanho do texto`}</div><div class="b">${T`Ajusta também o tamanho dos botões e ícones.`}</div></div>
       ${grupo(T`Tamanho do texto`,escolha('texto','normal',T`Normal`,c.texto!=='grande')+escolha('texto','grande',T`Grande`,c.texto==='grande'))}</div></section>
     <section class="grupo preferencias" id="aj-horarios"><h2>${T`Horários`}</h2>

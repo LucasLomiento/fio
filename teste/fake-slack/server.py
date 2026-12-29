@@ -734,7 +734,17 @@ def pagina():
 .p-ia4_top_nav__right_container--start{margin:0 auto 0 8px;width:36px}
 .p-ia4_top_nav button{background:none;border:0;color:#f8f8f8;font:13px system-ui;height:28px}
 .p-ia4_top_nav__middle_container button{width:100%;background:rgba(246,246,246,.25);border-radius:4px;text-align:left}
-#controles{display:flex;gap:4px;margin-right:4px}</style></head>
+#controles{display:flex;gap:4px;margin-right:4px}
+/* a barra da esquerda e a área de trabalho, também com os nomes e as medidas dele */
+.p-tab_rail{position:fixed;left:0;top:40px;bottom:0;width:70px;padding-top:62px;box-sizing:border-box;background:#0e0e0e;color:#f8f8f8;z-index:1000}
+.p-tab_rail__tab_menu{display:flex;flex-direction:column;align-items:center}
+.p-tab_rail__button{width:52px;height:68px;padding:0;border:0;background:none;color:inherit;cursor:pointer}
+.p-tab_rail__button .c-tabs__tab_content{display:flex;flex-direction:column;align-items:center;justify-content:center;row-gap:4px;height:100%;font:700 11px/12px system-ui}
+.p-tab_rail__button__icon{display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:8px}
+.p-tab_rail__button--active .p-tab_rail__button__icon,.p-tab_rail__button:hover .p-tab_rail__button__icon{background:rgba(246,246,246,.25)}
+.p-control_strip{position:fixed;left:0;bottom:0;width:70px;height:120px}
+.p-client_workspace__layout{position:fixed;left:70px;top:40px;right:4px;bottom:4px;overflow:auto;background:#1a1d21}
+.p-view_contents{min-height:100%;background:rgb(26,29,33);color:rgb(209,210,211)}</style></head>
 <body class="sk-client-theme--dark">
 <div class="p-ia4_top_nav" data-qa="top-nav"><div class="p-ia4_top_nav__native_ui_spacer"></div>
  <div class="p-ia4_top_nav__container_wrapper"><div class="p-ia4_top_nav__left_container"></div>
@@ -742,6 +752,15 @@ def pagina():
   <div class="p-ia4_top_nav__right_container"><div class="p-ia4_top_nav__right_container--start"><button data-qa="slackbot-ai-button">◆</button></div>
    <div id="controles"><button>Agentes ▾</button><button>?</button></div></div></div></div>
 <div class="p-client_container">
+ <div class="p-tab_rail" data-qa="tab_rail_desktop"><div class="p-tab_rail__tab_menu" role="tablist">
+ """ + "".join(
+    f'''<div class="p-peek_trigger" role="none"><button class="p-tab_rail__button c-tabs__tab{' p-tab_rail__button--active c-tabs__tab--active' if q == 'home' else ''}" role="tab" data-qa="tab_rail_{q}_button">
+      <span class="c-tabs__tab_content"><div class="p-tab_rail__button__icon"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="{d}"/></svg></div>
+      <div class="p-tab_rail__button__label">{t}</div></span></button></div>'''
+    for q, t, d in (("home", "Início", "M3 9l7-6 7 6v8H3z"), ("dms", "DMs", "M3 4h14v9H8l-4 4v-4H3z"), ("activity", "Atividade", "M5 13V8a5 5 0 0 1 10 0v5l1 2H4zM8 17h4"))
+) + """
+ </div><div class="p-control_strip"></div></div>
+ <div class="p-client_workspace__layout"><div class="p-view_contents p-view_contents--primary">
  <div class="p-workspace__primary_view_body" data-qa="slack_kit_list">
 """ + "".join(
     f'''<div class="c-virtual_list__item" data-item-key="{x['ts']}" id="message-list_{x['ts']}" role="listitem">
@@ -754,9 +773,14 @@ def pagina():
       </div></div>'''
     for ch, msgs in HISTORY.items() for x in msgs
 ) + """
- </div>
+ </div></div></div>
 </div>
 <script>
+// clicar num ícone troca a seção, como no Slack
+document.querySelector('.p-tab_rail').addEventListener('click', (e) => {
+  const b = e.target.closest('.p-tab_rail__button'); if (!b) return;
+  for (const x of document.querySelectorAll('.p-peek_trigger > button')) for (const c of ['p-tab_rail__button--active', 'c-tabs__tab--active']) x.classList.toggle(c, x === b);
+});
 localStorage.setItem('localConfig_v2', JSON.stringify({
   teams: { T_NORTE: { token: 'xoxc-fake-token', user_id: 'U0ME001', name: 'Estúdio Norte',
                       url: location.origin + '/' } },

@@ -79,11 +79,12 @@ app.whenReady().then(async () => {
     if(typeof segundoPlano === 'boolean') manter = segundoPlano;
     if(apresentar){ if(win.isMinimized()) win.restore(); win.show(); win.focus(); }
     // o seletor de pastas do sistema: a escolha (ou null, se cancelou) volta para o Python
-    if(pasta) dialog.showOpenDialog(win, {title: pasta.titulo, defaultPath: pasta.inicial, properties: ['openDirectory']})
+    // (com a janela escondida, quem pediu foi a tela do Fio dentro do Slack: o seletor abre solto)
+    if(pasta) dialog.showOpenDialog(...(win.isVisible() ? [win] : []), {title: pasta.titulo, defaultPath: pasta.inicial, properties: ['openDirectory']})
       .then(r => r.canceled ? null : r.filePaths[0] || null, () => null)
       .then(p => process.stdout.write('janela:pasta:' + JSON.stringify(p) + '\n'));
     if(js && web.getURL() === pagina) web.executeJavaScript(js).catch(() => {});
   });
-  win.once('ready-to-show', () => win.show());
+  if(process.env.FIO_OCULTA !== '1') win.once('ready-to-show', () => win.show());
   await win.loadURL(pagina);
 }).catch(() => app.exit(1));

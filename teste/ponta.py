@@ -583,14 +583,11 @@ def rodar() -> int:
     b.cdp.call("Page.reload")
     voltou = espera("window.__FIO && !!document.querySelector('.fio-placar') && typeof window.__fioPedido === 'function'")
     ok("placar: volta sozinho depois que o Slack recarrega", voltou)
-    abertos, n._apresentar, n._js = [], (lambda: abertos.append("janela")), (lambda nome, d: abertos.append((nome, d)))
+
     b._call("document.querySelector('.fio-parte').click(); document.querySelector('.fio-abrir').click(); 1")
-    fim = time.time() + 5
-    while time.time() < fim and len(abertos) < 2:
-        time.sleep(0.1)
-    ok("placar: Abrir no Fio traz a janela", abertos == ["janela", ("__ir", {"k": ""})], str(abertos))
+    ok("placar: Abrir no Fio abre a tela dentro do Slack (teste/tela.py)", espera("document.documentElement.hasAttribute('data-fio-tela') && !!document.getElementById('fio-tela')"))
     b.despedir()
-    ok("placar: some quando o Fio fecha", b._call("!document.querySelector('.fio-placar') && !document.getElementById('fio-lista')"))
+    ok("placar: some quando o Fio fecha", b._call("!document.querySelector('.fio-placar') && !document.getElementById('fio-lista') && !document.getElementById('fio-tela')"))
 
     print(f"\n{len(falhas)} falha(s)" if falhas else "\ntudo certo")
     return 1 if falhas else 0

@@ -361,7 +361,7 @@ function concluirItem(k,it){
   const fim=()=>{
     if(saindo!==el) return;
     saindo=null;
-    if(naFila(UI.sel)){ renderMain(); renderRight(); }
+    if(naFila(UI.sel) || !UI.sel){ renderMain(); renderRight(); }
   };
   const saida=el.getAnimations?.().find(a=>a.animationName==='sair-fila');
   if(saida) saida.finished.then(fim,fim);
@@ -395,7 +395,7 @@ function organizarFila(el){
     renderMain(); renderRight();
     revelarItem(UI.itemAgora);
   }});
-  abrirMenu(el,[opcao(T`Por conversa`,true),opcao(T`Por prazo`,false)],T`Organizar pendências`);
+  abrirMenu(el,[opcao(T`Por conversa`,true),opcao(T`Por urgência`,false)],T`Organizar pendências`);
 }
 function gruposFila(itens,filtro){
   const grupos=new Map(), inicio=hoje0();
@@ -486,6 +486,11 @@ function filaVazia(filtro){
   const adiado=!busca && adiados?`<button class="btn ghost" data-sel="lista:adiados">${T`Ver adiados (${adiados})`}</button>`:'';
   return `<div class="sem-itens"><strong>${titulo}</strong><div class="row">${acao}${adiado}</div></div>`;
 }
+function contagemFila(itens){
+  const aguardando=itens.filter(i=>i.tipo==='outros').length;
+  return T`${itens.length-aguardando} com você · ${aguardando} aguardando`;
+}
+function corGrupo(nome){ return nome===T`Atrasadas`?'late':nome===T`Hoje`?'today':''; }
 function renderAgora(M){
   const filtro=UI.sel.slice(6);
   filaCompleta=filaAgora();
@@ -500,13 +505,11 @@ function renderAgora(M){
     const n=itens.filter(x=>noFiltro(x,id)).length;
     return `<button data-sel="lista:${id}" aria-pressed="${id===filtro}">${txt} <span>${n}</span></button>`;
   }).join('');
-  const aguardando=itens.filter(i=>i.tipo==='outros').length;
-  const resumo=T`${itens.length-aguardando} com você · ${aguardando} aguardando`;
-  const ordem=UI.quadros?T`Conversa`:T`Prazo`;
+  const ordem=UI.quadros?T`Conversa`:T`Urgência`;
   let h=`<div class="home agora${UI.quadros?' com-quadros':''}">${avisoConexao()}<header class="cab-fila">
-    <div class="titulo-fila"><div><h2>${T`Pendências`}</h2><p class="resumo-fila">${resumo}</p></div>
+    <div class="titulo-fila"><div><h2>${T`Pendências`}</h2><p class="resumo-fila">${contagemFila(itens)}</p></div>
       <div class="controles-fila">${campoFiltro('busca-fila',T`Filtrar lista`,UI.buscaFila)}
-        <button class="btn agrupar" data-act="agrupar-fila" title="${T`Organizar por conversa ou por prazo`}" aria-label="${T`Organizar pendências. Agora por ${ordem.toLowerCase()}`}">
+        <button class="btn agrupar" data-act="agrupar-fila" title="${T`Organizar por conversa ou por urgência`}" aria-label="${T`Organizar pendências. Agora por ${ordem.toLowerCase()}`}">
           ${UI.quadros?ICON.thread:ICON.list}<span>${ordem}</span>${ICON.chev}</button>
       </div>
     </div>
@@ -514,7 +517,7 @@ function renderAgora(M){
   if(UI.quadros && grupos.length) h+=quadrosHTML(grupos,filtro==='agora' && !UI.buscaFila);
   else for(const {nome,itens:linhas} of grupos){
     const destaque=nome===T`Foco de hoje`?ICON.flag:'';
-    h+=`<section class="grupo-fila"><h3 class="rotulo-fio">${destaque}${esc(nome)} <span>${linhas.length}</span></h3>${linhas.map(i=>linhaFila(i)).join('')}</section>`;
+    h+=`<section class="grupo-fila"><h3 class="rotulo-fio ${corGrupo(nome)}">${destaque}${esc(nome)} <span>${linhas.length}</span></h3><div class="cartao">${linhas.map(i=>linhaFila(i)).join('')}</div></section>`;
   }
   const concluidas=filtro==='tarefas'?concluidasFila():'';
   if(!filaVisivel.length && !concluidas) h+=filaVazia(filtro);

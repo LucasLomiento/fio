@@ -119,7 +119,7 @@ function renderRascunhos(M){
     const nome=(i.thread?T`Thread em `:'')+i.nome;
     const local=conversa(i.channel), tipo=local?.tipo||tipoDe(i.nome);
     return `<div class="linha-rascunho">
-      <button class="texto-fila" ${attrAlvo(i)} title="${agendada?T`Abrir conversa`:T`Continuar escrevendo`} · ${esc(nome)}">
+      <button class="texto-fila" ${attrAlvo(i)} title="${agendada?T`Abrir conversa`:DENTRO?T`Copiar e abrir a conversa`:T`Continuar escrevendo`} · ${esc(nome)}">
         ${avatar(local?.avatar,i.nome,'',tipo)}
         <span class="info-rascunho"><b>${esc(nome)}</b>
         <small class="${i.erro?'err':agendada?'agendada':''}">${agendada?ICON.clock:''}${esc(meta)}</small>
@@ -139,7 +139,7 @@ function renderRascunhos(M){
       ${!D.slack_ok||AGD.cancelando?'disabled':''}>${armado('desag:'+x.id)?T`Confirmar cancelamento`:T`Cancelar envio`}</button>`,true);
   });
   manterRolagem(M,()=>{M.innerHTML=`<div class="home rascunhos"><div class="titulo-fila"><div><h2>${T`Rascunhos e agendadas`}</h2>
-    ${textos?`<p class="resumo-fila">${T`Os rascunhos ficam neste computador. Abra uma conversa para continuar escrevendo.`}</p>`:''}</div></div>
+    ${textos?`<p class="resumo-fila">${DENTRO?T`Os rascunhos ficam neste computador. Clique em um para copiar o texto e abrir a conversa no Slack.`:T`Os rascunhos ficam neste computador. Abra uma conversa para continuar escrevendo.`}</p>`:''}</div></div>
     ${textos}${agendadas}
     ${agendadas&&!D.slack_ok?`<p class="nota-lista">${T`Horários da última sincronização. Reconecte o Slack para confirmar ou cancelar um envio.`}</p>`:''}
     ${!textos&&!agendadas?`<div class="sem-itens"><strong>${T`Nenhuma mensagem por enviar`}</strong><span>${T`Se você sair de uma conversa enquanto escreve, o rascunho fica aqui.`}</span><button class="btn" data-sel="lista:agora">${T`Ver pendências`}</button></div>`:''}</div>`;});

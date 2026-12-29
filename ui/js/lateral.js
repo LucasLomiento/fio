@@ -400,6 +400,14 @@ function renderSide(){
 // ======================================================================
 // a última resposta boa do Slack ficou para trás (sem rede, VPN caída): a lista pode estar parada
 function slackSemResposta(){ return !!(D.slack_ok && D.ultimo_ciclo && agora()-D.ultimo_ciclo>180); }
+// o Claude parado: sem instalar, sem login ou no limite do plano
+function avisoClaude(){
+  const p=pausaClaude();
+  if(!p) return '';
+  if(p.instalar) return `<span class="warn" title="${T`O Claude Code não está instalado neste computador. A leitura automática volta depois que você instalar.`}">${T`Instale o Claude Code`}</span><a tabindex="0" role="link" data-sel="ajustes">${T`Como instalar`}</a>`;
+  if(p.conta) return `<span class="warn" title="${T`O Claude pediu login. A leitura automática volta depois que você entrar.`}">${T`Entre na sua conta do Claude`}</span><a tabindex="0" role="link" data-act="entrar-claude">${T`Entrar no Claude`}</a>`;
+  return `<span class="warn" title="${T`O Claude recusou por limite do plano. Até lá, “Ler agora” ainda tenta.`}">${T`Claude no limite do plano até ${hhmm(p.ate)}`}</span>`;
+}
 function renderStatus(){
   const ev=(D.eventos||[]).slice(-1)[0];
   const ult=D.ultimo_ciclo?rel(D.ultimo_ciclo):'';
@@ -413,9 +421,7 @@ function renderStatus(){
     ${semResposta?`<span title="${T`O Fio não está conseguindo ler o Slack. Confira a internet ou a VPN.`}"><span class="dot warn"></span>${T`Slack sem resposta desde ${D.ultimo_ciclo>agora()-86400?hhmm(D.ultimo_ciclo):rel(D.ultimo_ciclo)}`}</span>`
       :D.slack_ok?`<span title="${T`O Slack está conectado ao Fio`}"><span class="dot ok"></span>${ult?T`Slack lido ${haQuanto(D.ultimo_ciclo)}`:T`Slack conectado`}</span>`
       :`<span><span class="dot err"></span>${T`Slack desconectado`}</span><a tabindex="0" role="link" data-sel="ajustes">${T`Como conectar`}</a>`}
-    ${pausaClaude()?.instalar?`<span class="warn" title="${T`O Claude Code não está instalado neste computador. A leitura automática volta depois que você instalar.`}">${T`Instale o Claude Code`}</span><a tabindex="0" role="link" data-sel="ajustes">${T`Como instalar`}</a>`
-      :pausaClaude()?.conta?`<span class="warn" title="${T`O Claude pediu login. A leitura automática volta depois que você entrar.`}">${T`Entre na sua conta do Claude`}</span><a tabindex="0" role="link" data-act="entrar-claude">${T`Entrar no Claude`}</a>`
-      :pausaClaude()?`<span class="warn" title="${T`O Claude recusou por limite do plano. Até lá, “Ler agora” ainda tenta.`}">${T`Claude no limite do plano até ${hhmm(pausaClaude().ate)}`}</span>`
+    ${avisoClaude()?avisoClaude()
       :cfg().claude_auto===false?`<span title="${T`O Claude só lê as conversas quando você clica em “Ler agora”. Mude em Ajustes.`}">${T`Leitura manual`}</span>`
       :`<span title="${T`O Claude lê sozinho as novidades das conversas que você acompanha (Haiku; Sonnet ao escrever). Mude em Ajustes.`}">${T`Leitura automática`}</span>`}</span>`;
   if(S._html===h) return;   // sem mudança, o clique que está no meio do caminho não perde o botão

@@ -41,6 +41,7 @@ import sys; sys.path.insert(0,".")
 from fio.cdp import CDP
 from fio.bridge import carregar_agente   # a mesma versão que a ponte põe: ela não troca o agente (e a fila) depois
 ws=CDP.pick_slack(int(sys.argv[1])); c=CDP(ws); c.connect(); c.call("Runtime.enable")
+c.evaluate("new Promise(ok => { const ve = () => document.readyState === 'complete' ? ok() : setTimeout(ve, 50); ve(); })")
 c.evaluate(carregar_agente()[0], await_promise=False)
 c.evaluate("window.__FIO._enqueue('C0AURO1',null,'teste')")
 c.evaluate("""for (const [ch, txt] of [['C0SALES','fase 8'],['D0ANA01','orçamento do GitBook']])

@@ -1,7 +1,7 @@
 /* Fio — roda DENTRO da página do Slack (injetado pela porta de depuração).
  *
  * Não altera nenhum arquivo do Slack: é código vivo na aba, igual ao que um
- * atalho de teclado do próprio Slack faria. Faz quatro coisas:
+ * atalho de teclado do próprio Slack faria. Faz cinco coisas:
  *   1. Põe um botão discreto "Acompanhar com o Claude" ao passar o mouse numa
  *      mensagem (e tenta entrar no menu de botão direito do Slack).
  *   2. Expõe window.__FIO para o Fio ler as conversas acompanhadas, pela mesma
@@ -10,6 +10,8 @@
  *   3. Mantém uma fila de "acompanhar isto" que o app esvazia.
  *   4. Mostra na barra do topo quantas mensagens esperam você e o que é para
  *      hoje (o app conta e manda pronto; ver "o placar").
+ *   5. Põe o botão Fio na barra da esquerda, que abre a tela do Fio no lugar
+ *      das conversas (o app escreve nela; ver "a tela do Fio").
  *
  * Conferido no Slack real (4.53, dez/2026): cada mensagem é um
  * [data-qa=message_container] com data-msg-ts e data-msg-channel-id; a API
@@ -21,7 +23,8 @@
 (function () {
   const V = "dev"; // a ponte troca pelo hash deste arquivo: cada mudança aqui é uma versão nova
   // o que aparece dentro do Slack; a ponte põe aqui a tradução quando o idioma do Fio não é o português
-  const TXT = { seguir: "Acompanhar com o Claude", seguindo: "Acompanhando esta conversa com o Claude", semId: "Não consegui identificar esta conversa" };
+  const TXT = { seguir: "Acompanhar com o Claude", seguindo: "Acompanhando esta conversa com o Claude", semId: "Não consegui identificar esta conversa", semTela: "O Fio não respondeu. Clique de novo no botão Fio." };
+  if (window.name === "fio-tela") return; // a ponte o põe em todo quadro novo: na tela do próprio Fio, não
   if (window.__FIO && window.__FIO.v === V) return;
 
   const origin = location.origin.endsWith("/") ? location.origin : location.origin + "/";
@@ -931,11 +934,11 @@
         font:14px system-ui;transition:opacity .3s}
       /* uma cor por assunto: clara na barra escura, escura na barra clara */
       .${PLACAR} [data-tipo],#${LISTA}{--c:currentColor}
-      .${PLACAR} [data-tipo=responder],#${LISTA}.fio-escuro[data-tipo=responder]{--c:#7cbcff}
+      .${PLACAR} [data-tipo=responder],#${LISTA}.fio-escuro[data-tipo=responder]{--c:#f9a055}
       .${PLACAR} [data-tipo=atrasadas],#${LISTA}.fio-escuro[data-tipo=atrasadas]{--c:#ff9a91}
       .${PLACAR} [data-tipo=hoje],#${LISTA}.fio-escuro[data-tipo=hoje]{--c:#f3c555}
       .${PLACAR} [data-tipo=rotinas],#${LISTA}.fio-escuro[data-tipo=rotinas]{--c:#c9aeff}
-      .${PLACAR}.fio-claro [data-tipo=responder],#${LISTA}:not(.fio-escuro)[data-tipo=responder]{--c:#0b5cad}
+      .${PLACAR}.fio-claro [data-tipo=responder],#${LISTA}:not(.fio-escuro)[data-tipo=responder]{--c:#ad4a12}
       .${PLACAR}.fio-claro [data-tipo=atrasadas],#${LISTA}:not(.fio-escuro)[data-tipo=atrasadas]{--c:#b3261e}
       .${PLACAR}.fio-claro [data-tipo=hoje],#${LISTA}:not(.fio-escuro)[data-tipo=hoje]{--c:#7a4d00}
       .${PLACAR}.fio-claro [data-tipo=rotinas],#${LISTA}:not(.fio-escuro)[data-tipo=rotinas]{--c:#6a3fc4}
@@ -988,7 +991,20 @@
       #${LISTA} .fio-q{font-size:12px;line-height:22px;opacity:.72;white-space:nowrap}
       #${LISTA} .fio-tarde{opacity:1;font-weight:700;color:#b3261e}
       #${LISTA}.fio-escuro .fio-tarde{color:#ff9a91}
-      #${LISTA} .fio-mais{padding:6px 10px 6px 58px;font-size:13px;opacity:.72}`;
+      #${LISTA} .fio-mais{padding:6px 10px 6px 58px;font-size:13px;opacity:.72}
+      /* o botão usa as classes do Slack; isto só vale se elas mudarem de nome */
+      :where(.${TRILHO}){display:block;width:52px;padding:0;border:0;background:none;color:inherit;font:700 11px/12px inherit;cursor:pointer}
+      :where(.${TRILHO} .c-tabs__tab_content){display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;height:68px}
+      :where(.${TRILHO} .p-tab_rail__button__icon){display:flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:8px}
+      .${TRILHO}.fio-sem-lugar{display:none}
+      /* o Claude respondeu com a tela fechada */
+      .${TRILHO} .p-tab_rail__button__icon{position:relative}
+      .${TRILHO}[data-pronta] .p-tab_rail__button__icon::after{content:"";position:absolute;top:3px;right:3px;width:8px;height:8px;border-radius:50%;background:currentColor}
+      /* com a tela aberta, o ícone aceso é o do Fio */
+      html[data-fio-tela] .p-tab_rail__button--active:not(.${TRILHO}):not(:hover) .p-tab_rail__button__icon{background-color:transparent!important}
+      /* a mesma altura das bordas do Slack, que é também a mais baixa das janelas e dos menus dele */
+      #${TELA}{position:fixed;z-index:1000;margin:0;padding:0;border:0;visibility:hidden;pointer-events:none}
+      html[data-fio-tela] #${TELA}{visibility:visible;pointer-events:auto}`;
     (document.head || document.documentElement).appendChild(s);
   }
 
@@ -1000,7 +1016,7 @@
   let lastRight = { channel: null, ts: null, at: 0 };
   function onClick(ev) {
     if (window.__FIO !== API) return;
-    if (cliqueNoPlacar(ev)) return;
+    if (cliqueNoPlacar(ev) || cliqueNoTrilho(ev)) return;
     const t = ev.target && ev.target.closest && ev.target.closest("." + BTN + ", .fio-menu-item");
     if (!t) return;
     ev.stopImmediatePropagation();
@@ -1093,7 +1109,7 @@
   // O app conta, traduz e manda pronto (ui/js/placar.js). O que chega vale por 90 s e ele renova a cada 30: com o
   // Fio fechado, o placar some em vez de mostrar um número velho.
   const PLACAR = "fio-placar", LISTA = "fio-lista", PLACAR_VALE = 90 * 1000, BUSCA_MIN = 200;
-  let placarDados = null, placarAte = 0, placarTempo = null, placarTentou = 0;
+  let placarDados = null, placarAte = 0, placarTempo = null, placarTentou = 0, placarSessao = "";
   let botaoDoPlacar = null, listaDoPlacar = null, placarAberto = ""; // a caixa com um botão por assunto; o assunto aberto
   // O ✓ de uma linha: ela sai daqui na hora, e o Fio confirma ao mandar a conta nova. Sem confirmação (o Fio não
   // conseguiu guardar), ela volta. "assunto|item" -> até quando esperar; o último pode ser desfeito
@@ -1164,7 +1180,7 @@
     });
     return s;
   }
-  function placar(dados) {
+  function placar(dados, sessao) {
     placarDados = dados || null;
     const ainda = new Set(((dados || {}).listas || []).flatMap((x) => x.itens.map((i) => idDaLinha(x.tipo, i.k))));
     for (const id of Object.keys(marcados)) if (!ainda.has(id) || marcados[id] < Date.now()) delete marcados[id];
@@ -1172,12 +1188,21 @@
     clearTimeout(placarTempo);
     if (placarDados) placarTempo = setTimeout(() => { try { placar(null); } catch (e) {} }, PLACAR_VALE);
     pintarPlacar();
+    try { pintarTrilho(); } catch (e) {}
+    // o Fio reabriu ou a conexão caiu e voltou: a tela aberta pede para ser ligada de novo
+    if (sessao && sessao !== placarSessao) {
+      placarSessao = sessao;
+      if (telaAberta) avisarTela();
+    }
     return !!botaoDoPlacar;
   }
   function placarNoLugar() {
-    if (!placarDados || (botaoDoPlacar && botaoDoPlacar.isConnected) || Date.now() - placarTentou < 400) return;
+    if (telaAberta) telaNoLugar();
+    const la = (b) => !!b && b.isConnected;
+    if (!placarDados || (la(botaoDoPlacar) && la(botaoDoTrilho)) || Date.now() - placarTentou < 400) return;
     placarTentou = Date.now();
-    try { pintarPlacar(); } catch (e) {}
+    try { if (!la(botaoDoPlacar)) pintarPlacar(); } catch (e) {}
+    try { pintarTrilho(); } catch (e) {}
   }
   function pintarPlacar() {
     if (!placarDados) {
@@ -1234,6 +1259,8 @@
     try {
       caberPlacar();
       if (listaDoPlacar) pintarLista();
+      if (botaoDoTrilho) caberTrilho();
+      if (telaAberta) medirTela();
     } catch (e) {}
   }
   function marcarAberto() {
@@ -1343,10 +1370,172 @@
       else if (b && b.classList.contains("fio-volta")) desfazerLinha();
       else if (b) {
         fecharPlacar();
-        pedirAoFio(b._pedido); // o app abre a conversa aqui mesmo ou o item no Fio
+        // a conversa abre no Slack, e o resto na tela do Fio
+        const { k, channel } = b._pedido;
+        if (channel) pedirAoFio(b._pedido);
+        else abrirTela(k);
       }
     }
     return true;
+  }
+
+  // ---- a tela do Fio, no lugar das conversas ----
+  // Um quadro vazio por cima da área de trabalho: o app escreve a página nele (fio/tela.py), num mundo de scripts à
+  // parte. Nada do Slack é desmontado: qualquer outro ícone, ou uma conversa que abre, mostra o Slack como estava.
+  const TRILHO = "fio-trilho", TELA = "fio-tela";
+  let botaoDoTrilho = null, quadro = null, telaAberta = false, telaOnde = "", telaItem = "", telaTempo = null, telaLetra = "";
+  let telaArea = null, telaObs = null, telaPronta = false;
+  function pintarTrilho() {
+    if (!placarDados) return tirarTela();
+    const lista = document.querySelector(".p-tab_rail [role='tablist']") || document.querySelector(".p-tab_rail");
+    if (!lista) return;
+    if (!botaoDoTrilho) {
+      botaoDoTrilho = no("button", "c-button-unstyled p-tab_rail__button c-tabs__tab c-tabs__tab--full_width " + TRILHO,
+        [no("span", "c-tabs__tab_content", [no("div", "p-tab_rail__button__icon", [desenho("fio", 20)]), no("div", "p-tab_rail__button__label", "Fio")])]);
+      botaoDoTrilho.type = "button";
+      botaoDoTrilho.setAttribute("role", "tab");
+      botaoDoTrilho.setAttribute("aria-label", "Fio");
+    }
+    if (!botaoDoTrilho.isConnected) {
+      style();
+      lista.appendChild(botaoDoTrilho);
+    }
+    for (const c of ["p-tab_rail__button--active", "c-tabs__tab--active"]) botaoDoTrilho.classList.toggle(c, telaAberta);
+    botaoDoTrilho.setAttribute("aria-selected", String(telaAberta));
+    botaoDoTrilho.toggleAttribute("data-pronta", telaPronta);
+    caberTrilho();
+  }
+  // numa janela baixa ele cobriria os botões do pé da barra: aí some, e a tela abre pela barra do topo
+  function caberTrilho() {
+    const pe = document.querySelector(".p-control_strip"), b = botaoDoTrilho;
+    b.classList.remove("fio-sem-lugar");
+    b.classList.toggle("fio-sem-lugar", b.getBoundingClientRect().bottom > (pe ? pe.getBoundingClientRect().top : innerHeight));
+  }
+  function cliqueNoTrilho(ev) {
+    const b = ev.target && ev.target.closest && ev.target.closest(".p-tab_rail__button, ." + TRILHO);
+    if (!b) return false;
+    if (b !== botaoDoTrilho) { fecharTela(); return false; }
+    ev.stopImmediatePropagation();
+    ev.preventDefault();
+    abrirTela();
+    return true;
+  }
+  // k: a pendência que a tela mostra; sem ela, a tela abre onde estava
+  function abrirTela(k) {
+    fecharPlacar();
+    clearTimeout(telaTempo);
+    telaItem = k || "";
+    telaAberta = true;
+    telaPronta = false;
+    telaOnde = location.href;
+    style();
+    document.documentElement.setAttribute("data-fio-tela", "");
+    const nova = !quadro || !quadro.isConnected;
+    if (nova) {
+      quadro = document.createElement("iframe");
+      quadro.id = quadro.name = TELA;
+      quadro.title = "Fio";
+      quadro.srcdoc = "<!doctype html><html><head></head><body></body></html>";
+      quadro.addEventListener("load", () => { try { vestirTela(); } catch (e) {} avisarTela(); }, { once: true });
+      // logo depois da área do Slack, e não no fim: o que ele abre depois (busca, menus, janelas) fica por cima
+      const area = document.querySelector(".p-client_container");
+      if (area) area.after(quadro); else document.body.appendChild(quadro);
+    }
+    medirTela();
+    pintarTrilho();
+    if (!nova) avisarTela();
+    quadro.focus({ preventScroll: true });
+  }
+  function fecharTela() {
+    if (!telaAberta) return;
+    clearTimeout(telaTempo);
+    telaAberta = false;
+    document.documentElement.removeAttribute("data-fio-tela");
+    if (telaObs) telaObs.disconnect();
+    telaObs = telaArea = null;
+    if (quadro) quadro.blur();
+    if (botaoDoTrilho) pintarTrilho();
+    pedirAoFio({ acao: "tela", aberta: false });
+  }
+  function tirarTela() {
+    const b = botaoDoTrilho;
+    botaoDoTrilho = null;
+    if (b) b.remove();
+    fecharTela();
+    if (quadro) quadro.remove();
+    quadro = null;
+  }
+  // o app monta a página (ou só manda o que mudou) e mostra; as cores são as do Slack de cada um
+  function avisarTela() {
+    const c = getComputedStyle(document.querySelector(".p-view_contents--primary") || document.body);
+    if (quadro) quadro.style.background = c.backgroundColor;
+    pedirAoFio({ acao: "tela", aberta: true, k: telaItem, escuro: document.body.classList.contains("sk-client-theme--dark"),
+                 fundo: c.backgroundColor, texto: c.color, letra: !!telaLetra });
+    telaItem = "";
+  }
+  function vestirTela() {
+    const doc = quadro.contentDocument, letra = doc.createElement("style"), aviso = doc.createElement("p");
+    letra.textContent = (telaLetra = letraDoSlack()) + "@keyframes fio-surge{to{opacity:1}}"
+      + "body>p:only-child{margin:0;padding:40px;font:15px/22px Slack-Lato,sans-serif;color:#8d8d8f;opacity:0;animation:fio-surge .2s 3s forwards}";
+    doc.head.appendChild(letra);
+    aviso.textContent = TXT.semTela;
+    doc.body.appendChild(aviso);
+    // com o foco na tela, o clique fecha a lista do topo e os atalhos do Slack (Ctrl+K) continuam valendo
+    doc.addEventListener("pointerdown", () => { if (window.__FIO === API) fecharPlacar(); }, true);
+    doc.addEventListener("keydown", (ev) => {
+      const campo = ev.target && ev.target.matches && ev.target.matches("input,textarea,select,[contenteditable]");
+      if (window.__FIO !== API || ev.defaultPrevented || !(ev.ctrlKey || ev.metaKey || ev.altKey) || /^(Control|Meta|Alt|Shift)$/.test(ev.key)
+          || /^[acvxyz]$/i.test(ev.key) || (campo && !/^k$/i.test(ev.key))) return;
+      const { key, code, keyCode, which, ctrlKey, metaKey, altKey, shiftKey } = ev;
+      const copia = new KeyboardEvent("keydown", { key, code, keyCode, which, ctrlKey, metaKey, altKey, shiftKey, bubbles: true, cancelable: true });
+      if (!document.body.dispatchEvent(copia)) ev.preventDefault();
+    });
+  }
+  // A letra do Slack não vale dentro do quadro, e ele a põe por código (não há regra para copiar): a tela usa os
+  // mesmos arquivos, que ele já baixou. Se mudarem de nome, fica a letra do Fio.
+  function letraDoSlack() {
+    const pesos = { regular: "400", bold: "700", black: "900", italic: "400;font-style:italic", "italic-bold": "700;font-style:italic" }, tem = {};
+    const baixados = performance.getEntriesByType("resource").map((e) => e.name);
+    for (const u of [...document.querySelectorAll("link[rel='preload'][as='font']")].map((l) => l.href).concat(baixados)) {
+      const m = /^https?:[^"\\]+\/lato-\d+-lato-(regular|bold|black|italic-bold|italic)-\w+\.woff2$/.exec(u);
+      if (m) tem[m[1]] = `@font-face{font-family:"Slack-Lato";font-weight:${pesos[m[1]]};src:url("${u}") format("woff2")}`;
+    }
+    return tem.regular && tem.bold && /^"?Slack-Lato/.test(getComputedStyle(document.body).fontFamily) ? Object.values(tem).join("") : "";
+  }
+  function medirTela() {
+    const area = document.querySelector(".p-client_workspace__layout"), m = (s) => (document.querySelector(s) || { getBoundingClientRect: () => ({}) }).getBoundingClientRect();
+    let r = area && area.getBoundingClientRect();
+    if (!r || !r.width || !r.height) {
+      const left = m(".p-tab_rail").right || 0, top = m("[data-qa='top-nav'], .p-ia4_top_nav").bottom || 0;
+      r = { left, top, width: innerWidth - left, height: innerHeight - top };
+    }
+    Object.assign(quadro.style, { left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px",
+                                  borderRadius: area ? getComputedStyle(area).borderRadius : "" });
+    if (area === telaArea && telaObs) return;
+    if (telaObs) telaObs.disconnect();
+    telaArea = area;
+    telaObs = new ResizeObserver(() => { try { if (telaAberta) medirTela(); } catch (e) {} });
+    telaObs.observe(area || document.documentElement);
+  }
+  // o Slack foi para outra conversa (busca, aviso, atalho): a tela sai da frente. Chamada a cada mudança da página
+  function telaNoLugar() {
+    if (location.href !== telaOnde || !quadro || !quadro.isConnected) fecharTela();
+    else if (telaArea && !telaArea.isConnected) medirTela();
+  }
+  // o que o app pede: "sair", quando uma conversa está abrindo (a tela só sai quando ela chega, sem mostrar a anterior
+  // no meio); "nova", quando a página que está no quadro é de outra versão ou de outro idioma; "abrir", no clique de um
+  // aviso; e "pronta", quando o Claude respondeu e a tela já não está aberta
+  function tela(acao, valor) {
+    if (acao === "abrir" && placarDados) abrirTela(valor);
+    if (acao === "pronta" && !telaAberta && botaoDoTrilho) { telaPronta = true; pintarTrilho(); }
+    if (!telaAberta) return;
+    if (acao === "sair") {
+      clearTimeout(telaTempo);
+      telaTempo = setTimeout(() => { try { fecharTela(); } catch (e) {} }, valor && location.href.includes("/" + valor) ? 350 : 3000);
+    } else if (acao === "nova") {
+      quadro.remove();
+      abrirTela(valor);
+    }
   }
 
   // ---- aviso discreto na própria página ----
@@ -1709,7 +1898,7 @@
     recentes, post, pessoas, meusTextos, textosDe, anterior, ler, ultimas, pessoa, dmCom,
     buscar, minhasEm, agendar, agendadas, desagendar,
     chat, reagir, editar, apagar, marcarLida, imagem, upPedir, upConcluir, upParte, upSubir,
-    secoes, usuarios, emojis, placar,
+    secoes, usuarios, emojis, placar, tela,
     iniciado: false, // o ✦ e o item do menu já estão ligados na página
     _iniciar: () => { try { start(); } catch (e) {} return API.iniciado; }, // a ponte liga se ainda não ligou
     _enqueue: enqueue, // para testes
