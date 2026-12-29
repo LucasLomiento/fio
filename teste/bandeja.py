@@ -1,4 +1,7 @@
-"""Exercita a bandeja do Fio com janelas reais, tela virtual e barramento D-Bus privado."""
+"""Exercita a bandeja do Fio com janelas reais, tela virtual e barramento D-Bus privado.
+
+    python3 teste/bandeja.py [caso…]     # os dois motores ao mesmo tempo, ~1 min
+"""
 from __future__ import annotations
 
 import datetime as dt
@@ -11,6 +14,7 @@ import tempfile
 import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -18,9 +22,12 @@ RAIZ = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RAIZ))
 
 
-def testar():
-    for motor in ("electron", "webkit"):
-        for caso in ("bandeja", "desligada", "sem_painel", "recusada"):
+CASOS = ("bandeja", "desligada", "sem_painel", "recusada", "oculta", "oculta_sem_painel", "oculta_sem_slack")
+
+
+def testar(casos):
+    def um(motor, tela):
+        for caso in casos:
             with tempfile.TemporaryDirectory(prefix="fio-bandeja-") as tmp:
                 env = dict(os.environ, GDK_BACKEND="x11", FIO_JANELA=motor, FIO_SEM_PONTE="1",
                            FIO_SEM_BANDEJA="0", FIO_SEM_AVISO="1", FIO_IDIOMA="pt", FIO_AGENDA_FALSA="1",
@@ -29,18 +36,20 @@ def testar():
                            GSETTINGS_BACKEND="memory", GTK_A11Y="none")
                 for chave in ("WAYLAND_DISPLAY", "FIO_TESTE_JS", "DBUS_SESSION_BUS_ADDRESS"):
                     env.pop(chave, None)
-                p = subprocess.run(["xvfb-run", "-a", "-s", "-screen 0 1440x900x24", "dbus-run-session", "--",
+                p = subprocess.run(["xvfb-run", "-n", tela, "-s", "-screen 0 1440x900x24", "dbus-run-session", "--",
                                     sys.executable, __file__, "--privado", caso], cwd=RAIZ, env=env,
                                    text=True, capture_output=True, timeout=45)
                 if p.returncode or "Traceback" in p.stderr:
-                    print(p.stdout, p.stderr, file=sys.stderr)
-                    sys.exit(1)
+                    print(f"FALHOU  {motor} · {caso}", p.stdout, p.stderr, file=sys.stderr)
+                    return False
                 print(f"ok   {motor} · {caso}", flush=True)
+        return True
+    with ThreadPoolExecutor() as dois:
+        return all(list(dois.map(um, ("electron", "webkit"), ("191", "192"))))
 
 
-if __name__ == "__main__" and len(sys.argv) == 1:
-    testar()
-    sys.exit()
+if __name__ == "__main__" and sys.argv[1:2] != ["--privado"]:
+    sys.exit(not testar(sys.argv[1:] or CASOS))
 
 if __name__ != "__main__" or sys.argv[1] != "--privado" or os.getenv("FIO_APP_ID") != "io.writechoice.fio.bandeja.teste":
     raise SystemExit("Execute python3 teste/bandeja.py")
@@ -120,6 +129,10 @@ class Teste(FioApp):
     titulo = "Fio · Bandeja"
     aberturas = 0
     respostas = queue.Queue()
+    ESPERA_BANDEJA, ESPERA_SLACK = 5000, 6000
+
+    def _slack_no_ar(self):
+        return caso.startswith("oculta")
 
     def _ligar_ponte(self):
         self.aberturas += 1
@@ -139,24 +152,18 @@ class Teste(FioApp):
         self._na_ui(self._rodar_js, "send({action:'teste_bandeja',resposta:(" + expressao + ")})")
         return self.respostas.get(timeout=5)
 
-    def fechar_janela(self):
+    def fechar_janela(self, *tamanho):
         # Use o evento de fechar do gerenciador de janelas. window.close()
         # no JavaScript do Electron pode ignorar o evento close da janela.
         from Xlib import X, display, protocol
 
         tela = display.Display()
         try:
-            def alvo():
-                for janela in tela.screen().root.query_tree().children:
-                    tamanho = janela.get_geometry()
-                    if (janela.get_attributes().map_state == X.IsViewable
-                            and tamanho.width >= 720 and tamanho.height >= 480):
-                        return janela
             ate = time.monotonic() + 4
-            janela = alvo()
+            janela = na_tela(tela, *tamanho)
             while not janela and time.monotonic() < ate:
                 time.sleep(0.04)
-                janela = alvo()
+                janela = na_tela(tela, *tamanho)
             assert janela, [(w.id, w.get_wm_name(), w.get_attributes().map_state)
                             for w in tela.screen().root.query_tree().children]
             evento = protocol.event.ClientMessage(window=janela, client_type=tela.intern_atom("WM_PROTOCOLS"),
@@ -165,6 +172,24 @@ class Teste(FioApp):
             tela.sync()
         finally:
             tela.close()
+
+
+def na_tela(tela=None, largura=720, altura=480):
+    """A janela do Fio, se ela estiver à vista (ou outra, menor)."""
+    from Xlib import X, display, error
+
+    minha = tela or display.Display()
+    try:
+        for janela in minha.screen().root.query_tree().children:
+            try:
+                tamanho, estado = janela.get_geometry(), janela.get_attributes().map_state
+            except (error.BadDrawable, error.BadWindow):   # uma janela passageira, que fechou no meio da lista
+                continue
+            if estado == X.IsViewable and tamanho.width >= largura and tamanho.height >= altura:
+                return janela
+    finally:
+        if not tela:
+            minha.close()
 
 
 def aguardar(condicao, etapa):
@@ -181,6 +206,32 @@ def roteiro():
     aguardar(lambda: app._pronto, "abrir")
     assert bool(app.electron) == (os.environ["FIO_JANELA"] == "electron")
     filhos.append(app.electron.processo if app.electron else None)
+    if caso.startswith("oculta"):
+        # o Fio está dentro do Slack: a janela não aparece sozinha, mas conta as pendências para a barra de lá
+        assert app._oculta and not na_tela()
+        if caso == "oculta":
+            app.store.data["slack_ok"] = True
+            aguardar(lambda: app._manter, "registro com a janela oculta")
+            assert painel.props()["ToolTip"][2] == "Fio em segundo plano"
+            app.store.planejar({"action": "tarefa_salvar", "texto": "Vence hoje", "prazo": dt.date.today().isoformat()})
+            app._na_ui(app._push)
+            aguardar(lambda: "Vence hoje" in str(app.bridge._placar), "contar para o Slack sem nunca ter aberto")
+            app.store.set_config({"idioma": "en"})   # trocado na tela de dentro do Slack
+            app._na_ui(app._push)
+            aguardar(lambda: "Open in Fio" in str(app.bridge._placar), "contar no idioma novo")
+            time.sleep(4)
+            assert app._oculta and not na_tela()
+            escolhas = []   # a pasta de uma rotina, pedida na tela de dentro do Slack
+            app._na_ui(app._escolher_pasta, "Escolha a pasta do projeto", "~", escolhas.append)
+            aguardar(lambda: na_tela(None, 300, 200), "o seletor de pastas sem a janela")
+            app.fechar_janela(300, 200)
+            aguardar(lambda: escolhas == [None], "cancelar o seletor")
+            assert app._oculta
+            subprocess.run([sys.executable, "-m", "fio"], check=True, timeout=6)
+        aguardar(lambda: not app._oculta and na_tela(), "a janela aparecer")
+        assert app.js("document.querySelectorAll('#main .home').length===1")
+        app._na_ui(app._sair)
+        return
     if caso in ("sem_painel", "recusada"):
         if caso == "recusada":
             aguardar(lambda: painel.tentativas and app.bandeja._repetir, "registro recusado")

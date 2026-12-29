@@ -12,6 +12,7 @@ import atexit
 import copy
 import datetime as dt
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -1787,8 +1788,10 @@ def nucleo_trata_so_acoes_que_a_janela_manda():
     for p in glob.glob(os.path.join(raiz, "ui", "**", "*.js"), recursive=True):
         with open(p, encoding="utf-8") as f:
             ui |= set(re.findall(r"action:\s*'([a-z_]+)'", f.read()))
-    with open(os.path.join(raiz, "fio", "nucleo.py"), encoding="utf-8") as f:
-        src = f.read()
+    src = ""
+    for nome in ("nucleo.py", "tela.py"):   # a tela dentro do Slack tem um pedido só dela
+        with open(os.path.join(raiz, "fio", nome), encoding="utf-8") as f:
+            src += f.read()
     nucleo = set(re.findall(r'a == "([a-z_]+)"', src))
     for grupo in re.findall(r"a in \(([^)]*)\)", src):
         nucleo |= set(re.findall(r'"([a-z_]+)"', grupo))
@@ -1893,7 +1896,7 @@ def placar_do_slack_so_repassa_o_que_e_seguro():
     n._pedido_do_slack({"channel": "C0GERAL1&x=1", "msg": "17.1", "k": "tar:C1:t1"})
     n._pedido_do_slack({"channel": "C0GERAL1", "msg": "1;2"})
     igual(n._abrir_conversa.call_args_list[1:], [(("C0GERAL1", None, None),)], "nada além de um id e de uma hora entra no link")
-    n._js.assert_called_once_with("__ir", {"k": "tar:C1:t1"})
+    certo(not n._js.called and not n._apresentar.called, "sem um id de verdade, nada acontece")
     with _estado_local():
         from fio.store import Store
         b = Bridge(Store())
@@ -1903,15 +1906,82 @@ def placar_do_slack_so_repassa_o_que_e_seguro():
         b.definir_placar({"partes": []})
         certo(b._placar_novo.is_set(), "a mudança vai na hora")
         b._mostrar_placar()
-        certo('placar({"partes": []})' in b.cdp.evaluate.call_args.args[0] and b._placar_la, "manda o que a janela contou")
+        certo('placar({"partes": []}, ' in b.cdp.evaluate.call_args.args[0] and b._placar_la, "manda o que a janela contou")
         b.despedir()
-        certo("placar(null)" in b.cdp.evaluate.call_args.args[0] and not b._placar_la, "some quando o Fio fecha")
+        certo("placar(null, " in b.cdp.evaluate.call_args.args[0] and not b._placar_la, "some quando o Fio fecha")
         b.pedido_do_slack = Mock()
         b._evento_do_slack("Runtime.bindingCalled", {"name": "outra", "payload": "{}"})
         b._evento_do_slack("Runtime.bindingCalled", {"name": "__fioPedido", "payload": "[1]"})
         certo(not b.pedido_do_slack.called, "só o canal do placar, e só um pedido")
         b._evento_do_slack("Runtime.bindingCalled", {"name": "__fioPedido", "payload": '{"k":"x"}'})
         b.pedido_do_slack.assert_called_once_with({"k": "x"})
+
+
+@teste
+def tela_dentro_do_slack_monta_uma_vez_e_responde_a_quem_pediu():
+    import re
+    from unittest.mock import Mock
+    from fio import tela, tema
+    partes = tela.pagina("en")
+    certo("<script" not in partes[0] and '"fio.idioma", "en"' in partes[0], "o corpo vai sem os scripts, com o idioma escolhido")
+    certo(any("fio/idiomas/en.js" in p for p in partes) and not any("fio/idiomas/es.js" in p for p in partes), "só o idioma escolhido")
+    ordem = [re.search(r"sourceURL=fio/js/(\w+)", p)[1] for p in partes if "sourceURL=fio/js/" in p]
+    igual(ordem[-2:], ["dentro", "eventos"], "o que muda no Slack entra antes de a página rodar")
+    certo(partes[-1] == f'window.fioDentro = "{tela.versao(partes[:-1])}"; 1' and tela.versao(partes[:-1]) != tela.versao(tela.pagina("es")[:-1]), "cada idioma é uma versão")
+
+    n = Mock(_apresentar=Mock(), _js=Mock())
+    n.store.config.return_value = {"idioma": "pt"}
+    t = tela.Tela(n)
+    t._na_tela = Mock()
+    for txt in ("não é json", "[]", '{"action":"placar","dados":null}', '{"action":"pronto"}', "{}"):
+        t.mensagem(txt)
+    certo(not n._mensagem.called, "o que é só da janela não passa")
+    t.mensagem('{"action":"janela"}')
+    certo(n._apresentar.called and not n._js.called, "abre a janela onde ela estava")
+    dentro = []
+    n._mensagem.side_effect = lambda txt: dentro.append(t.resultado({"acao": "tarefa_salvar"}))
+    t.mensagem('{"action":"tarefa_salvar"}')
+    n._mensagem.side_effect = lambda txt: t.pediu(json.loads(txt))
+    igual(dentro + [t.resultado({"acao": "tarefa_salvar"})], [True, False], "a resposta é de quem pediu")
+    t.mensagem('{"action":"lembrar"}')
+    igual([t.resultado({"acao": "lembrar"}) for _ in range(2)], [True, False], "também a que chega depois")
+    t.mensagem('{"action":"enviar_chat","pedido":"p1"}')
+    t.mensagem('{"action":"lembrar"}')
+    t.pediu({"action": "lembrar"})   # a janela pediu depois
+    igual([t.resultado({"acao": "enviar_chat", "pedido": p}) for p in ("p2", "p1", "p1")] + [t.resultado({"acao": "lembrar"})], [False, True, False, False], "cada uma pelo número dela")
+    t.mensagem('{"action":"consultar","id":"q1"}')
+    t._na_tela.reset_mock()
+    for d in ({"id": "q1", "fase": "buscando"}, {"id": "da janela", "ok": True}, {"id": "q1", "ok": True}, {"id": "q1", "ok": True}):
+        t.evento("__consulta", d)
+    t._na_tela.assert_called_once_with(t._agente, "pronta", "")
+    n._apresentar.reset_mock()
+    t.mensagem('{"action":"config","mudancas":{"texto":"grande"}}')
+    certo(not n._apresentar.called, "um ajuste qualquer não traz a janela")
+    t.mensagem('{"action":"config","mudancas":{"mostrar_no_slack":false}}')
+    certo(n._apresentar.called, "sem a tela, sobra a janela")
+    t.atualizar()
+    certo(not n._depois.called, "fechada, não monta nem manda nada")
+    igual(tema.do_slack(True, "rgb(1, 2, 3)", "red;}", True), {**tema.SLACK_ESCURO, "bg": "rgb(1, 2, 3)", "uiFont": "Slack-Lato"}, "só uma cor de verdade entra no estilo")
+
+
+@teste
+def aviso_abre_dentro_do_slack_e_so_sem_ele_abre_a_janela():
+    from unittest.mock import Mock
+    from fio.nucleo import Nucleo
+    from fio.store import Store
+    with _estado_local():
+        n = Nucleo.__new__(Nucleo)
+        n.store, n.tela = Store(), Mock()
+        n._abrir_conversa, n._abrir_slack, n._apresentar, n._push = Mock(), Mock(), Mock(), Mock()
+        n.store.data["slack_ok"] = True
+        n._abrir_do_aviso("C1:16.2")
+        n._abrir_conversa.assert_called_once_with("C1", "16.2", "16.2")
+        n._abrir_do_aviso("rotina:r1")
+        n.tela.abrir.assert_called_once_with("rotina:r1")
+        certo(n._abrir_slack.called and not n._apresentar.called and not n.store.data.get("foco"), "a janela fica quieta")
+        n.store.data["slack_ok"] = False
+        n._abrir_do_aviso("rotina:r1")
+        certo(n._apresentar.called and n.store.data["foco"]["chave"] == "rotina:r1", "sem o Slack, é a janela que abre")
 
 
 @teste

@@ -24,6 +24,7 @@ from .cdp import CDP
 from .chat import MAX_ARQUIVO, pasta_downloads
 from .idioma import T
 from .store import Store
+from .tela import Tela
 
 AQUI = sistema.AQUI
 UI = os.path.join(AQUI, "ui", "index.html")
@@ -67,6 +68,8 @@ def _bg(fn, *args):
 
 
 class Nucleo:
+    tela = None   # a tela do Fio dentro do Slack
+
     def _iniciar_nucleo(self):
         self.store = Store()
         if self.store.novo:   # quem já usava o Fio continua em português até escolher outro
@@ -76,6 +79,7 @@ class Nucleo:
         self._checar_ultimo = None
         self.bridge = None
         self.bandeja = None
+        self.tela = Tela(self)
         self._tema = tema_mod.carregar(self.store.config()["aparencia"])
         self._pronto = False
         self._atualizacao: dict = {}
@@ -87,8 +91,9 @@ class Nucleo:
         """Liga a ponte com o Slack numa thread (FIO_SEM_PONTE=1 só mostra o estado guardado, para os testes)."""
         self.bridge = Bridge(self.store, on_change=self._agendar_push)
         self.bridge.emit = lambda nome, dados: self._na_ui(self._js, nome, dados)
-        self.bridge.apresentar = lambda: self._na_ui(self._apresentar)
+        self.bridge.abrir_aviso = lambda chave: self._na_ui(self._abrir_do_aviso, chave)
         self.bridge.pedido_do_slack = lambda pedido: self._na_ui(self._pedido_do_slack, pedido)
+        self.bridge.mensagem_da_tela = lambda txt: self._na_ui(self.tela.mensagem, txt)
         self.bridge.chat_visivel(not getattr(self, "_oculta", False))   # abriu já na bandeja: o chat espera
         if os.environ.get("FIO_SEM_PONTE") != "1":
             threading.Thread(target=self.bridge.rodar, daemon=True).start()
@@ -110,8 +115,7 @@ class Nucleo:
 
     def _mostrar_atualizacao(self, estado):
         self._atualizacao = estado
-        if not getattr(self, "_oculta", False):
-            self._js("__atualizacao", self._atualizacao_publica())
+        self._js("__atualizacao", self._atualizacao_publica())
         return False
 
     def _procurar_atualizacao(self, acao="atualizacao_procurar"):
@@ -218,6 +222,8 @@ class Nucleo:
         except Exception:
             return
         a = msg.get("action")
+        if self.tela:
+            self.tela.pediu(msg)
         if a == "pronto":
             self._pronto = True
             self._push(com_tema=True)
@@ -622,6 +628,10 @@ class Nucleo:
             sistema.abrir_baixado(alvo)   # programa ou script só aparece na pasta
 
     def _js(self, nome, dados):
+        if nome == "__resultado":
+            return self._resultado(dados)
+        if self.tela:
+            self.tela.evento(nome, dados)
         if self._pronto:
             self._rodar_js(f"window.{nome} && window.{nome}(" + json.dumps(json.dumps(dados, ensure_ascii=False)) + ")")
         return False
@@ -658,10 +668,7 @@ class Nucleo:
             if ponte:
                 ponte.acordar()
         out["slack_aberto"] = sistema.slack_aberto()
-        try:
-            out["slack_porta"] = bool(CDP.targets(PORTA_SLACK))
-        except (OSError, ValueError, http.client.HTTPException):   # porta fechada, resposta cortada ou que não é HTTP
-            pass
+        out["slack_porta"] = self._slack_no_ar()
         # aberto sem a porta do Fio: o mesmo teste do abrir_slack (o Slack do Fio ainda subindo não conta)
         out["slack_sem_porta"] = self._slack_sem_porta(out["slack_porta"], out["slack_aberto"])
         me = self.store.data.get("me") or {}
@@ -758,10 +765,13 @@ class Nucleo:
         self._abrir(url or "")
 
     def _pedido_do_slack(self, pedido):
-        """Um clique na lista que o Fio mostra dentro do Slack: a conversa abre lá mesmo; o resto, no Fio.
-        O ✓ da linha (e o Desfazer) é da página, que sabe o que fechar; a janela não vem para a frente."""
+        """Um clique no que o Fio mostra dentro do Slack: a conversa abre lá mesmo, e a tela pede os dados dela.
+        O ✓ da linha (e o Desfazer) é da página da janela, que sabe o que fechar e não vem para a frente."""
         if pedido.get("acao"):
-            if pedido["acao"] in ("feito", "desfazer"):
+            if pedido["acao"] == "tela":
+                if self.tela:
+                    self.tela.pedido(pedido)
+            elif pedido["acao"] in ("feito", "desfazer"):
                 self._js("__feito", {"tipo": str(pedido.get("tipo") or ""), "k": str(pedido.get("k") or ""),
                                      "volta": pedido["acao"] == "desfazer"})
             return False
@@ -769,9 +779,21 @@ class Nucleo:
         if re.fullmatch(r"[CDG][A-Z0-9]+", ch):
             tempo = r"\d+\.\d+"
             self._abrir_conversa(ch, ts if re.fullmatch(tempo, ts) else None, th if re.fullmatch(tempo, th) else None)
-        else:
-            self._apresentar()
-            self._js("__ir", {"k": str(pedido.get("k") or "")})
+        return False
+
+    def _abrir_do_aviso(self, chave):
+        """O botão de um aviso da área de trabalho: a rotina abre na tela do Fio dentro do Slack, e a conversa no Slack.
+        Sem o Slack conectado (ou com o botão Fio desligado lá), abre a janela."""
+        ch, _, th = chave.partition(":")
+        if self.tela and self.store.data.get("slack_ok") and self.store.config()["mostrar_no_slack"]:
+            if ch != "rotina":
+                self._abrir_conversa(ch, th or None, th or None)
+            elif self.tela.abrir(chave):
+                self._abrir_slack()   # já aberto: vem para a frente
+            return False
+        self.store.data["foco"] = {"chave": chave, "t": time.time()}
+        self._push()
+        self._apresentar()
         return False
 
     def _escolher_pasta(self, titulo, inicial, depois):
@@ -780,6 +802,8 @@ class Nucleo:
         _bg(lambda: self._na_ui(depois, atualizacao.escolher_pasta(inicial, titulo)))
 
     def _resultado(self, r):
+        if self.tela and self.tela.resultado(r):
+            return False
         if self._pronto:
             self._rodar_js("window.__resultado && window.__resultado(" + json.dumps(json.dumps(r, ensure_ascii=False)) + ")")
         return False
@@ -803,14 +827,18 @@ class Nucleo:
             # a janela avisa e oferece "Fechar e reabrir"
             self._na_ui(self._resultado, {"acao": "abrir_slack", "aberto_sem_porta": True})
 
+    def _slack_no_ar(self) -> bool:
+        """Há um Slack com a porta do Fio aberta (mesmo que ainda carregando, ou sem login)?"""
+        try:
+            return bool(CDP.targets(PORTA_SLACK))
+        except (OSError, ValueError, http.client.HTTPException):   # porta fechada, resposta cortada ou que não é HTTP
+            return False
+
     def _slack_sem_porta(self, porta=None, aberto=None) -> bool:
         """Um Slack desta conta aberto sem a porta do Fio (o mesmo teste do bin/fio-slack e do abrir_slack_windows).
         A porta e o "aberto" já conferidos (o _checar_) não são conferidos de novo."""
-        try:
-            if porta if porta is not None else CDP.targets(PORTA_SLACK):
-                return False
-        except (OSError, ValueError, http.client.HTTPException):
-            pass
+        if porta if porta is not None else self._slack_no_ar():
+            return False
         try:
             if not (sistema.slack_aberto() if aberto is None else aberto):
                 return False
@@ -859,6 +887,8 @@ class Nucleo:
         return False
 
     def _push(self, com_tema=False):
+        if self.tela:
+            self.tela.atualizar()
         if self._pronto:
             payload = json.dumps(self._dados(com_tema), ensure_ascii=False)
             self._rodar_js("window.__render(" + json.dumps(payload) + ")")

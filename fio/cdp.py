@@ -235,8 +235,8 @@ class CDP:
             raise CDPError(f"{method}: {msg['error'].get('message')}")
         return msg.get("result", {})
 
-    def evaluate(self, expression: str, await_promise: bool = True, timeout: float = 20.0) -> Any:
-        """Roda JS na página e devolve o valor (por JSON)."""
+    def evaluate(self, expression: str, await_promise: bool = True, timeout: float = 20.0, contexto: Optional[int] = None) -> Any:
+        """Roda JS na página (ou no contexto dado, como o da tela do Fio) e devolve o valor (por JSON)."""
         res = self.call(
             "Runtime.evaluate",
             {
@@ -244,6 +244,7 @@ class CDP:
                 "awaitPromise": await_promise,
                 "returnByValue": True,
                 "userGesture": True,
+                **({"contextId": contexto} if contexto else {}),
             },
             timeout=timeout,
         )

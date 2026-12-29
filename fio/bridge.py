@@ -37,7 +37,8 @@ def carregar_agente() -> tuple[str, str]:
     with open(AGENT_JS, encoding="utf-8") as f:
         src = f.read()
     textos = {"seguir": T("Acompanhar com o Claude"), "seguindo": T("Acompanhando esta conversa com o Claude"),
-              "semId": T("Não consegui identificar esta conversa")}
+              "semId": T("Não consegui identificar esta conversa"),
+              "semTela": T("O Fio não respondeu. Clique de novo no botão Fio.")}
     src = re.sub(r"const TXT = \{.*?\};", lambda _: f"const TXT = {json.dumps(textos, ensure_ascii=False)};", src, count=1)
     versao = hashlib.sha1(src.encode("utf-8")).hexdigest()[:12]
     return src.replace('const V = "dev";', f"const V = {json.dumps(versao)};", 1), versao
@@ -169,8 +170,10 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         claude.definir_estilo(self.store.get_estilo())
         self._lendo: set = set()               # conversas que o Claude está lendo agora
         self._depois_ler: dict = {}            # conversa -> modo pedido por clique durante uma leitura dela
-        self.apresentar: Optional[Callable[[], None]] = None   # o app traz a janela para a frente
+        self.abrir_aviso: Optional[Callable[[str], None]] = None   # o clique num aviso da área de trabalho
         self.pedido_do_slack: Optional[Callable[[dict], None]] = None   # clique na lista do Fio dentro do Slack
+        self.mensagem_da_tela: Optional[Callable[[str], None]] = None  # o que a tela do Fio dentro do Slack pede
+        self._sessao = ""                     # muda a cada conexão: a tela aberta no Slack se liga de novo
         self._placar: Optional[dict] = None    # o que aparece na barra do Slack (definir_placar)
         self._placar_la = False                # tem um placar desenhado lá
         self._placar_novo = threading.Event()
@@ -192,6 +195,7 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
             self.cdp = CDP(ws)
             self.cdp.connect()
             self.cdp.on_event(self._evento_do_slack)
+            self._sessao = os.urandom(6).hex()
             # sem Runtime.enable: o Runtime.evaluate não precisa dele, e ele mandaria cada console.log do Slack
             self.cdp.call("Page.enable")
             # injeta agora e também em toda navegação futura
@@ -225,7 +229,8 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         try:
             # por onde o clique na lista chega aqui; some quando o Slack recarrega, e repetir não muda nada
             cdp.call("Runtime.addBinding", {"name": "__fioPedido"}, timeout=timeout)
-            cdp.evaluate(f"window.__FIO && window.__FIO.placar && window.__FIO.placar({json.dumps(dados)})",
+            cdp.evaluate(f"window.__FIO && window.__FIO.placar && window.__FIO.placar({json.dumps(dados)}, "
+                         f"{json.dumps(self._sessao)})",
                          await_promise=False, timeout=timeout)
             self._placar_la = dados is not None
         except Exception:
@@ -240,6 +245,8 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         # roda na thread que lê o Slack: só repassa
         if metodo == "Page.loadEventFired":
             self._placar_novo.set()   # o Slack recarregou: o placar volta logo
+        if metodo == "Runtime.bindingCalled" and p.get("name") == "__fioTela" and self.mensagem_da_tela:
+            self.mensagem_da_tela(p.get("payload") or "")
         if metodo != "Runtime.bindingCalled" or p.get("name") != "__fioPedido" or not self.pedido_do_slack:
             return
         pedido = json.loads(p.get("payload") or "null")
@@ -1589,14 +1596,14 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         return self.store.set_recentes(r.get("conversas", [])) or secoes
 
     def _notificar(self, titulo: str, corpo: str, tipo: str = "", abrir: Optional[str] = None):
-        """Aviso na área de trabalho (só de tarefas). abrir = conversa ("C123" ou "C123:thread") que o
-        botão "Abrir no Fio" do aviso abre."""
+        """Aviso na área de trabalho (só de tarefas). abrir = o que o botão do aviso abre: a conversa ("C123" ou
+        "C123:thread") ou a rotina ("rotina:id")."""
         if os.environ.get("FIO_SEM_AVISO") == "1":   # testes: nada de notificação na tela
             return
         cfg = self.store.config()
         if not cfg.get("avisos") or (tipo and not cfg.get("avisar_" + tipo, True)):
             return
-        if sistema.WINDOWS:   # aviso do Windows, com o nome e o ícone do Fio (sem o botão "Abrir no Fio")
+        if sistema.WINDOWS:   # aviso do Windows, com o nome e o ícone do Fio (sem o botão)
             sistema.aviso_windows(titulo, corpo)
             return
         cmd = ["notify-send", "-a", "Fio", "-i", "fio", "-h", "string:desktop-entry:fio", "-u", "normal"]
@@ -1609,13 +1616,10 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
 
         def esperar():
             try:
-                r = subprocess.run(cmd + ["-A", "abrir=Abrir no Fio", titulo, corpo],
+                r = subprocess.run(cmd + ["-A", "abrir=" + T("Abrir"), titulo, corpo],
                                    capture_output=True, text=True, timeout=2 * 3600)
-                if "abrir" in (r.stdout or ""):
-                    self.store.data["foco"] = {"chave": abrir, "t": time.time()}
-                    self.on_change()
-                    if self.apresentar:
-                        self.apresentar()
+                if "abrir" in (r.stdout or "") and self.abrir_aviso:
+                    self.abrir_aviso(abrir)
             except Exception:
                 pass
         threading.Thread(target=esperar, daemon=True).start()

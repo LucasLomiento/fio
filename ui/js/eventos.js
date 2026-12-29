@@ -432,7 +432,7 @@ document.addEventListener('click', e=>{
     if(ds.cfg==='modo_lider'){
       renderSide(); renderRight();
       if(on){ if(!ESC.usuarios.length && !ESC.pedido){ ESC.pedido=true; send({action:'escrita'}); }
-        toast(equipe().length?T`Sua equipe está em Pessoas`:T`Modo líder ligado. Arraste os nomes para “Pessoas”, na lateral`,
+        toast(equipe().length?T`Sua equipe está em Pessoas`:DENTRO?T`Escolha de quem você quer ver as entregas.`:T`Modo líder ligado. Arraste os nomes para “Pessoas”, na lateral`,
           equipe().length?[]:[{t:T`Escolher pessoas`, fn:()=>abrirPal('pessoas')}]); }
     }
     return; }

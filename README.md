@@ -77,7 +77,7 @@ mantém a tarefa.
 
 ### Escolher quando retomar
 
-- **Foco de hoje** põe o item no início da fila por prazo e dá prioridade a ele
+- **Foco de hoje** põe o item no início da fila por urgência e dá prioridade a ele
   em *Meu dia*. Clique em *Em foco* para retirar a marca. À meia-noite ela sai
   sozinha e o prazo continua o mesmo.
 - **Adiar** tira a pendência da fila até a hora escolhida. O Fio avisa se o
@@ -135,14 +135,27 @@ pendências, as rotinas, as pessoas e as mensagens também têm o menu delas.
 
 Na barra do topo do Slack, o Fio mostra o que espera você, um botão por assunto: para responder (azul), atrasadas
 (vermelho), hoje (amarelo) e rotinas (roxo). Clique em um deles para abrir a lista dele. Numa janela estreita
-ficam só o desenho e o número. Um item abre a conversa ali mesmo; rotinas e tarefas pessoais abrem no Fio.
+ficam só o desenho e o número. Um item abre a conversa ali mesmo; tarefas pessoais e rotinas abrem na tela do Fio, logo abaixo.
 
 O ✓ de cada linha resolve o item sem abrir o Fio. Numa mensagem, quer dizer "não preciso responder": ela sai da lista e,
 se também for uma tarefa, a tarefa continua. Numa tarefa, marca como feita. **Desfazer** aparece embaixo por alguns
 segundos. Nada é enviado no Slack.
 
-A conta é a mesma da lateral, continua com o Fio na bandeja e some quando ele fecha. Para tirar, use
-**Ajustes → Avisos → Pendências na barra do Slack**.
+O botão **Fio**, na barra da esquerda do Slack, abre o Fio no lugar das conversas, com as cores e a letra do Slack:
+**Meu dia**, **Pendências**, **Rotinas** e **Pessoas**, mais *Nova tarefa*, *Pedir ao Claude* e os Ajustes. As listas vêm em
+cartões por urgência, com uma cor para cada tipo e a foto de quem pediu. Uma conversa
+abre no próprio Slack, e a tela sai da frente. Para voltar, clique em qualquer outro ícone da barra. Se você sair
+enquanto o Claude trabalha num pedido, um ponto no botão Fio avisa que a resposta chegou.
+
+A caixa de mensagem das conversas é a do Slack: um rascunho vai copiado, e é só colar. As conversas que o Claude
+acompanha, com o resumo de cada uma, ficam na janela do Fio (**Ajustes → Geral → Abrir a janela**).
+
+No Linux, com o Fio na bandeja e o Slack conectado, a janela não abre mais sozinha: o Fio começa só dentro do Slack. Ela
+abre pelo ícone da bandeja, pelo menu de aplicativos com o Fio já rodando ou por **Abrir a janela**. Para ela voltar a
+abrir junto, ligue **Ajustes → Geral → Abrir a janela ao iniciar**. Sem a bandeja ou sem o Slack, a janela abre como antes.
+
+Nada disso muda os arquivos do Slack: o botão e a tela somem quando o Fio fecha, e a conta é a mesma da janela, também com
+ela na bandeja. Para tirar, use **Ajustes → Avisos → Fio dentro do Slack**.
 
 ### Conversas e pessoas
 
@@ -352,7 +365,7 @@ para o seu usuário, sem pedir administrador, e põe o Fio no menu Iniciar. Serv
 Microsoft Store (o da Store 4.53 aceita a porta e o perfil próprio, conferido num Windows 11). Os dados ficam
 em `%LOCALAPPDATA%\Fio`; o Slack aberto pelo Fio usa o perfil `%APPDATA%\Slack-fio`.
 
-No Windows, o Fio não fica na bandeja: fechar a janela encerra o Fio e os avisos de tarefas.
+No Windows, o Fio não fica na bandeja: a janela abre junto com ele, e fechar a janela encerra o Fio e os avisos de tarefas.
 
 O Slack aberto pelo menu Iniciar, pela barra de tarefas ou sozinho ao entrar no Windows (uma opção do próprio
 Slack) vem sem a porta, e o Fio mostra o Slack desconectado. Clique em *Fechar e reabrir o Slack* no Fio. Para não
@@ -496,8 +509,9 @@ TZ=Europe/Lisbon GDK_BACKEND=x11 GDK_SCALE=1 FIO_JANELA=webkit xvfb-run -a -s '-
 python3 teste/interface.py --fluidez  # rolagem simulada no monitor com 50 e 200 mensagens
 python3 teste/interface.py --idiomas  # as telas em inglês e espanhol: nada em português, nada cortado
 python3 teste/atualizacao.py  # GitHub simulado, aceite, integridade dos pacotes e recuperação da instalação
-python3 teste/bandeja.py   # fechar, reabrir e sair nos dois motores com Xvfb, python-xlib e dbus-run-session
+python3 teste/bandeja.py   # fechar, reabrir, começar sem a janela e sair, nos dois motores, com Xvfb, python-xlib e dbus-run-session
 python3 teste/unidade.py   # o caderno: numerar, aplicar o que o Claude devolve, migrar o estado antigo
+python3 teste/tela.py      # a tela dentro do Slack: abrir, sair da frente, o que se faz nela, recarregar e fechar
 python3 teste/ponta.py     # ponta a ponta (~4 min): ritmo, caderno, limite do plano, modo líder, busca, agendar, lembrete, chat
 ```
 
@@ -564,7 +578,8 @@ tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em
 | arquivo | o que é |
 |---|---|
 | `fio/cdp.py` | cliente do DevTools (websocket), só biblioteca padrão |
-| `fio/pagejs/agent.js` | roda dentro do Slack: botão, menu, leitura pela sessão |
+| `fio/pagejs/agent.js` | roda dentro do Slack: botões, menu, lista do topo, leitura pela sessão |
+| `fio/tela.py`, `ui/js/dentro.js`, `ui/dentro.css` | a tela do Fio dentro do Slack: a mesma página da janela, e o que muda nela lá |
 | `fio/bridge.py` | a ponte: lê o Slack, chama o Claude, guarda e avisa |
 | `fio/pendencias.py` | quem espera você, promessas e prazos no texto, esperando dos outros (sem Claude) |
 | `fio/claude.py` | `claude -p` com JSON Schema (caderno, resposta, resumos) |

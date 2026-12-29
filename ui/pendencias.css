@@ -58,6 +58,7 @@ button.cab-quadro:hover{background:var(--hover)}
 .quadro .linha-fila{padding-block:9px;gap:1px 10px}
 .quadro .linha-fila>:is(.forma,.marcar-fila){position:relative;z-index:1}
 .quadro .linha-fila>.forma{background:var(--surface)}
+.quadro .item-fila.ativa .linha-fila>.forma{background:none}
 .quadro .marcar-fila::before{background:var(--surface)}
 .quadro .etapas{grid-column:2 / -1;margin:5px 0 1px;gap:2px 6px;font-size:12px;line-height:1.45}
 .quadro .etapas .ln{width:12px}

@@ -2,6 +2,7 @@
 // ======================================================================
 // estado da janela
 // ======================================================================
+let DENTRO = false;               // a página está na tela de dentro do Slack (dentro.js)
 let D = null;                     // último estado vindo do app (store + extras)
 const CH = {};                    // chats carregados: 'C123' ou 'C123:ts' -> {mensagens, mais, sobre, carregando, erro}
 const IMG = {};                   // id do arquivo -> data URL da miniatura
@@ -20,7 +21,7 @@ const UI = {
   comp: {},                                        // caixas de escrever: 'main' | 'thread' -> estado
   itemAgora:null, expandido:null, buscaFila:'', buscaPessoas:'',
   agendaLista:localStorage.getItem('fio.agendaLista')!=='0',
-  quadros:localStorage.getItem('fio.quadros')!=='0',   // Pendências: um quadro por conversa, ou a lista por prazo
+  quadros:localStorage.getItem('fio.quadros')!=='0',   // Pendências: um quadro por conversa, ou a lista por urgência
   focoVisto: Number(localStorage.getItem('fio.foco') || 0),
   passosEscondidos: localStorage.getItem('fio.passos') === '0',
   hist: [],                                        // de onde você veio: [{sel, thread}] (o botão Voltar)
@@ -544,9 +545,9 @@ function erroSlack(cod){
 function curto(t, n){ t=String(t||''); return t.length>n ? t.slice(0,n-1).trimEnd()+'…' : t; }
 // "Rui: “subi o hotfix” · 14:32": a mensagem que mostrou que a tarefa foi feita
 function provaTxt(p){ return p ? `${nomeCurtoDe(p.de,true)||T`Alguém`}: “${curto(textoPlano(p.texto),70)}”`+(p.ts?' · '+quandoCurto(p.ts):'') : ''; }
-// quem pode ser arrastado para Pessoas (só com o modo líder ligado)
+// quem pode ser arrastado para Pessoas (só com o modo líder ligado, e na janela: dentro do Slack não há lateral)
 function attrPessoa(uid, nome, av){
-  if(!uid || !/^[UW]/.test(uid) || uid===meId() || !cfg().modo_lider) return '';
+  if(DENTRO || !uid || !/^[UW]/.test(uid) || uid===meId() || !cfg().modo_lider) return '';
   const ja=(D.equipe||[]).some(p=>p.id===uid);
   return `draggable="true" data-arr-id="${esc(uid)}" data-arr-nome="${esc(nome||'')}" data-arr-av="${esc(av||'')}"`+(ja?'':' title="'+T`Arraste para “Pessoas”, na lateral`+'"');
 }

@@ -215,9 +215,9 @@
   clicar('[data-act="agrupar-fila"]');
   $$('#menu button')[1].click();
   ok(!UI.quadros && !$('.quadro') && $('.grupo-fila .rotulo-fio').textContent.includes('Atrasadas') && localStorage.getItem('fio.quadros')==='0' &&
-    $('#rbody [data-item]').dataset.item===UI.itemAgora,'a lista por prazo mantém a seleção');
+    $('#rbody [data-item]').dataset.item===UI.itemAgora,'a lista por urgência mantém a seleção');
   ok($$('.grupo-fila').some(g=>g.querySelectorAll('.item-fila').length>1) && !$('.grupo-fila .etapas') &&
-    $$('.grupo-fila .texto-fila').every(l=>l.querySelector('small')),'na lista por prazo, todas as linhas mostram a conversa e nenhuma as etapas');
+    $$('.grupo-fila .texto-fila').every(l=>l.querySelector('small')),'na lista por urgência, todas as linhas mostram a conversa e nenhuma as etapas');
   clicar('[data-act="agrupar-fila"]'); clicar('#menu button');
   ok(UI.quadros && $$('.quadro').length===2,'voltar aos quadros por conversa');
   filtrar('#busca-fila','orcamento');
@@ -845,7 +845,7 @@
   ok($('.texto-fila small').textContent.includes('última menção '+quandoCurto(nova.ts)),'identifica quando marcaram de novo');
   const pedidos=D.pendencias.voce;
   D.pendencias.voce=[{...pedidos[0],desde:hoje0()-1},{...pedidos[0],key:'aw:G2',channel:'G2',desde:hoje0()+1}];
-  UI.quadros=false;   // os grupos por dia são da lista por prazo
+  UI.quadros=false;   // os grupos por dia são da lista por urgência
   renderMain();
   ok($$('.agora .rotulo-fio').map(el=>el.textContent).join(' ').match(/Desde ontem ou antes.*Pedidos de hoje/),'agrupa pedidos pelo dia local da primeira marcação');
   D.pendencias.voce=pedidos; UI.quadros=true;

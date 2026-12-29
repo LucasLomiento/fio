@@ -1,0 +1,291 @@
+/* Só na tela do Fio dentro do Slack (ui/js/dentro.js): uma coluna, com a faixa de cima no lugar da lateral e da barra de baixo.
+   Um cartão por grupo, com uma cor por tipo de pendência. */
+.dentro{
+  --precisa:light-dark(#ad4a12,#f9a055);--tarefas:light-dark(#1a62c6,#83b4ff);--prometeu:light-dark(#6c3fc0,#bd9dfb);--outros:var(--muted);
+  --fundo-cartao:light-dark(#fff,color-mix(in srgb,var(--fg) 4.5%,var(--bg)));
+  --borda-cartao:light-dark(rgba(29,28,29,.14),rgba(232,232,232,.1));
+  --recuo-cartao:16px
+}
+.dentro #app.sem-painel,.dentro #app{grid-template:auto minmax(0,1fr) / minmax(0,1fr)}
+.dentro :is(#side,#right,.divisor,.rodape){display:none}
+
+/* ---------- a faixa: as abas são o título da tela, e o de dentro dela sobra ---------- */
+#faixa,.dentro .cab-preferencias,.dentro .home{--lado-faixa:max(var(--mx),calc((100% - 1120px)/2))}
+/* os 8px são a barra de rolagem das telas */
+#faixa{padding:18px calc(var(--lado-faixa) + 8px) 0 var(--lado-faixa)}
+#faixa .linha-faixa{display:flex;align-items:center;gap:8px}
+#faixa nav{display:flex;gap:4px;margin:0 auto 0 -12px}
+#faixa .aba{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:0;border-radius:8px;background:none;color:var(--muted);font-weight:700;font-size:17px;line-height:24px;letter-spacing:-.01em;cursor:pointer}
+#faixa .aba:hover{background:var(--hover);color:var(--fg)}
+#faixa .aba[aria-current]{color:var(--fg);background:var(--selected)}
+#faixa .n{min-width:20px;padding:0 6px;border-radius:10px;background:var(--elem);color:var(--muted);text-align:center;font-size:12px;line-height:20px;font-weight:700;letter-spacing:0;font-variant-numeric:tabular-nums}
+#faixa .aba[aria-current] .n:not(.err){background:var(--elemHover);color:var(--fg)}
+#faixa .n.err{background:color-mix(in srgb,var(--err) 18%,transparent);color:var(--err)}
+#faixa .btn[aria-current]{background:var(--botao-sobre)}
+#faixa .perguntar-claude{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:28px;padding:4px 10px;border:0;border-radius:6px;font:inherit;font-size:12.5px;white-space:nowrap;cursor:pointer}
+#faixa .perguntar-claude:hover{background:var(--hover);color:var(--fg)}
+#faixa .perguntar-claude.pronta{background:var(--selected);color:var(--fg)}
+#faixa .perguntar-claude :is(.ic,.spin){width:14px;height:14px}
+#faixa :is(.recado,.recado .atu){display:flex;align-items:center;gap:8px}
+#faixa .recado{padding-top:8px;color:var(--muted)}
+#faixa .recado a{color:var(--action);text-decoration:underline;cursor:pointer}
+.dentro .home:is(.agora,.rotinas,.pessoas) .titulo-fila h2{display:none}
+
+/* ---------- as telas ---------- */
+.dentro .home{padding:18px var(--lado-faixa) 48px}
+/* os Ajustes e o guia de escrita: a largura de leitura, começando onde começam as abas */
+.dentro .cab-preferencias.head,.dentro .cab-preferencias+.home{padding-inline:var(--lado-faixa) max(var(--mx),calc(100% - var(--lado-faixa) - 760px))}
+.dentro .cab-preferencias [data-sel=""]{display:none}
+.dentro .home:has(.fechamento){padding-inline:var(--lado-faixa)}
+
+.dentro .cartao{background:var(--fundo-cartao);border:1px solid var(--borda-cartao);border-radius:12px;overflow:hidden}
+/* listas sem um cartão em volta: as linhas seguidas formam um */
+.dentro :is(.opt,.chk,.pedido-contato,.linha-adiado,.linha-rascunho,.pendencia-dia,.feito-dia){width:100%;margin:0;padding:13px var(--recuo-cartao);background:var(--fundo-cartao);border:1px solid var(--borda-cartao);border-bottom-width:0;border-radius:0}
+.dentro :is(.opt,.chk,.pedido-contato,.linha-adiado,.linha-rascunho,.pendencia-dia,.feito-dia):not(:is(.opt,.chk,.pedido-contato,.linha-adiado,.linha-rascunho,.pendencia-dia,.feito-dia)+*){border-top-left-radius:12px;border-top-right-radius:12px}
+.dentro :is(.opt,.chk,.pedido-contato,.linha-adiado,.linha-rascunho,.pendencia-dia,.feito-dia):not(:has(+:is(.opt,.chk,.pedido-contato,.linha-adiado,.linha-rascunho,.pendencia-dia,.feito-dia))){border-bottom-width:1px;border-bottom-left-radius:12px;border-bottom-right-radius:12px}
+.dentro :is(.pedido-contato,button.pendencia-dia):hover{background:color-mix(in srgb,var(--fg) 3%,var(--fundo-cartao))}
+.dentro .forma{color:var(--tom,var(--muted))}
+.dentro .rotulo-fio{margin:24px 2px 8px;font-size:13px;font-weight:700;letter-spacing:0}
+.dentro .rotulo-fio span{font-weight:600;color:var(--muted)}
+.dentro .rotulo-fio.late,.dentro .rotulo-fio.late span{color:var(--err)}
+.dentro .rotulo-fio.today,.dentro .rotulo-fio.today span{color:var(--warn)}
+.dentro .grupo-fila+.grupo-fila{border:0;margin:0}
+.dentro .grupo-fila+.grupo-fila .rotulo-fio{margin-top:24px}
+
+/* todo comando com nome parece botão, também os de menor peso */
+.dentro{--botao:color-mix(in srgb,var(--fg) 8%,transparent);--botao-sobre:color-mix(in srgb,var(--fg) 14%,transparent)}
+.dentro .btn:not(.primary,.confirm,.danger,[aria-pressed=true]),#faixa .perguntar-claude{background:var(--botao);border-color:transparent;color:var(--fg);font-weight:550}
+.dentro .btn:not(.primary,.confirm,.danger,[aria-pressed=true],:disabled):hover,#faixa .perguntar-claude:hover{background:var(--botao-sobre)}
+.dentro :is(.sinal-agenda,.ver-horas,.aviso-adiados,.outras-quadro .btn).btn{margin-left:0}
+.dentro .det-fila .opcoes-fila{margin-left:0;gap:8px}
+.dentro .det-fila .opcoes-fila>.btn{margin:0;padding-inline:9px}
+.dentro .lista-dia>.btn{margin-left:8px}
+.dentro .fechamento .titulo-lote{align-items:center;gap:8px}
+
+/* o tipo: a peça colorida ou, na tarefa, o círculo que conclui */
+.peca{display:grid;place-items:center;width:26px;height:26px;border-radius:7px;flex:none;color:var(--tom,var(--muted));background:color-mix(in srgb,var(--tom,var(--muted)) 17%,transparent)}
+.peca .ic,.peca .forma .ic{width:15px;height:15px}
+.precisa{--tom:var(--precisa)} .tarefas{--tom:var(--tarefas)} .prometeu{--tom:var(--prometeu)} .peca.rotina{--tom:var(--prometeu)}
+.dentro .marcar-fila{width:34px;height:34px;margin:-4px}
+.dentro .marcar-fila::before{width:19px;height:19px;border-color:var(--tarefas)}
+.dentro .marcar-fila .ic{color:var(--tarefas)}
+.dentro .marcar-fila:is(:hover,:focus-visible)::before{border-color:var(--tarefas);background:color-mix(in srgb,var(--tarefas) 16%,transparent)}
+.dentro .saindo .marcar-fila::before{background:var(--ok);border-color:var(--ok)}
+
+.dentro .item-fila{margin:0;border-radius:0}
+.dentro .item-fila+.item-fila{border-top:1px solid var(--borda-cartao)}
+.dentro .linha-fila{grid-template-columns:26px minmax(0,1fr) auto;gap:12px;padding:13px var(--recuo-cartao);border-radius:0}
+.dentro .item-fila.ativa,.dentro .item-fila.ativa:has(.interno) .linha-fila{background:none;border-radius:0}
+.dentro .item-fila.ativa{background:color-mix(in srgb,var(--fg) 3%,transparent)}
+.dentro .item-fila.ativa .texto-fila>span:first-child{color:inherit}
+.dentro .linha-fila .texto-fila{display:block;width:100%;font-size:15px;line-height:1.4;font-weight:600}
+.dentro .texto-fila>span:first-child{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.dentro .ativa .texto-fila>span:first-child{display:block}
+.dentro .previa-fila{font-size:14px;line-height:1.45;color:var(--muted)}
+.meta-fila{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:5px;font-size:13px;line-height:20px;color:var(--muted);overflow-wrap:anywhere}
+.meta-fila b{font-weight:600;color:var(--fg)}
+.quem-fila{display:inline-flex;align-items:center;gap:6px}
+.dentro .av.xs{width:20px;height:20px;border-radius:5px;font-size:8.5px}
+.selo{display:inline-block;padding:0 7px;border-radius:5px;font-size:12px;line-height:20px;font-weight:600;white-space:nowrap;
+  color:var(--tom,var(--fg));background:color-mix(in srgb,var(--tom,var(--fg)) 14%,transparent)}
+.selo.warn{--tom:var(--warn)}
+.selo:has(.av){display:inline-flex;align-items:center;gap:6px;padding-left:0}
+.dentro .prazo-fila{align-items:center;max-width:none;padding-top:0}
+.dentro :is(.prazo-fila,.linha-rotina) .quando{font-size:12.5px;line-height:22px;font-weight:600;white-space:nowrap}
+.dentro :is(.prazo-fila,.linha-rotina) .quando:is(.late,.today){padding:0 8px;border-radius:6px;background:color-mix(in srgb,currentColor 15%,transparent)}
+.dentro .linha-rotina .quando.today{color:var(--warn)}
+.mais-cartao{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;padding:9px;border:0;border-top:1px solid var(--borda-cartao);background:none;color:var(--muted);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.mais-cartao:hover{background:var(--hover);color:var(--fg)}
+.mais-cartao .ic{width:14px;height:14px}
+
+/* ---------- Pendências ---------- */
+.dentro .home.agora{--topo-fila:12px;padding-top:0;scroll-padding-top:110px}
+.dentro .cab-fila{padding-inline:2px;margin-inline:-2px}
+.dentro .cab-fila .titulo-fila{margin-bottom:8px}
+.resumo-fila b{font-weight:600}
+.dentro .resumo-fila{margin:0;font-size:13.5px}
+.dentro .filtros{gap:0 24px;border-color:var(--borda-cartao)}
+.dentro .filtros button{font-size:13.5px;font-weight:600}
+.dentro .filtros button[data-sel]:not([data-sel="lista:agora"])::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--tom)}
+.filtros [data-sel="lista:precisa"]{--tom:var(--precisa)} .filtros [data-sel="lista:tarefas"]{--tom:var(--tarefas)}
+.filtros [data-sel="lista:prometeu"]{--tom:var(--prometeu)} .filtros [data-sel="lista:outros"]{--tom:var(--outros)}
+.dentro .btn-fazendo[aria-pressed=true]{color:var(--tarefas);background:color-mix(in srgb,var(--tarefas) 14%,transparent)}
+.btn-fazendo[aria-pressed=true] .dot{background:currentColor}
+.dentro :is(.origem-fila,.pedido-contato,.evento-pessoa,.perfil-pessoa)>.av{border-radius:6px}
+.dentro .interno{padding:2px var(--recuo-cartao) 18px calc(var(--recuo-cartao) + 38px)}
+/* por conversa: cada uma é um cartão, com a foto no alto */
+.dentro .quadros{gap:0 16px;margin-top:16px}
+.dentro .quadro{padding:0;margin-bottom:16px;background:var(--fundo-cartao);border:1px solid var(--borda-cartao);border-radius:12px;overflow:hidden}
+.dentro .cab-quadro{width:100%;margin:0;padding:12px var(--recuo-cartao);border-radius:0;border-bottom:1px solid var(--borda-cartao)}
+.dentro .quadro .item-fila::before{display:none}
+.dentro .quadro .linha-fila{padding-block:12px}
+.dentro .quadro .linha-fila>.forma{background:none}
+.dentro .quadro .marcar-fila::before{background:none}
+.dentro .outras-quadro{padding:10px var(--recuo-cartao) 12px;border-top:1px solid var(--borda-cartao)}
+
+/* ---------- Meu dia ---------- */
+.cab-dia{display:flex;align-items:center;flex-wrap:wrap;gap:2px 12px;min-height:32px;margin-bottom:12px}
+.dentro .cab-dia h2{font-size:15px;line-height:1.4;font-weight:700;letter-spacing:0}
+.cab-dia .btn{margin-left:auto}
+.colunas-dia{display:grid;gap:0 24px;align-items:start}
+.colunas-dia>div{min-width:0}
+.colunas-dia>div>:first-child{margin-top:0}
+.dentro .proximo-passo{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 14px;padding:16px;border-block:1px solid var(--borda-cartao)}
+.proximo-passo>*{grid-column:2}
+.dentro .proximo-passo>:is(.av,.peca){grid-column:1;grid-row:1/span 6;width:40px;height:40px;border-radius:9px}
+.dentro .proximo-passo>.peca .ic{width:20px;height:20px}
+.dentro .momento{gap:8px;font-size:12.5px;line-height:20px;color:var(--muted)}
+.dentro .momento .ic{display:none}
+.dentro .momento small{font-size:12.5px;padding-left:8px}
+.dentro .proximo-passo h2{margin:2px 0 0;font-size:18px;line-height:1.4;font-weight:700;letter-spacing:-.005em;max-width:none;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.dentro .proximo-passo .motivo{margin-top:3px;font-size:13px}
+.dentro .proximo-passo .passo-acoes{margin-top:14px;gap:6px}
+.dentro .rotinas-dia{margin:0}
+.dentro .agenda-dia{padding:14px var(--recuo-cartao) 16px}
+.dentro .cab-agenda{margin:0}
+.dentro .cab-agenda h3{font-size:15px;font-weight:700;letter-spacing:0}
+.dentro .cab-agenda [data-act="agora-dia"]{display:none}
+.dentro .relogios-dia{margin:8px 0 0}
+.dentro .relogios-dia .btn{margin-left:auto}
+.dentro .frase-dia{margin-top:4px}
+.dentro .lista-dia{margin:10px -8px 0;--hora:84px;--divisor:8px}
+.dentro .lista-dia:not(:has(.reuniao-dia)){--hora:42px}
+.dentro .lista-dia>p{margin-inline:8px}
+.dentro .linha-agenda{padding:9px 8px;font-size:14px}
+.dentro .linha-agenda time{text-align:left}
+.dentro .linha-agenda::before{display:none}
+.dentro .marca-agenda{color:var(--tarefas)}
+.dentro .entrega-dia:not(.late) .marca-agenda{color:var(--warn)}
+.dentro .linha-dia{margin-top:22px;--hora:46px}
+/* sem prazos com hora, a reunião usa a coluna toda */
+.dentro .linha-dia:not(:has(.prazo-dia)){--meio:100%}
+.dentro .linha-dia:has(.prazo-dia){--meio:calc(50% + 6px)}
+.dentro .linha-dia:has(.prazo-dia) :is(.bloco-dia small,.prazo-dia time){display:none}
+.dentro .prazo-dia{grid-template-columns:9px minmax(0,1fr);font-weight:600}
+.dentro .bloco-dia{border-radius:6px;font-weight:600;background:color-mix(in srgb,var(--tarefas) 22%,var(--bg))}
+.dentro .bloco-dia:enabled:hover{background:color-mix(in srgb,var(--tarefas) 32%,var(--bg))}
+.dentro .bloco-dia.passou{background:color-mix(in srgb,var(--fg) 9%,var(--bg))}
+.dentro .ver-horas.btn{margin-top:4px}
+.dentro .atalhos-dia{margin-top:24px}
+.atalhos-dia button{display:flex;align-items:center;gap:10px;width:100%;padding:11px var(--recuo-cartao);border:0;background:none;color:inherit;font:inherit;font-size:14px;font-weight:600;text-align:left;cursor:pointer}
+.atalhos-dia button+button{border-top:1px solid var(--borda-cartao)}
+.atalhos-dia button:hover{background:var(--hover)}
+.atalhos-dia .ic{color:var(--muted)}
+.atalhos-dia small{margin-left:auto;color:var(--muted);font-size:13px;font-weight:600}
+
+/* ---------- Rotinas ---------- */
+.dentro .linha-rotina{width:100%;margin:0;padding:13px var(--recuo-cartao);border-radius:0}
+.dentro .linha-rotina+.linha-rotina{border-top:1px solid var(--borda-cartao)}
+.dentro .linha-rotina .av{width:26px;height:26px;border-radius:7px}
+.dentro .linha-rotina .tx>b{font-size:15px;font-weight:600}
+.dentro .linha-rotina .meta-fila{display:flex;margin-top:4px;font-size:13px}
+.dentro .linha-rotina .meta-fila b{display:inline;font-size:inherit;line-height:inherit}
+.dentro .rotinas>.titulo-fila{margin-bottom:0}
+
+/* ---------- a rotina aberta ---------- */
+.dentro .volta-rotina{margin:0 0 14px}
+.dentro .cab-rotina{align-items:center;gap:14px;margin:0 0 4px}
+.dentro .cab-rotina>.av,.dentro .cab-rotina>.peca{width:44px;height:44px;border-radius:10px}
+.dentro .cab-rotina>.peca .ic{width:22px;height:22px}
+.dentro .cab-rotina h2{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;font-size:20px;line-height:1.3;font-weight:700;letter-spacing:-.01em}
+.dentro .cab-rotina .selo{font-size:12.5px;line-height:22px;letter-spacing:0}
+.dentro .cab-rotina .meta-fila{display:flex;flex-wrap:wrap;align-items:center;margin:5px 0 0;font-size:13px}
+.dentro .cab-rotina .meta-fila .btn{min-height:24px;padding:1px 8px}
+.dentro .cab-rotina .meta-fila .btn .ic{width:12px;height:12px}
+.dentro .cab-rotina .row{gap:8px}
+.dentro .estado-rotina{margin:16px 0 0;padding:11px var(--recuo-cartao);background:var(--fundo-cartao);border:1px solid var(--borda-cartao);border-radius:12px;font-weight:600}
+.dentro .partes-rotina{display:grid;gap:0 24px;align-items:start}
+.dentro .partes-rotina>div{min-width:0}
+.dentro .partes-rotina .rotulo-fio{display:block;margin-top:22px}
+.dentro .partes-rotina .rotulo-fio span,.dentro .cab-feito .rotulo-fio span{margin-left:5px}
+.dentro :is(.entra-rotina,.mensagem-rotina)>.cartao{padding:var(--recuo-cartao)}
+.dentro .partes-rotina :is(.campo-rotina,.cbox){background:var(--bg);border-color:var(--border);border-radius:9px}
+.dentro .partes-rotina :is(.campo-rotina:focus,.cbox:focus-within){border-color:var(--foco-campo)}
+.dentro .rotina .cbox textarea{max-height:50vh}
+/* o que foi feito nos projetos é outra parte do mesmo cartão */
+.dentro #rot-feito:not(:empty){margin:16px calc(-1*var(--recuo-cartao)) 0;padding:12px var(--recuo-cartao) 0;border-top:1px solid var(--borda-cartao)}
+.dentro #rot-feito>.cab-feito{margin:0 0 6px;justify-content:space-between}
+.dentro #rot-feito .cab-feito .rotulo-fio{margin:0}
+.dentro #rot-feito>.btn{margin:6px 0 0}
+.dentro #rot-feito .lendo-rotina{margin:0}
+.dentro .projetos-vez{margin:8px 0}
+.campo-desde{position:relative}
+.dentro .cab-feito .campo-desde input{position:absolute;inset:0;width:100%;height:100%;padding:0;opacity:0;cursor:pointer}
+.campo-desde input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;cursor:pointer}
+.campo-desde:has(:focus-visible){outline:2px solid var(--foco-campo);outline-offset:1px}
+.dentro .pedir-rotina{margin:16px 0 0}
+.dentro .mensagem-rotina .pedir-rotina{margin:0 0 14px}
+.dentro .arq-rotina{margin:0 0 12px;color:var(--muted);font-size:13px;line-height:1.5}
+.dentro .mensagem-rotina .cnota{padding-top:8px;min-height:0}
+.dentro .fim-rotina{margin:14px 0 0;gap:8px}
+/* na caixa, o que tem nome é botão; os ícones seguem como na do Slack */
+.dentro .cfer{padding:6px 8px 8px}
+.dentro .cfer .recursos-chat{gap:4px}
+.dentro .cfer .envio-chat{gap:8px}
+.dentro .cfer :is(.fb[data-x=prontas],.fb.claude,.fb.tarde){padding-inline:10px;color:var(--fg);background:var(--botao)}
+.dentro .cfer :is(.fb[data-x=prontas],button.fb.claude,.fb.tarde):hover:enabled{background:var(--botao-sobre)}
+
+.dentro #rot-base{margin:0}
+.dentro #rot-base .texto-rotina{padding:13px var(--recuo-cartao);font-size:13.5px;line-height:1.6}
+.vez-cartao,.modelo-cartao summary{display:flex;align-items:center;gap:10px;width:100%;padding:11px var(--recuo-cartao);border:0;background:none;color:inherit;font:inherit;font-size:13.5px;text-align:left}
+:is(.vez-cartao,.modelo-cartao)+:is(.vez-cartao,.modelo-cartao){border-top:1px solid var(--borda-cartao)}
+button.vez-cartao,.modelo-cartao summary{cursor:pointer}
+button.vez-cartao:hover,.modelo-cartao summary:hover{background:color-mix(in srgb,var(--fg) 4%,transparent)}
+:is(.vez-cartao,.modelo-cartao) .tx{flex:1;min-width:0}
+:is(.vez-cartao,.modelo-cartao) b{font-weight:600}
+:is(.vez-cartao,.modelo-cartao) .tx small{display:block;margin-top:1px;color:var(--muted);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:is(.vez-cartao,.modelo-cartao summary)>.ic{flex:none;width:14px;height:14px;color:var(--muted)}
+.modelo-cartao summary{list-style:none}
+.modelo-cartao summary::-webkit-details-marker{display:none}
+.modelo-cartao[open] summary .chev{transform:rotate(180deg)}
+.modelo-cartao[open] summary small{display:none}
+.dentro #rot-base .modelo-cartao .texto-rotina{padding-top:0}
+.arquivos-modelo{display:flex;align-items:center;gap:6px;padding:0 var(--recuo-cartao) 12px;color:var(--muted);font-size:12.5px}
+.arquivos-modelo .ic{width:13px;height:13px}
+.selo.ok{--tom:var(--ok)}
+
+/* ---------- Pessoas ---------- */
+/* sem o título, a busca sobe para a linha dos filtros */
+.dentro .pessoas .titulo-fila:has(+.filtros){position:relative;z-index:1;width:max-content;margin:0 0 -39px auto}
+.dentro .titulos-contatos{border:0;margin-top:24px;padding:0 calc(var(--mensagem) + 24px) 8px 2px}
+.dentro .registro-contato{margin:0;padding-right:8px;border-radius:0}
+.dentro .registro-contato+.registro-contato{border-top:1px solid var(--borda-cartao)}
+.dentro .pessoas .contato{padding:10px var(--recuo-cartao);border-radius:0}
+.dentro .contato .av{border-radius:8px}
+.dentro .pessoas .contato:hover{background:none}
+.dentro .registro-contato:hover{background:color-mix(in srgb,var(--fg) 4%,transparent)}
+.dentro .pessoas .registro-contato .dm-contato{opacity:1;background:var(--botao);color:var(--fg)}
+.dentro .pessoas .registro-contato .dm-contato:hover{background:var(--botao-sobre)}
+
+.dentro .pessoa .direcao-contato{margin-top:24px}
+.dentro .pessoa .direcao-contato>h3{margin:0 2px 8px;font-size:13px;font-weight:700}
+.dentro .referencia-contato{font-size:13px}
+.dentro .referencia-contato b{font-weight:600;color:var(--muted)}
+.dentro .referencia-contato .quando{font:600 12.5px/1.5 var(--ui)}
+.dentro .pedido-contato .trecho-contato{margin-top:1px;font-size:15px;font-weight:600;color:var(--fg)}
+
+/* ---------- Adiados, rascunhos e Fechar o dia ---------- */
+.dentro .home:is(.adiados,.rascunhos)>.titulo-fila{border:0;padding-bottom:0;margin-bottom:0}
+.dentro .home:is(.adiados,.rascunhos) h2,.dentro .cab-preferencias.head h1{font-size:18px;font-weight:700;letter-spacing:-.005em}
+.dentro .fechamento{max-width:none}
+.dentro .fechamento .revisar-lote{border:0;margin-top:0}
+.dentro .fechamento h2{margin:0 2px 8px;font-size:15px;font-weight:700;letter-spacing:0}
+.dentro .fechamento .titulo-lote h2{margin:0 auto 0 2px}
+
+/* ---------- Ajustes ---------- */
+.dentro .aj .nota-ajustes{margin:8px 2px 0}
+.dentro .aj .grupo h2{margin:0 2px 8px;font-size:15px;font-weight:700;letter-spacing:0}
+
+@container centro (min-width:900px){
+  .colunas-dia,.dentro .partes-rotina:has(.mensagem-rotina){grid-template-columns:minmax(0,1fr) 356px}
+  .dentro .partes-rotina:not(:has(.mensagem-rotina)) #rot-base{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:0 24px;align-items:start}
+}
+@media (max-width:900px){
+  #faixa nav{gap:0}
+  #faixa .btn>span,#faixa .perguntar-claude>span:not(.spin){display:none}
+}
+@container centro (max-width:610px){
+  .dentro .cab-fila .titulo-fila{gap:8px}
+  .dentro .filtros{gap:0 14px}
+  .dentro{--recuo-cartao:12px}
+}

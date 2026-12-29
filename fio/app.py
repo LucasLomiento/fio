@@ -37,6 +37,8 @@ def _e_da_ui(uri) -> bool:
 
 class FioApp(Gtk.Application, Nucleo):
     titulo = "Fio"
+    # começando oculto: sem o ícone da bandeja, ou sem conseguir ler o Slack, até aqui (ms), a janela aparece
+    ESPERA_BANDEJA, ESPERA_SLACK = 12000, 15000
 
     def __init__(self):
         # FIO_APP_ID: o teste usa outro id para não cair no Fio que já está aberto (instância única)
@@ -61,6 +63,11 @@ class FioApp(Gtk.Application, Nucleo):
             self.bandeja = Bandeja(self.get_dbus_connection(), self._apresentar, self._sair, self._push)
         monitores = Gdk.Display.get_default().get_monitors()
         exe = janela_electron.executavel(m.get_refresh_rate() for m in monitores)
+        self._oculta = self._comecar_oculta()
+        if self._oculta:
+            self.bandeja.ocultou(True)
+            self._depois(self.ESPERA_BANDEJA, self._verificar_bandeja)
+            self._depois(self.ESPERA_SLACK, lambda: self._oculta and not self.store.data["slack_ok"] and self._apresentar())
         if exe:
             try:
                 self.electron = janela_electron.Janela(
@@ -68,7 +75,7 @@ class FioApp(Gtk.Application, Nucleo):
                     lambda status: self._na_ui(self._fechou_electron, status),
                     lambda oculta: self._na_ui(self._visibilidade, oculta),
                     lambda sim: self._na_ui(self._minimizada, sim),
-                    lambda pasta: self._na_ui(self._escolheu_pasta, pasta))
+                    lambda pasta: self._na_ui(self._escolheu_pasta, pasta), self._oculta)
                 self.hold()
                 self._depois(12000, self._verificar_janela)
             except OSError:
@@ -76,6 +83,14 @@ class FioApp(Gtk.Application, Nucleo):
         if not self.electron:
             self._abrir_webkit()
         self._ligar_ponte()
+
+    def _comecar_oculta(self) -> bool:
+        """Com o Fio dentro do Slack, a janela só abre quando a pessoa pede. A página dela é carregada do mesmo jeito:
+        é ela que conta as pendências para a barra do Slack."""
+        c = self.store.config()
+        if not (self.bandeja and c["boas_vindas"] and c["mostrar_no_slack"] and c["segundo_plano"]) or c["janela_ao_iniciar"]:
+            return False
+        return self._slack_no_ar()
 
     def _verificar_janela(self):
         if self.electron and not self._pronto and self.electron.processo.poll() is None:
@@ -126,7 +141,8 @@ class FioApp(Gtk.Application, Nucleo):
         self.webview.connect("context-menu", self._menu)
         self.webview.load_uri(GLib.filename_to_uri(UI, None))
         self.win.set_child(self.webview)
-        self.win.present()
+        if not self._oculta:
+            self.win.present()
 
     def _decidir(self, _web, decisao, tipo):
         # A janela só mostra a página do Fio. Um link solto nela (arrastado de fora) não troca a página: o site
@@ -178,6 +194,7 @@ class FioApp(Gtk.Application, Nucleo):
         # montar e mandar todos os dados para uma página que ninguém está vendo.
         if self._oculta or self._terminando:
             self._contar()
+            self.tela.atualizar()   # a tela dentro do Slack continua valendo com a janela na bandeja
             return False
         return super()._push(com_tema)
 
@@ -260,7 +277,7 @@ class FioApp(Gtk.Application, Nucleo):
             self.electron.enviar(pasta={"titulo": titulo, "inicial": inicial})
             return
         # FileChooserNative (e não FileDialog): funciona também no GTK 4.8 e usa o seletor do ambiente quando há um
-        d = Gtk.FileChooserNative.new(titulo, self.win, Gtk.FileChooserAction.SELECT_FOLDER, None, None)
+        d = Gtk.FileChooserNative.new(titulo, None if self._oculta else self.win, Gtk.FileChooserAction.SELECT_FOLDER, None, None)
         d.set_modal(True)
         try:
             d.set_current_folder(Gio.File.new_for_path(inicial))

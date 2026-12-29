@@ -203,7 +203,7 @@ function renderPessoas(M){
     return `<div class="grupo-contatos${colunas?'':' sem-volumes'}">
       <div class="titulos-contatos"><h3 class="rotulo-fio">${titulo} <span>${ps.length}</span></h3>
         ${colunas?`<span class="volumes"><span>${T`Com você`}</span><span>${T`Você aguarda`}</span></span>`:''}</div>
-      ${ps.slice(0,UI.limPessoas||60).map(linhaContato).join('')}</div>`+
+      <div class="cartao">${ps.slice(0,UI.limPessoas||60).map(linhaContato).join('')}</div></div>`+
       (ps.length>(UI.limPessoas||60)?`<button class="btn ghost" data-act="mais-pessoas">${T`Mostrar mais`}</button>`:'');
   };
   h+=grupo(T`Minha equipe`,lista.filter(p=>p.membro))+grupo(T`Em aberto`,lista.filter(p=>!p.membro&&p.n))+

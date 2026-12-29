@@ -36,6 +36,32 @@ GRAFITE = {
     "elevated": "#242b2d", "ghostHover": "rgba(229,244,239,.06)", "esquema": "dark",
 }
 
+# a tela do Fio dentro do Slack: as cores são as dele, e a letra também
+SLACK_CLARO = {
+    "bg": "#ffffff", "fg": "#1d1c1d", "muted": "#616061", "accent": "#1d1c1d",
+    "elem": "rgba(29,28,29,.055)", "elemHover": "rgba(29,28,29,.1)",
+    "sel": "#ececec", "border": "rgba(29,28,29,.2)", "hair": "rgba(29,28,29,.12)",
+    "ok": "#286947", "warn": "#8d530d", "err": "#b23130", "bar": "#f8f8f8",
+    "elevated": "#ffffff", "ghostHover": "rgba(29,28,29,.045)", "esquema": "light",
+}
+SLACK_ESCURO = {
+    "bg": "#1a1d21", "fg": "#d1d2d3", "muted": "#ababad", "accent": "#e8e8e8",
+    "elem": "rgba(232,232,232,.07)", "elemHover": "rgba(232,232,232,.13)",
+    "sel": "#2d3035", "border": "rgba(232,232,232,.17)", "hair": "rgba(232,232,232,.1)",
+    "ok": "#90d7ac", "warn": "#efbb79", "err": "#ff9690", "bar": "#19171d",
+    "elevated": "#222529", "ghostHover": "rgba(232,232,232,.055)", "esquema": "dark",
+}
+
+
+def do_slack(escuro: bool, fundo=None, texto=None, letra=False) -> dict:
+    t = dict(SLACK_ESCURO if escuro else SLACK_CLARO)
+    for k, cor in (("bg", fundo), ("fg", texto)):
+        if re.fullmatch(r"rgb\(\d{1,3}, ?\d{1,3}, ?\d{1,3}\)", str(cor or "")):
+            t[k] = cor
+    if letra:
+        t["uiFont"] = "Slack-Lato"
+    return t
+
 
 def _hex_to_css(c):
     # aceita #rrggbb e #rrggbbaa -> rgba()

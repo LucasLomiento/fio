@@ -35,11 +35,11 @@ function linhaRotina(r){
 function rotinasDoDia(){
   const rs=rotinasEsperando();
   return !rs.length?'':`<section class="rotinas-dia"><div class="rotulo-fio">${T`Rotinas de hoje`} <span>${rs.length}</span></div>
-    ${rs.map(r=>linhaRotina(r)).join('')}</section>`;
+    <div class="cartao">${rs.map(r=>linhaRotina(r)).join('')}</div></section>`;
 }
 function renderRotinas(M){
   const todas=rotinas().sort((a,b)=>String(a.proxima).localeCompare(String(b.proxima))||a.nome.localeCompare(b.nome));
-  const secao=(nome,lista)=>!lista.length?'':`<section><h3 class="rotulo-fio">${nome} <span>${lista.length}</span></h3>${lista.map(r=>linhaRotina(r)).join('')}</section>`;
+  const secao=(nome,lista)=>!lista.length?'':`<section><h3 class="rotulo-fio">${nome} <span>${lista.length}</span></h3><div class="cartao">${lista.map(r=>linhaRotina(r)).join('')}</div></section>`;
   const nova=`<button class="btn primary" data-x="rotina-nova">${ICON.plus} ${T`Nova rotina`}</button>`;
   manterRolagem(M,()=>{M.innerHTML=`<div class="home rotinas"><div class="titulo-fila"><div><h2>${T`Rotinas`}</h2>
     <p class="resumo-fila">${T`O Fio lembra no dia. A mensagem só é escrita e enviada quando você pede.`}</p></div>${todas.length?nova:''}</div>
@@ -65,14 +65,15 @@ function renderRotina(M,id){
   const data=vezAberta(r), marca=[id,data,r.tipo,r.destino.channel,r.titulo||'',r.fundo,...(r.projetos||[])].join('|');
   // O que se digita fica montado: a sincronização só troca os pedaços em volta.
   if($('#tela-rotina')?.dataset.marca!==marca){
-    const escreve=data && r.tipo!=='lembrete';
+    const escreve=data && r.tipo!=='lembrete', claude=r.tipo==='claude', pedir='<div id="rot-feito"></div><div id="rot-pedir"></div>';
     M.innerHTML=`<div class="home rotina" id="tela-rotina" data-marca="${esc(marca)}">
       <button class="btn ghost sm volta-rotina" data-sel="lista:rotinas">${ICON.voltar} ${T`Rotinas`}</button>
       <div id="rot-cab"></div><div id="rot-estado"></div>
-      ${!escreve?'':`${r.tipo==='claude'?`<label class="rotulo-fio" for="rot-notas">${T`O que entra desta vez`} <span>${T`opcional`}</span></label>
-        <textarea id="rot-notas" class="campo-rotina" rows="3" maxlength="4000" placeholder="${T`Conte os fatos de hoje em poucas palavras. O Claude escreve no formato de sempre.`}"></textarea>`:''}
-        <div id="rot-feito"></div><div id="rot-pedir"></div><div id="rot-arq"></div><div id="rot-thread"></div>${composerHTML('rotina')}`}
-      <div id="rot-fim"></div><div id="rot-base"></div></div>`;
+      <div class="partes-rotina"><div>${!escreve?'':`${claude?`<section class="entra-rotina"><label class="rotulo-fio" for="rot-notas">${T`O que entra desta vez`} <span>${T`opcional`}</span></label>
+          <div class="cartao"><textarea id="rot-notas" class="campo-rotina" rows="3" maxlength="4000" placeholder="${T`Conte os fatos de hoje em poucas palavras. O Claude escreve no formato de sempre.`}"></textarea>${pedir}</div></section>`:''}
+        <section class="mensagem-rotina">${DENTRO?`<h3 class="rotulo-fio">${T`Mensagem`}</h3>`:''}
+          <div class="cartao">${claude?'':pedir}<div id="rot-arq"></div><div id="rot-thread"></div>${composerHTML('rotina')}</div></section>`}
+        <div id="rot-fim"></div></div><div id="rot-base"></div></div></div>`;
     M.dataset.tela=UI.sel; M._html=null;
     if(escreve){
       prepararComposer('rotina',r.destino.channel,null,composerRotina(r));
@@ -95,31 +96,42 @@ function estadoRotina(r){
   if(v) return [{enviada:T`Enviada hoje às ${hhmm(v.t)}`,agendada:T`Agendada para ${quandoFuturo(v.quando||v.t)}`,feita:T`Feita hoje`,pulada:T`Pulada hoje`}[v.como],prox,'ok'];
   return [prox,''];
 }
-function pintarRotina(r){
-  const [titulo,texto,cls]=estadoRotina(r), aberta=vezAberta(r), feita=!aberta && r.vezes[diaLocal()];
-  atualizarTrecho($('#rot-cab'),`<div class="titulo-fila cab-rotina">${avatarRotina(r.destino,'lg')}
+function cabRotina(r){
+  return `<div class="titulo-fila cab-rotina">${avatarRotina(r.destino,'lg')}
     <div class="tx"><h2>${esc(r.nome)}</h2><p class="resumo-fila">${r.destino.channel?`<button class="link-rotina" data-abrir="${esc(r.destino.channel)}" title="${T`Abrir a conversa`}">${esc(r.destino.nome)}</button>`:esc(r.destino.nome)} · ${esc(quandoRotina(r))}</p></div>
     <div class="row"><button class="btn sm ghost" data-x="rotina-editar">${ICON.pen} ${T`Editar`}</button>
-      <button class="btn sm ghost" data-x="rotina-pausar">${r.pausada?T`${ICON.refresh} Retomar`:T`${ICON.pausa} Pausar`}</button></div></div>`);
-  atualizarTrecho($('#rot-estado'),`<div class="estado-rotina"><span class="${cls||''}">${esc(titulo)}</span>${texto?`<span class="muted">${esc(texto)}</span>`:''}
+      <button class="btn sm ghost" data-x="rotina-pausar">${r.pausada?T`${ICON.refresh} Retomar`:T`${ICON.pausa} Pausar`}</button></div></div>`;
+}
+function vezRotina(r){
+  const [titulo,texto,cls]=estadoRotina(r), aberta=vezAberta(r), feita=!aberta && r.vezes[diaLocal()];
+  return `<div class="estado-rotina"><span class="${cls||''}">${esc(titulo)}</span>${texto?`<span class="muted">${esc(texto)}</span>`:''}
     ${feita?`<button class="btn sm ghost" data-x="rotina-desfazer">${T`Desfazer`}</button>`:''}
-    ${!aberta&&!r.pausada&&r.proxima&&r.tipo!=='lembrete'?`<button class="btn sm ghost" data-x="rotina-adiantar">${T`Adiantar a próxima`}</button>`:''}</div>`);
+    ${!aberta&&!r.pausada&&r.proxima&&r.tipo!=='lembrete'?`<button class="btn sm ghost" data-x="rotina-adiantar">${T`Adiantar a próxima`}</button>`:''}</div>`;
+}
+function pintarRotina(r){
+  const aberta=vezAberta(r);
+  atualizarTrecho($('#rot-cab'),cabRotina(r));
+  atualizarTrecho($('#rot-estado'),vezRotina(r));
   if($('#rot-pedir')){ pedirNaRotina(r); pintarTrabalho(r); }
   atualizarTrecho($('#rot-fim'),!aberta?'':`<div class="row fim-rotina">
     ${r.tipo==='lembrete'?`<button class="btn primary" data-x="rotina-feita">${ICON.check} ${T`Marcar como feita`}</button>
       ${r.destino.channel?`<button class="btn" data-abrir="${esc(r.destino.channel)}">${T`Abrir a conversa`}</button>`:''}`
       :`<button class="btn sm ghost" data-x="rotina-feita" title="${T`Você já mandou por outro lugar`}">${ICON.check} ${T`Já mandei`}</button>`}
     <button class="btn sm ghost" data-x="rotina-pular">${T`Pular desta vez`}</button></div>`);
-  const modelos=r.modelos||[], vezes=Object.entries(r.vezes).sort((a,b)=>b[0].localeCompare(a[0])).slice(0,6);
+  atualizarTrecho($('#rot-base'),baseRotina(r));
+}
+function vezesRotina(r){ return Object.entries(r.vezes).sort((a,b)=>b[0].localeCompare(a[0])).slice(0,6); }
+function comoFoi(v){ return {enviada:T`Enviada`,agendada:T`Agendada`,feita:T`Feita`,pulada:T`Pulada`}[v.como]||''; }
+function baseRotina(r){
+  const modelos=r.modelos||[], vezes=vezesRotina(r);
   const arquivos=l=>l?.length?`<small>${ICON.clip}${esc(l.join(', '))}</small>`:'';
-  atualizarTrecho($('#rot-base'),`${r.contexto?`<section><h3 class="rotulo-fio">${T`Contexto`}</h3><p class="texto-rotina">${esc(r.contexto)}</p></section>`:''}
+  return `${r.contexto?`<section><h3 class="rotulo-fio">${T`Contexto`}</h3><p class="texto-rotina">${esc(r.contexto)}</p></section>`:''}
     ${modelos.length?`<section><h3 class="rotulo-fio">${T`Modelos`} <span>${modelos.length}</span></h3>${modelos.map(m=>
       `<div class="modelo-rotina"><small>${esc(quandoCurto(m.ts))}</small><p class="texto-rotina">${esc(curto(m.texto,420))}</p>${arquivos(m.arquivos)}</div>`).join('')}</section>`:''}
     ${vezes.length?`<section><h3 class="rotulo-fio">${T`Últimas vezes`}</h3>${vezes.map(([dia,v])=>{
-      const como={enviada:T`Enviada`,agendada:T`Agendada`,feita:T`Feita`,pulada:T`Pulada`}[v.como]||'';
-      const dentro=`<span>${esc(diaRotina(dia))}</span><span class="tx"><b>${como}</b>${v.texto?` · ${esc(curto(textoPlano(v.texto),130))}`:''}</span>`;
+      const dentro=`<span>${esc(diaRotina(dia))}</span><span class="tx"><b>${comoFoi(v)}</b>${v.texto?` · ${esc(curto(textoPlano(v.texto),130))}`:''}</span>`;
       return v.ts&&r.destino.channel?`<button class="vez-rotina" ${attrAlvo({channel:r.destino.channel,thread:v.th,msg:v.ts})} title="${T`Ver a mensagem`}">${dentro}</button>`:`<div class="vez-rotina">${dentro}</div>`;
-    }).join('')}</section>`:''}`);
+    }).join('')}</section>`:''}`;
 }
 // O que foi feito nas pastas do projeto desde o último envio, e a thread de hoje. O Fio só lê, e lê aqui no
 // computador: nada vai para o Claude antes do botão.
@@ -157,6 +169,7 @@ function projetosDaVez(x,e){
   };
   return ps.length?`<div class="projetos-vez">${ps.map(linha).join('')}</div>`:'';
 }
+function campoDesde(ts){ return `<label class="muted">${T`desde`} <input type="date" id="rot-desde" value="${diaLocal(new Date(ts*1000))}" max="${diaLocal()}"></label>`; }
 function pintarTrabalho(r){
   const e=UI.rotFeito?.[r.id], x=e?.r, el=$('#rot-feito'); if(!el) return;
   if(!r.projetos?.length) atualizarTrecho(el,'');
@@ -164,9 +177,8 @@ function pintarTrabalho(r){
   else if(!x.ok) atualizarTrecho(el,`<p class="warn lendo-rotina">${T`Não consegui ler os projetos.`} ${esc(x.error||'')}</p>`);
   else{
     const itens=x.itens||[], dentro=itens.filter(i=>!e.fora.has(i.id)).length, mostra=e.todos?itens:itens.slice(0,5);
-    const inicio=new Date((x.desde||agora())*1000);
-    atualizarTrecho(el,`<div class="cab-feito"><span class="rotulo-fio">${T`Feito nos projetos`} <span>${dentro===itens.length?itens.length:T`${dentro} de ${itens.length}`}</span></span>
-        <label class="muted">${T`desde`} <input type="date" id="rot-desde" value="${diaLocal(inicio)}" max="${diaLocal()}"></label>${e.lendo?'<span class="spin"></span>':''}</div>
+    atualizarTrecho(el,`<div class="cab-feito"><span class="rotulo-fio">${T`Feito nos projetos`}${itens.length?` <span>${dentro===itens.length?itens.length:T`${dentro} de ${itens.length}`}</span>`:''}</span>
+        ${campoDesde(x.desde||agora())}${e.lendo?'<span class="spin"></span>':''}</div>
       ${(x.faltam||[]).map(p=>`<p class="warn">${T`Não achei a pasta ${esc(caminhoCurto(p))}.`}</p>`).join('')}
       ${projetosDaVez(x,e)}
       ${itens.length?`<p class="muted">${T`Desmarque o que não deve entrar.`}${x.cortados?' '+T`Mostro os ${itens.length} mais novos; ${x.cortados} ficaram de fora.`:''}</p>
