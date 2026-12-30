@@ -129,8 +129,9 @@ class Tela:
         self.js(nome, dados, fechada=True)
         if nome == "__consulta" and "ok" in dados and dados.get("id") in self._pedidas:
             self._pedidas.discard(dados["id"])
-            if not self.aberta:    # a pessoa voltou para o Slack enquanto o Claude trabalhava: o botão Fio avisa
-                self._na_tela(self._agente, "pronta", "")
+            # a pessoa voltou para o Slack enquanto o Claude trabalhava: o botão Fio avisa. Quem sabe se a tela está
+            # aberta é a página (aqui a notícia de que ela fechou pode chegar depois da resposta)
+            self._na_tela(self._agente, "pronta", "")
 
     def atualizar(self):
         """Algo mudou no Fio: várias mudanças seguidas viram um envio só."""

@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import sys
+import types
 import tempfile
 import threading
 import traceback
@@ -1617,9 +1618,79 @@ def slack_de_outra_conta_nao_conta_como_aberto():
     from unittest.mock import patch
     from fio import sistema as S
     with patch.object(S, "WINDOWS", False), patch("subprocess.run") as rodar:
-        rodar.return_value.returncode = 1
+        rodar.return_value.stdout = ""
         certo(not S.slack_aberto(), "nenhum Slack desta conta")
         igual(rodar.call_args.args[0], ["pgrep", "-u", str(os.getuid()), "-x", "slack"])
+        rodar.return_value.stdout = f"{os.getpid()}\n"
+        certo(S.slack_aberto(), "um processo vivo")
+
+
+@teste
+def slack_que_ja_fechou_nao_conta_como_aberto():
+    # clicar numa conversa pelo Fio e depois abrir o Slack pelo menu: o atalho via um "slack" morto e abria o Slack sem a porta
+    import signal
+    import socket
+    import subprocess
+    import time
+    from unittest.mock import patch
+    from fio import sistema as S
+    if S.WINDOWS:
+        return
+    lancador = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "fio-slack")
+    dorme = lambda seg, *args: subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({seg})", *args])
+    with tempfile.TemporaryDirectory() as d:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            porta = str(s.getsockname()[1])
+        perfil, chamou = os.path.join(d, "Slack-fio"), os.path.join(d, "chamou")
+        os.makedirs(perfil)
+        for nome, corpo in (("pgrep", 'case "$*" in *user-data-dir*) echo $DO_FIO ;; *) echo $SLACKS ;; esac'),
+                            ("sleep", 'exec /usr/bin/env -i /bin/sleep 0.05'),
+                            ("slack", f'echo "$@" >>"{chamou}"; exec /bin/sleep 2')):
+            with open(os.path.join(d, nome), "w") as f:
+                f.write("#!/bin/sh\n" + corpo + "\n")
+            os.chmod(f.name, 0o755)
+        morto = subprocess.Popen(["/bin/true"])
+        fim = time.time() + 5
+        while S._linha_de_comando(str(morto.pid)) and time.time() < fim:
+            time.sleep(0.01)
+        parte, normal, fechando = dorme(30, "--type=renderer"), dorme(30), dorme(0.4, f"--user-data-dir={perfil}")
+        time.sleep(0.1)
+        try:
+            for nome, slacks, do_fio, com_porta in (("já terminou", morto, None, True), ("só uma parte dele, fechando", parte, None, True),
+                                                    ("o Slack do Fio terminando de fechar", None, fechando, True), ("o Slack normal", normal, None, False)):
+                if os.path.exists(chamou):
+                    os.remove(chamou)
+                subprocess.run([lancador], timeout=20, env={**os.environ, "PATH": d + os.pathsep + os.environ["PATH"], "FIO_SLACK_BIN": os.path.join(d, "slack"),
+                               "FIO_SLACK_PERFIL": perfil, "FIO_SLACK_PORT": porta, "XDG_STATE_HOME": d,
+                               "SLACKS": str(slacks.pid) if slacks else "", "DO_FIO": str(do_fio.pid) if do_fio else ""})
+                with open(chamou) as f:
+                    igual((f"--remote-debugging-port={porta}" in f.read()), com_porta, nome)
+            with patch.object(S.subprocess, "run") as rodar:
+                rodar.return_value.stdout = f"{morto.pid}\n"
+                certo(not S.slack_aberto(), "o Fio também não conta um que já terminou")
+        finally:
+            for p in (parte, normal, fechando):
+                p.send_signal(signal.SIGKILL)
+                p.wait()
+            morto.wait()
+
+
+@teste
+def programa_aberto_pelo_fio_nao_deixa_processo_morto():
+    import subprocess
+    import time
+    from unittest.mock import patch
+    from fio import sistema as S
+    if S.WINDOWS:
+        return
+    abertos, abrir = [], subprocess.Popen
+    with patch.object(S.subprocess, "Popen", side_effect=lambda *a, **k: abertos.append(abrir(*a, **k)) or abertos[-1]):
+        S.soltar(["/bin/true"])
+    fim = time.time() + 5
+    while os.path.exists(f"/proc/{abertos[0].pid}") and time.time() < fim:
+        time.sleep(0.02)
+    certo(not os.path.exists(f"/proc/{abertos[0].pid}"), "o Fio recolhe o que abriu")
 
 
 @teste
@@ -1692,6 +1763,34 @@ def ciclo_segue_quando_um_passo_falha():
         b.cdp = None
         b.rodar()
         certo(not b.store.data["slack_ok"], "conexão perdida")
+
+
+@teste
+def fio_aparece_logo_que_o_slack_abre():
+    import threading
+    import time
+    from fio import bridge
+    from unittest.mock import Mock, patch
+    with _estado_local():
+        b = _ponte_sem_slack()
+        b._stop, b._acordar, b.PROCURA = threading.Event(), threading.Event(), 0.02
+        logado = {"userId": ME, "hasToken": True}
+        for nome, cadencia, cdp, ok, alvos, cedo in (
+                ("fechado", 0.2, None, False, OSError("recusada"), False), ("abriu", 20, None, False, ["ws"], True),
+                ("fechou e voltou antes do ciclo", 20, Mock(_alive=False), True, ["ws"], True),
+                ("abrindo, sem a sessão ainda", 0.2, Mock(_alive=True, evaluate=Mock(return_value=None)), False, None, False),
+                ("a sessão chegou", 20, Mock(_alive=True, evaluate=Mock(return_value=logado)), False, None, True),
+                ("sessão recusada", 0.2, Mock(_alive=True, evaluate=Mock(return_value={**logado, "erroLogin": "invalid_auth"})), False, None, False),
+                ("conectado", 0.2, Mock(_alive=True, evaluate=Mock(return_value=logado)), True, None, False)):
+            b.cdp, b._cadencia, b.store.data["slack_ok"] = cdp, cadencia, ok
+            t = time.monotonic()
+            with patch.object(bridge.CDP, "pick_slack", side_effect=alvos if isinstance(alvos, Exception) else None, return_value="ws") as porta:
+                b._esperar()
+            durou = time.monotonic() - t
+            certo(durou < 5 if cedo else durou >= 0.19, f"{nome}: {durou:.2f} s")
+            igual(porta.called, alvos is not None, nome + ": com a conexão viva, não olha a porta")
+            if ok and cdp._alive:
+                certo(not cdp.evaluate.called, "conectado: nada a mais na página")
 
 
 @teste
@@ -1981,9 +2080,11 @@ def tela_dentro_do_slack_monta_uma_vez_e_responde_a_quem_pediu():
     igual([t.resultado({"acao": "enviar_chat", "pedido": p}) for p in ("p2", "p1", "p1")] + [t.resultado({"acao": "lembrar"})], [False, True, False, False], "cada uma pelo número dela")
     t.mensagem('{"action":"consultar","id":"q1"}')
     t._na_tela.reset_mock()
+    t.aberta = True   # a pessoa acabou de sair, e a notícia ainda não chegou: quem decide é a página
     for d in ({"id": "q1", "fase": "buscando"}, {"id": "da janela", "ok": True}, {"id": "q1", "ok": True}, {"id": "q1", "ok": True}):
         t.evento("__consulta", d)
     t._na_tela.assert_called_once_with(t._agente, "pronta", "")
+    t.aberta = False
     n._apresentar.reset_mock()
     t.mensagem('{"action":"config","mudancas":{"texto":"grande"}}')
     certo(not n._apresentar.called, "um ajuste qualquer não traz a janela")
@@ -3887,8 +3988,8 @@ def login_que_caiu_no_slack_normal_do_windows_vem_para_o_do_fio():
     with TemporaryDirectory() as d, patch.object(S, "WINDOWS", True):
         normal, fio = os.path.join(d, "Slack"), os.path.join(d, "Slack-fio")
         with patch.object(S, "perfil_slack_windows", return_value=(normal, fio)), patch.object(S, "_conta_vista", {}), \
-                patch.object(S, "processos_slack", return_value=[(7, "slack.exe"), (8, f"slack.exe --user-data-dir={fio}"),
-                                                                 (9, f"slack.exe --type=renderer --user-data-dir={fio}")]), \
+                patch.object(S, "_processos_slack", return_value=[(7, 1, "slack.exe"), (8, 1, f"slack.exe --user-data-dir={fio}"),
+                                                                  (9, 8, f"slack.exe --type=renderer --user-data-dir={fio}")]), \
                 patch.object(S, "slack_aberto", return_value=False), patch.object(S.subprocess, "run") as rodar:
             os.makedirs(normal), os.makedirs(fio)
             igual(S.login_no_slack_normal(), "", "ninguém entrou ainda")
@@ -4196,21 +4297,108 @@ def fechar_o_slack_no_windows_poupa_o_do_fio_e_no_teste_o_de_verdade():
     from unittest.mock import Mock, patch
     from fio import sistema as S
     perfil = r"C:\Users\ana\AppData\Roaming\Slack-fio"
-    abertos = [(11, r'"C:\Users\ana\AppData\Local\slack\app-4.53.0\slack.exe"'),
-               (12, r'"C:\Users\ana\AppData\Local\slack\app-4.53.0\slack.exe" --type=renderer'),
-               (13, r'"C:\Users\ana\AppData\Local\slack\app-4.53.0\slack.exe" --user-data-dir=' + perfil),
-               (14, r'"C:\Temp\fio-teste-x\slack-falso.cmd"')]
+    abertos = [(11, 1, r'"C:\Users\ana\AppData\Local\slack\app-4.53.0\slack.exe"'),
+               (12, 11, r'"C:\Users\ana\AppData\Local\slack\app-4.53.0\slack.exe" --type=renderer'),
+               (13, 1, r'"C:\Users\ana\AppData\Local\slack\app-4.53.0\slack.exe" --user-data-dir=' + perfil),
+               (15, 13, r'"C:\Users\ana\AppData\Local\slack\app-4.53.0\slack.exe" --type=renderer'),
+               (14, 1, r'"C:\Temp\fio-teste-x\slack-falso.cmd"')]
 
-    def mortos(amb):
+    def mortos(amb, travado=False):
         rodar = Mock()
-        with patch.dict(os.environ, amb), patch.object(S, "processos_slack", return_value=abertos), \
-                patch.object(S, "slack_aberto", return_value=False), patch.object(S.subprocess, "run", rodar):
+        with patch.dict(os.environ, amb), patch.object(S, "_processos_slack", return_value=abertos), patch.object(S.time, "sleep"), \
+                patch.object(S, "slack_aberto", return_value=travado), patch.object(S.subprocess, "run", rodar):
             S.fechar_slack_normal_windows(perfil)
-        return [c.args[0][2] for c in rodar.call_args_list if c.args[0][0] == "taskkill"]
+        cmds = [c.args[0] for c in rodar.call_args_list if c.args[0][0] == "taskkill"]
+        # o /T fecharia tudo o que o Slack abriu: o navegador de um link clicado nele, com todas as janelas
+        certo(cmds and not any("/T" in c for c in cmds), "só o Slack: o navegador aberto por ele fica")
+        return [c[2] for c in cmds]
 
     igual(mortos({"FIO_SLACK_BIN": ""}), ["11", "14"], "o Slack normal fecha; os filhos e o do Fio ficam")
     igual(mortos({"FIO_SLACK_BIN": r"C:\Temp\fio-teste-x\slack-falso.cmd"}), ["14"],
           "no teste/rodar_windows.py, o Slack de verdade de quem testa não fecha")
+    igual(set(mortos({"FIO_SLACK_BIN": ""}, travado=True)), {"11", "14", "12"},
+          "uma parte do Slack que travou também fecha; as do Slack do Fio ficam")
+
+
+@teste
+def no_windows_o_fio_abre_o_slack_conectado_sozinho():
+    from unittest.mock import Mock, patch
+    from fio import nucleo as N
+
+    class Fim(Exception):
+        pass
+
+    def rodar(voltas, *, config=None, conta=True, chamada=False, abre=True):
+        """voltas: o que o Fio vê a cada conferida: "no_ar", "fechado", "normal" (sem a porta) ou "do_fio" (subindo)."""
+        n = N.Nucleo.__new__(N.Nucleo)
+        n.store = Mock(config=Mock(return_value={"boas_vindas": True, "slack_sozinho": True, **(config or {})}))
+        n._na_ui, n._resultado, feito, i = (lambda fn, r: feito.append("chamada" if r["chamada"] else "avisou")), Mock(), [], [0]
+        n._abrir_slack_ = lambda: feito.append("abriu")
+        n._reabrir_e_conferir = lambda: feito.append("reabriu")
+        n._esperar_porta = lambda: abre
+        n._slack_no_ar = lambda: voltas[i[0]] == "no_ar"
+        n._slack_sem_porta = lambda porta, aberto: voltas[i[0]] == "normal"
+
+        def dormir(_):
+            i[0] += 1
+            if i[0] == len(voltas):
+                raise Fim
+        with patch.object(N, "_tem_slack", return_value=True), patch.object(N.time, "sleep", dormir), \
+                patch.object(N.sistema, "slack_aberto", side_effect=lambda: voltas[i[0]] != "fechado"), \
+                patch.object(N.sistema, "slack_do_fio_com_conta", return_value=conta), \
+                patch.object(N.sistema, "slack_em_chamada", return_value=chamada):
+            try:
+                n._slack_sozinho()
+                feito.append("parou")
+            except Fim:
+                pass
+        return feito
+
+    igual(rodar(["fechado", "do_fio", "no_ar", "fechado", "fechado"]), ["abriu"], "abre junto; fechado depois, não volta sozinho")
+    igual(rodar(["normal", "do_fio", "no_ar"]), ["avisou", "reabriu"], "aberto com o Windows, sem a conexão")
+    igual(rodar(["no_ar", "no_ar", "normal", "no_ar"]), ["avisou", "reabriu"], "reaberto pelo menu do Windows com o Fio no ar")
+    igual(rodar(["normal", "normal", "normal"], chamada=True), ["chamada"], "numa chamada: avisa uma vez e não fecha")
+    igual(rodar(["normal", "normal"], abre=False), ["avisou", "reabriu", "parou"], "não aceitou a conexão: não insiste")
+    igual(rodar(["normal", "fechado"], config={"slack_sozinho": False}), [], "desligado nos Ajustes")
+    igual(rodar(["fechado"], config={"slack_sozinho": False}), [])
+    igual(rodar(["normal"], conta=False), [], "o do Fio sem a conta: trocar pediria o login")
+    igual(rodar(["fechado"], config={"boas_vindas": False}), ["parou"], "a introdução tem os botões dela")
+
+
+@teste
+def slack_em_chamada_pelo_microfone_do_windows():
+    from unittest.mock import patch
+    from fio import sistema as S
+
+    class Chave:
+        def __init__(self, no):
+            self.no = no
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def reg(programas):
+        base = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+        arvore = {base: {k: v for k, v in programas.items() if "#" not in k}, base + r"\NonPackaged": {k: v for k, v in programas.items() if "#" in k}}
+
+        def valor(chave, nome):
+            if nome not in chave.no:
+                raise OSError
+            return chave.no[nome], 11
+        return types.SimpleNamespace(HKEY_CURRENT_USER=0, QueryValueEx=valor, EnumKey=lambda k, i: list(k.no)[i],
+                                     QueryInfoKey=lambda k: (len(k.no), 0, 0),
+                                     OpenKey=lambda pai, nome: Chave(arvore[nome] if pai == 0 else pai.no[nome]))
+    site, usando, parado = "C:#Users#ana#AppData#Local#slack#app-4.53.0#slack.exe", {"LastUsedTimeStart": 5, "LastUsedTimeStop": 0}, {"LastUsedTimeStart": 5, "LastUsedTimeStop": 9}
+    for programas, sim in (({site: usando}, True), ({site: parado}, False), ({site: {}}, False), ({}, False),
+                           ({"com.tinyspeck.slackdesktop_8yrtsj140pw4g": usando}, True),
+                           ({"C:#Program Files#Zoom#Zoom.exe": usando, site: parado}, False)):
+        with patch.dict(sys.modules, {"winreg": reg(programas)}):
+            igual(S.slack_em_chamada(), sim, str(programas))
+    with patch.dict(sys.modules, {"winreg": None}):
+        igual(S.slack_em_chamada(), False, "sem o registro do Windows")
 
 
 @teste

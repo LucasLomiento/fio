@@ -846,10 +846,32 @@ def pagina():
  </div></div></div>
 </div>
 <script>
-// clicar num ícone troca a seção, como no Slack
+// as abas, como no Slack: a barra guarda a função do clique dos ícones, cada lugar é um ponto do histórico com a aba
+// dele, e o desenho vem um instante depois. "agents" existe e não tem ícone
+const barra = document.querySelector('.p-tab_rail [role=tablist]'), icones = () => [...document.querySelectorAll('.p-peek_trigger > button')];
+const acender = (qual) => { for (const x of icones()) for (const c of ['p-tab_rail__button--active', 'c-tabs__tab--active']) x.classList.toggle(c, x === qual); };
+const daAba = (id) => document.querySelector(`[data-qa=tab_rail_${id}_button]`);
+const estado = (id, v) => ({ isIA4: true, teamId: 'T1', id: String(Math.random()), activeTab: id, state: { ['v2::main::' + id + '::primary']: { id: v, viewType: v } } });
+const desenhar = () => setTimeout(() => {
+  const aba = (history.state || {}).activeTab; if (!aba) return;
+  acender(daAba(aba));
+  document.querySelector('.p-view_contents--primary').dataset.aba = aba;
+  document.body.append(document.createElement('i'));
+}, 60);
+window.irParaAba = async (id, e, canal) => {
+  await null;
+  if ((history.state || {}).activeTab === id && !canal) return;
+  history.pushState(estado(id, id === 'agents' ? 'Agents' : 'Channel'), '', '/client/T1/' + (canal || id));
+  desenhar();
+};
+addEventListener('popstate', desenhar);
+if (!(history.state || {}).isIA4) history.replaceState(estado('home', 'Channel'), '', location.href); else desenhar();
+barra.__reactFiber$falso = { memoizedProps: null, return: { memoizedProps: { tabs: ['home', 'dms', 'activity'].map((id) => ({ id, onClick: window.irParaAba })) } } };
+// um Slack em que nada disso existe mais
+window.semAbas = () => { delete barra.__reactFiber$falso; history.replaceState({}, '', location.href); };
 document.querySelector('.p-tab_rail').addEventListener('click', (e) => {
   const b = e.target.closest('.p-tab_rail__button'); if (!b) return;
-  for (const x of document.querySelectorAll('.p-peek_trigger > button')) for (const c of ['p-tab_rail__button--active', 'c-tabs__tab--active']) x.classList.toggle(c, x === b);
+  if ((history.state || {}).isIA4) window.irParaAba(b.dataset.qa.split('_')[2]); else acender(b);
 });
 localStorage.setItem('localConfig_v2', JSON.stringify({
   teams: { T_NORTE: { token: 'xoxc-fake-token', user_id: 'U0ME001', name: 'Estúdio Norte',

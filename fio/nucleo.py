@@ -225,6 +225,8 @@ class Nucleo:
         if self.tela:
             self.tela.pediu(msg)
         if a == "pronto":
+            if sistema.WINDOWS and self.bridge and not self._pronto and os.environ.get("FIO_SEM_PONTE") != "1":
+                _bg(self._slack_sozinho)
             self._pronto = True
             self._push(com_tema=True)
             js = os.environ.get("FIO_TESTE_JS")  # só nos testes: abre uma tela específica para o print
@@ -523,11 +525,7 @@ class Nucleo:
         elif a == "checar":
             _bg(lambda: self._na_ui(self._resultado, {"acao": "checar", **self._checar()}))
         elif a == "reabrir_slack":
-            def reabrir():
-                self._reabrir_slack()
-                time.sleep(4)   # o Slack do Fio subindo: a tela troca o "aberto sem a conexão" pelo "Conectando"
-                self._na_ui(self._resultado, {"acao": "checar", **self._checar()})
-            _bg(reabrir)
+            _bg(self._reabrir_e_conferir)
         elif a == "trazer_login":
             _bg(self._trazer_login)
         elif a in ("entrar_claude", "instalar_claude"):
@@ -704,6 +702,46 @@ class Nucleo:
         out["nome"], out["time"] = me.get("nomeCompleto"), me.get("teamName")
         return out
 
+    def _slack_sozinho(self):
+        """No Windows, o Slack abre com o computador e pelo menu do jeito normal, sem a conexão (no Linux, o instalar.sh
+        troca o atalho dele). Então, ao abrir, o Fio abre o Slack; e o que aparecer sem a conexão, fecha e abre de novo.
+        Cada Slack uma vez só, nunca durante uma chamada, nem se o do Fio estiver sem a conta. Roda numa thread."""
+        if not (self.store.config()["boas_vindas"] and _tem_slack()):
+            return   # a introdução tem os botões dela
+        inicio, visto = True, False
+        while True:
+            pode = self.store.config()["slack_sozinho"]
+            if self._slack_no_ar():
+                visto = False
+            elif not sistema.slack_aberto():
+                visto = False
+                if inicio and pode and sistema.slack_do_fio_com_conta():
+                    self._abrir_slack_()
+            elif not visto:
+                visto = True
+                if pode and self._slack_sem_porta(False, True) and sistema.slack_do_fio_com_conta():
+                    chamada = sistema.slack_em_chamada()
+                    self._na_ui(self._resultado, {"acao": "slack_sozinho", "chamada": chamada})
+                    if not chamada:
+                        self._reabrir_e_conferir()
+                        if not self._esperar_porta():
+                            return   # este Slack não aceita a conexão: fechar de novo só atrapalharia
+            inicio = False
+            time.sleep(20)
+
+    def _esperar_porta(self, segundos=40) -> bool:
+        fim = time.time() + segundos
+        while time.time() < fim:
+            if self._slack_no_ar():
+                return True
+            time.sleep(1)
+        return False
+
+    def _reabrir_e_conferir(self):
+        self._reabrir_slack()
+        time.sleep(4)   # o Slack do Fio subindo: a tela troca o "aberto sem a conexão" pelo "Conectando"
+        self._na_ui(self._resultado, {"acao": "checar", **self._checar()})
+
     def _reabrir_slack(self):
         """Clique em "Fechar e abrir pelo Fio": fecha o Slack aberto do jeito normal e abre pelo lançador."""
         if sistema.WINDOWS:
@@ -764,7 +802,7 @@ class Nucleo:
                 if sistema.abrir_slack_windows(PORTA_SLACK, link):
                     return
             elif os.path.exists(LANCADOR_SLACK):
-                subprocess.Popen([LANCADOR_SLACK, link], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                sistema.soltar([LANCADOR_SLACK, link])
                 return
         except Exception:
             pass
@@ -791,7 +829,7 @@ class Nucleo:
                 _bg(_ir)
                 return
             try:
-                subprocess.Popen([LANCADOR_SLACK, link], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                sistema.soltar([LANCADOR_SLACK, link])
                 return
             except Exception:
                 pass
@@ -853,7 +891,7 @@ class Nucleo:
         else:
             try:
                 if os.path.exists(LANCADOR_SLACK):
-                    subprocess.Popen([LANCADOR_SLACK], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    sistema.soltar([LANCADOR_SLACK])
             except Exception:
                 pass
         if sem_porta:

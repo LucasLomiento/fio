@@ -62,6 +62,10 @@ foto)
   ;;
 parar)
   [ -f "$F/pids" ] && while read -r p; do kill "$p" 2>/dev/null || true; done <"$F/pids"
+  # espera fecharem: o Chromium ainda grava na pasta enquanto sai, e quem apaga a pasta depois a deixaria pela metade
+  [ -f "$F/pids" ] && while read -r p; do
+    for _ in $(seq 1 50); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+  done <"$F/pids"
   rm -f "$F/pids"
   ;;
 *) sed -n 2,9p "$0"; exit 1 ;;

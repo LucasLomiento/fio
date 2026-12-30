@@ -176,6 +176,10 @@ window.__resultado = function(json){
     toast(r.acao==='instalar_claude'?T`Não consegui abrir o terminal. Siga o passo a passo.`:T`Não consegui abrir o terminal. Abra um e rode: claude auth login`);
     return;
   }
+  if(r.acao==='slack_sozinho'){
+    toast(r.chamada?T`O Slack está em uma chamada. Quando ela terminar, clique em “Fechar e reabrir o Slack”.`:T`Abrindo o Slack de novo, já conectado ao Fio…`);
+    return;
+  }
   if(r.acao==='abrir_slack'){
     // o Slack já estava aberto do jeito normal: o clique só trouxe esse Slack para a frente
     if(r.aberto_sem_porta) delete ESPERA.slack, toast(T`O Slack já estava aberto sem a conexão do Fio`,
