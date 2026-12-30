@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 
@@ -248,6 +249,13 @@ def copiar_windows(texto: str) -> bool:
         u32.CloseClipboard()
 
 
+def soltar(cmd: list) -> None:
+    """Abre um programa e segue. Alguém precisa esperar o fim dele: sem isso sobra um processo morto com o nome dele na
+    lista do sistema, e um "slack" desses passava por um Slack aberto."""
+    p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    threading.Thread(target=p.wait, daemon=True).start()
+
+
 def abrir(alvo: str) -> None:
     """Abre um link ou arquivo no programa padrão do sistema."""
     # só links da web e arquivos que existem: o os.startfile executa o que receber, o xdg-open abre qualquer
@@ -262,7 +270,7 @@ def abrir(alvo: str) -> None:
             pass
         return
     try:
-        subprocess.Popen(["xdg-open", alvo], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        soltar(["xdg-open", alvo])
     except FileNotFoundError:
         try:
             from gi.repository import Gio
@@ -457,10 +465,15 @@ def _sessao_windows() -> int | None:
 
 def processos_slack() -> list[tuple[int, str]]:
     """[(pid, linha de comando)] de todo slack.exe aberto nesta sessão (o de outra conta não conta)."""
+    return [(pid, cmd) for pid, _, cmd in _processos_slack()]
+
+
+def _processos_slack() -> list[tuple[int, int, str]]:
+    """O mesmo, com quem abriu cada um: [(pid, pid de quem abriu, linha de comando)]."""
     sessao = _sessao_windows()
     filtro = "Name='slack.exe'" + (f" AND SessionId={sessao}" if sessao is not None else "")
     ps = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter \"" + filtro + "\""
-          " | ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+          " | ForEach-Object { \"$($_.ProcessId)`t$($_.ParentProcessId)`t$($_.CommandLine)\" }")
     try:
         out = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
                              encoding="utf-8", errors="replace", timeout=20, **SEM_JANELA).stdout
@@ -468,19 +481,28 @@ def processos_slack() -> list[tuple[int, str]]:
         return []
     r = []
     for linha in out.splitlines():
-        pid, _, cmd = linha.partition("\t")
+        pid, pai, cmd = (linha.split("\t", 2) + ["", ""])[:3]
         if pid.strip().isdigit():
-            r.append((int(pid), cmd))
+            r.append((int(pid), int(pai) if pai.strip().isdigit() else 0, cmd))
     return r
+
+
+def _linha_de_comando(pid: str) -> str:
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return f.read().replace(b"\0", b" ").decode(errors="replace").strip()
+    except OSError:
+        return ""
 
 
 def slack_aberto() -> bool:
     """Um Slack aberto por esta conta (o de outra pessoa logada no mesmo computador não conta)."""
     if not WINDOWS:
         try:
-            return subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "slack"], capture_output=True).returncode == 0
+            pids = subprocess.run(["pgrep", "-u", str(os.getuid()), "-x", "slack"], capture_output=True, text=True).stdout.split()
         except Exception:
             return False
+        return any(_linha_de_comando(p) for p in pids)   # a de um processo que já terminou é vazia
     sessao = _sessao_windows()
     filtros = ["/FI", "IMAGENAME eq slack.exe"] + (["/FI", f"SESSION eq {sessao}"] if sessao is not None else [])
     try:
@@ -567,6 +589,36 @@ def _tem_conta(perfil: str) -> bool:
         return False
 
 
+def slack_do_fio_com_conta() -> bool:
+    """O Slack aberto pelo Fio vem com a conta? (Sem o perfil dele ainda, vem: é uma cópia do normal.)"""
+    perfil = perfil_slack_windows()[1]
+    return not os.path.isdir(perfil) or _tem_conta(perfil)
+
+
+def slack_em_chamada() -> bool:
+    """O Slack está usando o microfone agora? O Windows anota por programa, e LastUsedTimeStop zerado é "em uso"."""
+    try:
+        import winreg as w
+    except ImportError:
+        return False
+    raiz = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+    for base in (raiz, raiz + r"\NonPackaged"):   # o da Microsoft Store e o do site
+        try:
+            with w.OpenKey(w.HKEY_CURRENT_USER, base) as k:
+                for nome in [w.EnumKey(k, i) for i in range(w.QueryInfoKey(k)[0])]:
+                    if not (nome.lower().endswith("#slack.exe") or "slackdesktop" in nome.lower()):
+                        continue
+                    try:
+                        with w.OpenKey(k, nome) as s:
+                            if w.QueryValueEx(s, "LastUsedTimeStart")[0] and not w.QueryValueEx(s, "LastUsedTimeStop")[0]:
+                                return True
+                    except OSError:
+                        continue   # nunca usou o microfone
+        except OSError:
+            continue
+    return False
+
+
 _conta_vista: dict[str, float] = {}
 
 
@@ -607,16 +659,29 @@ def trazer_login_windows() -> bool:
 
 def fechar_slack_normal_windows(perfil: str) -> None:
     """Fecha o Slack aberto do jeito normal (o do Fio fica, se o perfil dele vier). Com FIO_SLACK_BIN (o teste/rodar_windows.py), só um
-    aberto por esse programa: o Slack de verdade de quem testa não fecha."""
+    aberto por esse programa: o Slack de verdade de quem testa não fecha.
+
+    Nunca com o /T do taskkill: ele fecha tudo o que o Slack abriu, e o navegador de um link clicado no Slack é um deles."""
     so = (os.environ.get("FIO_SLACK_BIN") or "").lower()
-    for pid, cmd in processos_slack():
+    fechados = set()
+    for pid, _, cmd in _processos_slack():
         if "--type=" in cmd or (perfil and f"--user-data-dir={perfil}".lower() in cmd.lower()) or (so and so not in cmd.lower()):
             continue
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, **SEM_JANELA)
-    for _ in range(40):
+        _encerrar_windows(pid)
+        fechados.add(pid)
+    # as partes do Slack (slack.exe --type=…) saem sozinhas com ele; a que travou é fechada por aqui
+    for volta in range(40):
         if not slack_aberto():
             break
+        if volta in (8, 24):
+            for pid, pai, cmd in _processos_slack():
+                if pai in fechados and "--type=" in cmd:
+                    _encerrar_windows(pid)
         time.sleep(0.25)
+
+
+def _encerrar_windows(pid: int) -> None:
+    subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, **SEM_JANELA)
 
 
 def json_seguro(texto: str):

@@ -6,6 +6,7 @@ Sobe o Slack de mentira + Chromium sem tela (teste/fotos.sh, em portas próprias
 e o Claude é o de mentira: roda junto com o teste/ponta.py.
 
     python3 teste/tela.py            # ~40 s; sai com 0 se tudo passou
+    python3 teste/tela.py --abas     # só a tela como aba do Slack: o voltar, o avançar e o ícone aceso
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import datetime as dt
 import json
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -128,9 +130,85 @@ def rodar():
             time.sleep(0.05)
         return cond()
     trilho, aberta = "document.querySelector('.fio-trilho')", "document.documentElement.hasAttribute('data-fio-tela')"
+    def abas():
+        # ---- a tela é uma aba do próprio Slack: o voltar, o avançar e o ícone aceso são os dele ----
+        fechada, no = f"!{aberta}", lambda c: f"location.pathname.endsWith('{c}')"
+        seta = lambda d: b._call(f"document.querySelector('[data-qa=history_{d}_button]').click(); 1")
+        acesos = "[...document.querySelectorAll('.p-tab_rail__button--active')].map(x => x.dataset.qa || 'fio').join()"
+        na_aba = "((history.state || {}).activeTab === 'agents')"
+        b._call("""window.piscou = 0; (function olha() { if (!document.documentElement.hasAttribute('data-fio-tela') && !window.semOlhar
+        && document.querySelector('.p-view_contents--primary').dataset.aba === 'agents') window.piscou++; setTimeout(olha, 4); })();
+        irParaAba('home', null, 'C0NATIVA'); 1""")
+        espera(f"{fechada} && {no('C0NATIVA')} && {acesos} === 'tab_rail_home_button'")
+        pontos = b._call("navigation.entries().length")
+        b._call(trilho + ".click(); 1")
+        ok("o botão Fio leva o Slack para a aba dele, como um passo do histórico", espera(f"{aberta} && {na_aba} && navigation.entries().length === {pontos} + 1"))
+        ok("e só o ícone do Fio fica aceso", espera(f"{acesos} === 'fio'"), str(b._call(acesos)))
+        seta("back")
+        ok("a seta do Slack volta para a conversa, com o ícone dela aceso", espera(f"{fechada} && {no('C0NATIVA')} && {acesos} === 'tab_rail_home_button'"), str(b._call(acesos)))
+        seta("forward")
+        ok("e avança para o Fio", espera(f"{aberta} && {na_aba} && {acesos} === 'fio'"))
+        na_tela("(document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true})), 1)")
+        b._call("(d => d.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true})))(document); 1") if b._call(aberta + " && " + na_aba) else None
+        ok("Alt+seta volta também", espera(f"{fechada} && {no('C0NATIVA')}"))
+        b._call("history.forward(); 1")
+        ok("o avançar do próprio Slack traz a tela", espera(f"{aberta} && {na_aba}") and b._call("navigation.entries().length") == pontos + 1)
+        b._call("document.getElementById('fio-tela').contentDocument.dispatchEvent(new MouseEvent('mouseup', {button: 3, bubbles: true, cancelable: true})); 1")
+        ok("e o botão do lado do mouse, dentro da tela, volta", espera(f"{fechada} && {no('C0NATIVA')}"))
+        b._call(trilho + ".click(); 1")
+        espera(f"{aberta} && {na_aba}")
+        na_tela("(selecionar('lista:agora'), selecionar('lista:rotinas'), selecionar('pessoas'), 1)")
+        seta("back")
+        ok("dentro da tela, a seta passa antes pelos lugares dela", na_tela("UI.sel") == "lista:rotinas" and b._call(f"{aberta} && {na_aba}"), str(na_tela("UI.sel")))
+        b._call("irParaAba('home', null, 'C0ABERTA'); 1")
+        ok("a conversa aberta pelo Fio cobre a tela", espera(f"{fechada} && {no('C0ABERTA')}"))
+        seta("back")
+        ok("voltar dela cai no lugar em que a tela estava", espera(aberta) and ate(lambda: na_tela("UI.sel") == "lista:rotinas"), str(na_tela("UI.sel")))
+        b._call("document.querySelector('[data-qa=tab_rail_dms_button]').click(); 1")
+        ok("outro ícone da barra sai dela", espera(f"{fechada} && {acesos} === 'tab_rail_dms_button'"))
+        ok("e a página de baixo não aparece em nenhuma troca", b._call("window.piscou") == 0, str(b._call("window.piscou")))
+        b._call(trilho + ".click(); 1")
+        espera(f"{aberta} && {na_aba}")
+        b.cdp.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
+        b._call("(i => { document.querySelector('.p-client_workspace__layout').append(i); i.focus(); })(document.createElement('input')); 1")
+        ok("o foco que o Slack põe na página de baixo volta para a tela", b._call("document.activeElement.id") == "fio-tela")
+        n.tela.mensagem(json.dumps({"action": "abrir_conversa", "channel": "C0SALES"}))
+        time.sleep(.6)
+        ok("ela espera a conversa chegar, sem mostrar outra coisa", b._call(aberta))
+        b._call("document.querySelector('[data-qa=tab_rail_home_button]').click(); 1")
+        espera(fechada)
+        b._call("window.semOlhar = 1; irParaAba('agents'); 1")
+        time.sleep(.3)
+        ok("se o próprio Slack abre essa página, ela é dele", b._call(f"{fechada} && {na_aba}"))
+        b._call("irParaAba('home', null, 'C0FIM'); 1")
+        espera(no("C0FIM"))
+        b._call(trilho + ".click(); 1")
+        espera(f"{aberta} && {na_aba}")
+        guarda = b._placar
+        b._call("window.__FIO.placar(null); 1")
+        ok("sem o Fio, o Slack volta para onde estava", espera(f"{fechada} && {no('C0FIM')} && !{trilho}"))
+        seta("forward")
+        time.sleep(.4)
+        ok("e o avançar não para na página vazia", espera(f"{no('C0FIM')} && !{na_aba}"), str(b._call("location.pathname")))
+        b._mostrar_placar()
+        ok("o Fio de volta traz o botão", bool(guarda) and espera(f"!!{trilho}"))
+        b._call("window.funcao = window.irParaAba; document.querySelector('.p-tab_rail [role=tablist]').__reactFiber$falso.return.memoizedProps.tabs.forEach(t => t.onClick = () => {}); " + trilho + ".click(); 1")
+        ok("se um dia o Slack não abrir a aba, a tela abre do mesmo jeito", espera(aberta) and not b._call(na_aba))
+        time.sleep(2.7)
+        seta("back")
+        ok("e a seta ainda sai dela", espera(fechada))
+
+    if "--abas" in sys.argv:
+        espera("!!" + trilho)
+        b._call(trilho + ".click(); 1")
+        ok("a tela abre", bool(na_tela("!!document.querySelector('#main .home.inicio')")))
+        return abas()
     guardado = b._call("JSON.stringify(Object.keys(localStorage).sort())")
     ok("o botão Fio fica no fim da barra da esquerda", espera(f"{trilho} === document.querySelector('.p-tab_rail [role=tablist]').lastElementChild"
        f" && {trilho}.getBoundingClientRect().height > 40 && !document.getElementById('fio-tela')"))
+    b._call("(l => { for (const n of [...l.children].filter(x => !x.classList.contains('fio-trilho'))) { n.remove(); l.append(n); } })(document.querySelector('.p-tab_rail [role=tablist]')); 1")
+    ok("o Slack refaz os itens da barra, e o Fio continua embaixo de todos", b._call("(() => { const f = document.querySelector('.fio-trilho'), l = [...f.parentElement.children];"
+       "return l.length > 3 && l.every(x => x === f || x.getBoundingClientRect().top < f.getBoundingClientRect().top); })()"))
     # os arquivos de letra com os nomes de lá (o endereço não existe aqui: só importa que a tela use os mesmos)
     b._call("document.body.style.fontFamily = 'Slack-Lato, sans-serif'; for (const n of ['regular-e68', 'bold-227']) { const l = document.createElement('link');"
             " Object.assign(l, {rel: 'preload', as: 'font', href: `/files/lato-3-lato-${n}.woff2`}); document.head.append(l); } 1")
@@ -217,7 +295,7 @@ def rodar():
     ok("os atalhos do Slack continuam valendo", b._call("window.__teclas.join()") == "k", str(b._call("window.__teclas.join()")))
     na_tela("(document.querySelector('[data-sel=\"lista:agora\"]').click(), 1)")
     b._call("document.querySelector('[data-qa=tab_rail_dms_button]').click(); 1")
-    ok("outro ícone volta para o Slack", b._call(f"!{aberta} && getComputedStyle(document.getElementById('fio-tela')).visibility") == "hidden" and ate(lambda: not n.tela.aberta))
+    ok("outro ícone volta para o Slack", espera(f"!{aberta} && getComputedStyle(document.getElementById('fio-tela')).visibility === 'hidden'") and ate(lambda: not n.tela.aberta))
     b._call("document.querySelector('.fio-parte').click(); document.querySelector('.fio-abrir').click(); 1")
     ok("Abrir no Fio, na barra, abre a tela onde ela estava", espera(aberta) and bool(na_tela("UI.sel === 'lista:agora'")))
 
@@ -242,10 +320,12 @@ def rodar():
     ok("Excluir também", bool(na_tela("!document.querySelector('#editor-rotina').open && UI.sel === 'lista:rotinas'")) and not para_janela, str(para_janela)[:200])
 
     # ---- pedir ao Claude e voltar para o Slack antes da resposta ----
+    os.environ["FAKE_CLAUDE_ESPERA"] = "4"   # a resposta só chega com a tela já fechada, mesmo com o computador ocupado
     na_tela("(document.querySelector('#faixa .perguntar-claude').click(), enviarConsulta('Crie uma rotina em #sales-system'), 1)")
     ate(lambda: len(n.tela._pedidas) > 0)
     b._call("document.querySelector('[data-qa=tab_rail_dms_button]').click(); 1")
-    ok("o botão Fio avisa que o Claude respondeu", espera(f"{trilho}.hasAttribute('data-pronta') && !{aberta}"))
+    ok("o botão Fio avisa que o Claude respondeu", espera(f"{trilho}.hasAttribute('data-pronta') && document.querySelector('.fio-casa').hasAttribute('data-pronta') && !{aberta}"))
+    os.environ.pop("FAKE_CLAUDE_ESPERA")
     b._call(trilho + ".click(); 1")
     ok("a resposta está na tela, e o aviso sai", bool(na_tela("CONSULTA.itens.at(-1).texto === 'Preparei a rotina.' && document.querySelector('#consulta').open && !!document.querySelector('#consulta .acao')"))
        and espera(f"!{trilho}.hasAttribute('data-pronta')"))
@@ -271,6 +351,13 @@ def rodar():
         b._call("window.dispatchEvent(new Event('resize')); 1")   # sem tela, o Chromium não avisa sozinho
     altura(420)
     ok("numa janela baixa, o botão não cobre os do pé da barra", espera(f"!{trilho}.offsetHeight") and espera("document.getElementById('fio-tela').getBoundingClientRect().height < 400"))
+    b._call("document.querySelector('[data-qa=tab_rail_dms_button]').click(); 1")
+    espera("!" + aberta)
+    b._call("document.querySelector('.fio-parte').click(); 1")
+    espera("!!document.getElementById('fio-lista')")
+    b._call("document.querySelector('.fio-casa').click(); 1")
+    ok("nela, o desenho do Fio no topo abre a tela, e a lista aberta sai", espera(f"{aberta} && !document.getElementById('fio-lista') && document.querySelector('.fio-casa').getAttribute('aria-pressed') === 'true'")
+       and bool(na_tela(f"UI.sel === 'rotina:{rotina}'")))
     altura(900)
     ok("e volta com ela", espera(f"{trilho}.offsetHeight > 40"))
     na_tela("(document.querySelector('[data-sel=\"lista:agora\"]').click(), 1)")
@@ -289,7 +376,8 @@ def rodar():
     n.tela.atualizar()
     ok("outro idioma monta a página de novo", bool(na_tela("!window.marca && document.querySelector('#faixa [aria-current]')?.textContent === 'My day'")))
     store.set_config({"idioma": "pt"})
-    # o voltar e o avançar do Slack passam pela tela do Fio, sem gravar nada no histórico dele
+    # ---- sem a aba do Slack, o voltar e o avançar passam pela tela do Fio, sem gravar nada no histórico dele ----
+    b._call("window.semAbas(); 1")
     fechada, no = f"!{aberta}", lambda c: f"location.pathname.endsWith('{c}')"
     # o Slack troca de conversa sem recarregar: o endereço muda e a página é redesenhada
     b._call("window.vai = c => { history.pushState({}, '', '/client/T1/' + c); document.body.append(document.createElement('i')); };"
@@ -401,4 +489,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    codigo = main()
+    if not codigo:   # com falha, os dados e os prints ficam para olhar
+        shutil.rmtree(DIR, ignore_errors=True)
+    sys.exit(codigo)

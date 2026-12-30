@@ -152,9 +152,10 @@ pendências, as rotinas, as pessoas e as mensagens também têm o menu delas.
 
 ### Dentro do Slack
 
-Na barra do topo do Slack, o Fio mostra o que espera você, um botão por assunto: para responder (azul), atrasadas
+Na barra do topo do Slack, o Fio mostra o que espera você, um botão por assunto: para responder (laranja), atrasadas
 (vermelho), hoje (amarelo) e rotinas (roxo). Clique em um deles para abrir a lista dele. Numa janela estreita
 ficam só o desenho e o número. Um item abre a conversa ali mesmo; tarefas pessoais e rotinas abrem na tela do Fio, logo abaixo.
+O desenho do Fio, ao lado deles, abre sempre a tela do Fio, também numa janela baixa, em que o botão da esquerda não cabe.
 
 O ✓ de cada linha resolve o item sem abrir o Fio. Numa mensagem, quer dizer "não preciso responder": ela sai da lista e,
 se também for uma tarefa, a tarefa continua. Numa tarefa, marca como feita. **Desfazer** aparece embaixo por alguns
@@ -165,8 +166,10 @@ O botão **Fio**, na barra da esquerda do Slack, abre o Fio no lugar das convers
 cartões por urgência, com uma cor para cada tipo e a foto de quem pediu. Uma conversa
 abre no próprio Slack, e a tela sai da frente. Para voltar, clique em qualquer outro ícone da barra. As setas
 de voltar e avançar do Slack passam por cada aba, rotina e pessoa que você abriu no Fio e, quando elas acabam, pela
-conversa de antes. Se você sair
-enquanto o Claude trabalha num pedido, um ponto no botão Fio avisa que a resposta chegou.
+conversa de antes. Para o Slack, o Fio é um lugar como os outros: o botão entra numa aba dele que não aparece na barra (a do
+Agentforce), e a tela cobre essa aba. Por isso o histórico, os atalhos e o ícone aceso são os do próprio Slack. Se uma
+versão nova do Slack não tiver mais essa aba, o Fio abre por cima das conversas, sem entrar no histórico dele. Se você sair
+enquanto o Claude trabalha num pedido, um ponto no botão Fio (e no desenho dele, no topo) avisa que a resposta chegou.
 
 A caixa de mensagem das conversas é a do Slack: um rascunho vai copiado, e é só colar. As conversas que o Claude
 acompanha, com o resumo de cada uma, ficam na janela do Fio (**Ajustes → Geral → Abrir a janela**).
@@ -371,7 +374,7 @@ Por essa porta o Fio:
    threads dele, porque no Slack quase tudo acontece em thread;
 2. aceita o **link** de uma mensagem (⋯ → Copiar link) colado na busca de
    *Acompanhar*;
-3. a cada ~20 s, olha as novidades das conversas acompanhadas **pela sua própria
+3. sem o Slack aberto, olha a cada 2 s se ele abriu; com ele, a cada ~20 s, olha as novidades das conversas acompanhadas **pela sua própria
    sessão autenticada** e, no ritmo descrito acima, manda o texto para o Claude;
 4. mostra na barra do topo do Slack o que espera você, separado por assunto.
 
@@ -402,9 +405,9 @@ em `%LOCALAPPDATA%\Fio`; o Slack aberto pelo Fio usa o perfil `%APPDATA%\Slack-f
 No Windows, o Fio não fica na bandeja: a janela abre junto com ele, e fechar a janela encerra o Fio e os avisos de tarefas.
 
 O Slack aberto pelo menu Iniciar, pela barra de tarefas ou sozinho ao entrar no Windows (uma opção do próprio
-Slack) vem sem a porta, e o Fio mostra o Slack desconectado. Clique em *Fechar e reabrir o Slack* no Fio. Para não
-repetir isso todo dia, desligue nas preferências do Slack a opção de abrir ao entrar no Windows e abra o Slack
-pelo Fio (*Abrir o Slack pelo Fio*). Um link `slack://` aberto no navegador abre outro Slack, com o perfil
+Slack) vem sem a porta. Ao abrir, o Fio resolve sozinho: abre o Slack ou, se ele já estiver aberto sem a porta, fecha e
+abre de novo. Não faz isso durante uma chamada; aí, clique em *Fechar e reabrir o Slack* quando ela terminar. Para o
+Fio não mexer no Slack, desligue *Abrir o Slack já conectado* em *Ajustes → Conexões*. Um link `slack://` aberto no navegador abre outro Slack, com o perfil
 normal, ao lado do Slack do Fio.
 
 Para desinstalar, use **Configurações → Aplicativos** do Windows. Ficam `%LOCALAPPDATA%\Fio` (os seus dados) e
@@ -425,8 +428,8 @@ rever a introdução, abra os Ajustes na janela do Fio.
 **Linux**: do pacote (`fio-<versão>-linux.tar.gz`, na página de versões do GitHub):
 
 ```bash
-tar -xzf fio-0.6.3-linux.tar.gz
-cd fio-0.6.3-linux
+tar -xzf fio-0.6.4-linux.tar.gz
+cd fio-0.6.4-linux
 ./instalar.sh
 ```
 
@@ -560,6 +563,7 @@ python3 teste/atualizacao.py  # GitHub simulado, aceite, integridade dos pacotes
 python3 teste/bandeja.py   # fechar, reabrir, começar sem a janela e sair, nos dois motores, com Xvfb, python-xlib e dbus-run-session
 python3 teste/unidade.py   # o caderno: numerar, aplicar o que o Claude devolve, migrar o estado antigo
 python3 teste/tela.py      # a tela dentro do Slack: abrir, sair da frente, o que se faz nela, recarregar e fechar
+python3 teste/tela.py --abas  # a tela como uma aba do Slack: voltar, avançar, o ícone aceso e a reserva sem ela
 python3 teste/ponta.py     # ponta a ponta (~4 min): ritmo, caderno, limite do plano, modo líder, busca, agendar, lembrete, chat
 ```
 

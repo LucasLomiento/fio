@@ -1828,8 +1828,30 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
                         self.on_change()
                     except Exception:
                         pass
-            self._acordar.wait(self._cadencia)
-            self._acordar.clear()
+            self._esperar()
+
+    PROCURA = 2.0   # sem o Slack, de quanto em quanto tempo o Fio olha se ele abriu
+
+    def _esperar(self):
+        """Até o próximo ciclo. O Slack que abre (ou fecha e volta) não espera por ele: o Fio aparece logo."""
+        fim = time.monotonic() + self._cadencia
+        while not self._stop.is_set():
+            falta = fim - time.monotonic()
+            if falta <= 0 or self._acordar.wait(min(self.PROCURA, falta)) or self._slack_voltou():
+                break
+        self._acordar.clear()
+
+    def _slack_voltou(self) -> bool:
+        """O Slack que faltava já dá para ler? Só olha a porta neste computador e a sessão na página; nada vai ao Slack."""
+        try:
+            if not self.cdp or not self.cdp._alive:
+                return bool(CDP.pick_slack(PORT))
+            if self.store.data.get("slack_ok"):
+                return False
+            me = self.cdp.evaluate("window.__FIO ? window.__FIO.me() : null", await_promise=False, timeout=2) or {}
+            return bool(me.get("userId") and me.get("hasToken") and not me.get("erroLogin"))
+        except Exception:
+            return False   # ainda fechado, ou abrindo
 
     def parar(self):
         self._stop.set()

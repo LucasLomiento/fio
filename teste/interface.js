@@ -1557,6 +1557,8 @@
     // o Claude: instalar com um clique ou à mão
     D.sistema='windows'; UI.comoClaude=false; selecionar('ajustes'); CHK={slack:false,claude:false}; abrirSecaoAjustes('conexoes');
     ok($('#main [data-act="instalar-claude"]') && $('#main [data-url="https://slack.com/downloads/windows"]') && !$('.comando'),'oferece baixar o Slack e instalar o Claude');
+    ok($('#main').textContent.includes('Abrir o Slack já conectado') && !ajustesConexoes(cfg()).includes('undefined'),'no Windows, a opção de abrir o Slack junto');
+    D.sistema='linux'; ok(!ajustesConexoes(cfg()).includes('já conectado'),'no Linux não precisa: o atalho do Slack já abre conectado'); D.sistema='windows';
     clicar('#main [data-act="como-claude"]');
     ok($('.comando code')?.textContent==='irm https://claude.ai/install.ps1 | iex' && $('#main .como-claude').textContent.includes('PowerShell'),'o passo a passo do Windows');
     clicar('#main [data-act="copiar-comando"]');

@@ -482,7 +482,8 @@ function ajustesEscrita(){
 function ajustesConexoes(c){
   return `<section class="grupo" id="aj-conexoes">
     <div class="cab-conexoes"><h2>${T`Neste computador`}</h2><button class="btn sm ghost" data-act="checar">${ICON.refresh} ${T`Conferir de novo`}</button></div>
-    <div aria-live="polite">${conexoesHTML()}</div></section>
+    <div aria-live="polite">${conexoesHTML()}</div>
+    ${D.sistema==='windows'?opt('slack_sozinho',T`Abrir o Slack já conectado`,T`Ao abrir o Fio, o Slack abre junto. Se ele já estiver aberto sem a conexão, o Fio fecha e abre de novo, menos durante uma chamada.`,c.slack_sozinho!==false):''}</section>
     <section class="grupo"><h2>${T`Conversas acompanhadas`}</h2>
       ${opt('claude_auto',T`Leitura automática`,T`O Claude Haiku lê as novas mensagens e atualiza o resumo e as tarefas das conversas escolhidas. Se desativar, use “Ler agora”.`,c.claude_auto!==false)}
       ${opt('notas',T`Suas notas viram tarefas`,T`O Claude Sonnet lê o que você escreve para si no Slack e anota as tarefas, um minuto depois que você para de escrever. Se desativar, as tarefas que vieram das notas saem da lista.`,c.notas!==false)}

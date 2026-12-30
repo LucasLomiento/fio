@@ -71,6 +71,7 @@ CONFIG_PADRAO = {
     "avisar_adiado": True,   # item adiado voltou
     "avisar_rotina": True,   # chegou a hora de uma rotina sua
     "avisar_cobrar": True,   # você pediu "me lembre se ninguém responder" e ninguém respondeu
+    "slack_sozinho": True,    # Windows: ao abrir o Fio, o Slack abre junto, já conectado (nucleo._slack_sozinho)
     "mostrar_no_slack": True, # quantas mensagens esperam você e o que é para hoje, na barra do topo do Slack
     "notas": True,           # a sua conversa com você mesmo no Slack vira tarefas (o Claude lê sozinho se claude_auto)
     "claude_auto": True,     # o Haiku lê sozinho as novidades das conversas acompanhadas

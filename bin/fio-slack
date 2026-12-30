@@ -50,16 +50,33 @@ PERFIL="${FIO_SLACK_PERFIL:-$PERFIL_PADRAO}"
 
 slack_normal() { exec "${SLACK[@]}" "$@"; }
 
+# Há um Slack aberto entre os processos que o pgrep acha? Não contam as partes dele (--type=…), que sobram um
+# instante depois de fechar, nem um que já terminou e ninguém recolheu (a linha de comando fica vazia).
+aberto() {
+  local p linha
+  for p in $(pgrep -u "$(id -u)" "$@" 2>/dev/null); do
+    linha="$({ tr '\0' ' ' <"/proc/$p/cmdline"; } 2>/dev/null)"
+    case "$linha" in ""|*--type=*) ;; *) return 0 ;; esac
+  done
+  return 1
+}
+no_ar() { curl -s -m 2 "http://127.0.0.1:${PORT}/json/version" >/dev/null 2>&1; }
+
 # Se o Slack do Fio já está aberto (ou subindo), só repassa para ele: traz
 # para frente / abre o link. Mesmo perfil = o Slack entrega para a janela aberta.
-if pgrep -f -- "--user-data-dir=${PERFIL}" >/dev/null 2>&1 ||
-   curl -s -m 2 "http://127.0.0.1:${PORT}/json/version" >/dev/null 2>&1; then
+# Aberto e sem a porta, ele está subindo ou terminando de fechar: espera para saber.
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  no_ar && break
+  aberto -f -- "--user-data-dir=${PERFIL}" || break
+  sleep 0.25
+done
+if no_ar || aberto -f -- "--user-data-dir=${PERFIL}"; then
   exec "${SLACK[@]}" --user-data-dir="${PERFIL}" "$@"
 fi
 
 # Se há um Slack rodando sem a porta, avisa (não derruba o Slack dele sozinho).
 # Só o desta conta: o Slack de outra pessoa logada no mesmo computador não conta.
-if pgrep -u "$(id -u)" -x slack >/dev/null 2>&1; then
+if aberto -x slack; then
   # sem aviso na área de trabalho: a janela do Fio mostra "Slack desconectado" com o botão para resolver
   echo "$(date '+%F %T') Slack já aberto sem a porta do Fio; abrindo o normal" >>"$LOG"
   slack_normal "$@"
@@ -80,6 +97,11 @@ if [ ! -d "${PERFIL}" ]; then
   else
     mkdir -p "${PERFIL}"
   fi
+fi
+
+# o Slack escreve muito no registro: do que passou de 5 MB, fica só o fim
+if [ "$(stat -c %s "$LOG" 2>/dev/null || echo 0)" -gt 5000000 ]; then
+  tail -c 500000 "$LOG" >"$LOG.tmp" && mv "$LOG.tmp" "$LOG"
 fi
 
 if [ -d "${PERFIL}" ]; then

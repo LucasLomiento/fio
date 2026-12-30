@@ -628,4 +628,7 @@ def rodar() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    codigo = main()
+    if not codigo:   # com falha, os dados e os prints ficam para olhar
+        shutil.rmtree(DIR, ignore_errors=True)
+    sys.exit(codigo)
