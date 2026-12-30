@@ -5525,6 +5525,16 @@ def idioma_vale_para_o_claude_a_bandeja_e_o_slack():
         idioma.usar("pt")
 
 
+@teste
+def dentro_do_slack_as_horas_da_pessoa_usam_a_letra_dele():
+    ui = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ui")
+    pessoas, dentro = (open(os.path.join(ui, x), encoding="utf-8").read() for x in ("pessoas.css", "dentro.css"))
+    maquina = [s.strip() for r in re.findall(r"([^{}]+)\{[^{}]*font:[^;}]*var\(--mono\)", pessoas) for s in re.sub(r"/\*.*?\*/", "", r, flags=re.S).split(",")]
+    regra = re.search(r"\.dentro :is\(([^)]+)\)\{font-family:inherit\}", dentro)
+    certo(maquina and regra, "a regra existe")
+    igual([s for s in maquina if s not in regra[1].split(",")], [])
+
+
 def main() -> int:
     falhas = 0
     for f in TESTES:

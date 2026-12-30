@@ -314,3 +314,5 @@ button.vez-cartao:hover,.modelo-cartao summary:hover{background:color-mix(in srg
   .dentro{--recuo-cartao:12px}
 }
 .dentro .cab-conexoes{margin-bottom:8px}
+/* as horas, na letra do Slack */
+.dentro :is(.et .w,.evento-pessoa time,.referencia-contato .quando,.referencia-contato time,.rsm-i .d){font-family:inherit}

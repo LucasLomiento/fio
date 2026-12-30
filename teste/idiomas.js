@@ -57,6 +57,9 @@
     selecionar(null); abrirEditorTarefa(); await esperar(80); ver('nova tarefa'); $$('dialog[open]').forEach(d=>d.close());
     for(const r of [null,dados.rotinas.a1,dados.rotinas.b2]){ abrirEditorRotina(r); await esperar(80); ver('editor de rotina'); $$('dialog[open]').forEach(d=>d.close()); }
     abrirConsulta(); await esperar(80); ver('perguntar ao Claude'); $$('dialog[open]').forEach(d=>d.close());
+    const pediu=quem=>{ const d=document.createElement('div'); d.innerHTML=esperaLinha({quem,tarefa:'Zulu',desde:agoraS-600,oks:['z']},'Ana Prado',{nome:'Ana Prado'}); return d.textContent.replace(/\s+/g,' '); };
+    for(const [quem,frase] of Object.entries(IDIOMA==='en'?{'Lara Souza':'Ana asked you: zulu','Rui Campos':'Ana asked Rui: zulu'}:{'Lara Souza':'Ana te pidió: zulu','Rui Campos':'Ana pidió a Rui: zulu'}))
+      if(!pediu(quem).includes(frase)) throw Error('quem pediu a quem: '+pediu(quem));
     for(let p=0;p<5;p++){ if(!p) abrirBoasVindas(); irBV(p); await esperar(50); ver('boas-vindas '+p); }
     fecharBoasVindas();
     render({slack_ok:false,config:{boas_vindas:true,idioma:IDIOMA},agenda:{estado:'ausente'},pessoais:{}}); await esperar(80); ver('sem o Slack');

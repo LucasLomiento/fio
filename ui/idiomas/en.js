@@ -1688,6 +1688,7 @@
 "{0} · sem resposta {1}": "{0} · no reply {1}",
 "{0} · Ver na lista": "{0} · See in the list",
 "{0} às {1}": "{0} at {1}",
+"{0} pediu a você": "{0} asked you",
 "{0}Última mensagem {1}": "{0}Last message {1}",
 "{0}… Você pode continuar enquanto o guia fica pronto.": "{0}… You can continue while the guide gets ready.",
 "Abra o menu Iniciar, digite PowerShell e aperte Enter.": "Open the Start menu, type PowerShell and press Enter.",
