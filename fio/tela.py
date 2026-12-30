@@ -24,7 +24,7 @@ PASTA_UI = os.path.join(sistema.AQUI, "ui")
 MUNDO, CANAL, QUADRO = "fio", "__fioTela", "fio-tela"
 # o que só vale vindo da janela: ela é a dona da conta da barra do Slack e do que o Fio lê sozinho
 SO_DA_JANELA = {"pronto", "placar", "chat_vivo"}
-# pedidos cuja resposta chega depois, sem número: ela é de quem pediu por último
+# pedidos com número cuja resposta volta sem ele: é de quem pediu por último, como a dos pedidos sem número
 DEMORA = {"lembrar", "abrir_dm", "checar", "desagendar", "rotina_escrever"}
 # o que chega sem ser resposta de um pedido: vale para a janela e para a tela
 PARA_AS_DUAS = {"__escrita", "__consulta", "__resumo", "__atualizacao"}
@@ -76,7 +76,7 @@ class Tela:
         self._marcada = False
         self.aberta = False
         self._respondendo = False   # atendendo um pedido dela: a resposta é só dela
-        self._pedidas: set = set()  # os pedidos dela que ainda não voltaram: o número, ou a ação (DEMORA)
+        self._pedidas: set = set()  # os pedidos dela que ainda não voltaram: o número ou, sem ele, a ação
 
     # ---- na thread da janela ----------------------------------------------------------------
     def pedido(self, p: dict):
@@ -117,7 +117,7 @@ class Tela:
     def pediu(self, msg: dict):
         """Todo pedido passa por aqui, da janela ou da tela, para a resposta voltar a quem pediu."""
         a = msg.get("action")
-        chaves = {x for x in (msg.get("pedido"), a in DEMORA and a, a == "consultar" and msg.get("id")) if x}
+        chaves = {x for x in (msg.get("pedido") or a, a in DEMORA and a, a == "consultar" and msg.get("id")) if x}
         if self._respondendo:
             self._pedidas |= chaves
         else:

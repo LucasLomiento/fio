@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 
-from . import atualizacao, calendario, claude, idioma, projetos, releases, sistema
+from . import atualizacao, claude, idioma, projetos, releases, sistema
 from . import tema as tema_mod
 from .bridge import Bridge
 from .cdp import CDP
@@ -266,13 +266,19 @@ class Nucleo:
             if ch:
                 self._pedir_seguir(ch, msg.get("ts"), msg.get("thread_ts"), msg.get("name"), bool(msg.get("silencioso")))
         elif a == "parar":
+            if (self.store.get(msg.get("channel", "")) or {}).get("notas"):
+                self.store.set_config({"notas": False})   # senão o próximo ciclo voltaria a ler as suas notas
             self.store.parar(msg.get("channel", ""))
             self._push()
+        elif a == "projeto_da_nota":
+            if self.store.projeto_da_nota(msg.get("chave", ""), msg.get("id"), msg.get("projeto"), msg.get("duvida")):
+                self._push()
         elif a == "placar":
             if self.bridge:
                 self.bridge.definir_placar(msg.get("dados"))
         elif a == "voltar_a_acompanhar":
-            self.store.voltar_a_acompanhar(msg.get("chave", ""))
+            if self.store.voltar_a_acompanhar(msg.get("chave", "")) and (self.store.get(msg.get("chave", "")) or {}).get("notas"):
+                self.store.set_config({"notas": True})
             self._push()
         elif a in ("tarefa_salvar", "tarefa_excluir", "priorizar"):
             try:
@@ -393,6 +399,8 @@ class Nucleo:
                     self.bridge.idioma_mudou()
                 if self.bandeja is not None and self.bandeja.ativa:
                     self.bandeja.traduzir()
+            if "notas" in mud and self.bridge:
+                self.bridge.acordar()
             if mud.get("modo_lider") and self.bridge:
                 self.bridge.pedir_equipe()
             if "aparencia" in mud:
@@ -426,6 +434,11 @@ class Nucleo:
                         r = {"ok": False, "error": str(e)[:160]}
                     self._na_ui(self._resultado, {"acao": a, "pedido": m.get("pedido"), **r})
                 _bg(_canal)
+        elif a == "agenda_dia":
+            def _dia(m=msg):
+                r = self.bridge.agenda_dia(str(m.get("dia") or "")) if self.bridge else {"ok": False}
+                self._na_ui(self._resultado, {"acao": a, "dia": m.get("dia"), **r})
+            _bg(_dia)
         elif a == "consulta_parar":
             if self.bridge:
                 self.bridge.parar_consulta(msg.get("id"))
@@ -500,6 +513,9 @@ class Nucleo:
         elif a == "resumo_pessoa":
             if self.bridge and msg.get("id"):
                 _bg(self.bridge.resumo_pessoa, msg["id"])
+        elif a == "entender_pessoa":
+            if self.bridge and msg.get("id"):
+                _bg(self.bridge.entender_pessoa, msg["id"], bool(msg.get("clique")))
         elif a == "favorito":
             if msg.get("id"):
                 self.store.favoritar(msg["id"], bool(msg.get("sim")))
@@ -652,8 +668,10 @@ class Nucleo:
         out = {"claude": False, "claude_logado": False, "claude_plano": None,
                "slack": _tem_slack(),
                "slack_aberto": False, "slack_porta": False, "slack_logado": False,
-               "nome": None, "time": None, "calendario": calendario.disponivel()}
+               "nome": None, "time": None}
         ponte = getattr(self, "bridge", None)
+        if ponte and (self.store.data.get("agenda") or {}).get("estado") == "ausente":
+            ponte._proxima_agenda = 0   # acabou de ligar o app do Google Calendar? O próximo ciclo já vê
         if sistema.tem_claude():
             out["claude"] = True
             try:

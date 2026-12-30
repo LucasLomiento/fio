@@ -94,6 +94,7 @@ button.cab-quadro:hover{background:var(--hover)}
 .info-fila .quando{display:flex;align-items:center;gap:7px;font-weight:550;font-size:13px;text-align:left}
 .det-fila .acoes-fila{margin:18px 0 0;gap:7px}
 .interno .acoes-fila{margin-top:2px}
+.de-qual{display:flex;flex-wrap:wrap;align-items:center;gap:6px} .det-fila>.de-qual{margin-top:12px}
 .det-fila .btn{max-width:100%;white-space:normal}
 .det-fila .opcoes-fila{margin:7px 0 0 -7px;gap:3px}
 .det-fila .opcoes-fila:empty{display:none}

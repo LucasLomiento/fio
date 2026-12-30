@@ -9,8 +9,7 @@ UI = RAIZ / "ui"
 sys.path.insert(0, str(RAIZ))
 if (os.environ.get("FIO_APP_ID") != "io.writechoice.fio.previa" or
         os.environ.get("FIO_SLACK_PORT") != "9281" or
-        os.environ.get("FIO_CLAUDE") != str(RAIZ / "teste/claude-falso/claude") or
-        os.environ.get("FIO_AGENDA_FALSA") != "1"):
+        os.environ.get("FIO_CLAUDE") != str(RAIZ / "teste/claude-falso/claude")):
     sys.exit("Use teste/rodar.sh --previa")
 
 from fio.app import FioApp, GLib

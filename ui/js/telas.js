@@ -78,7 +78,10 @@ function tituloItem(it){
 function acaoItem(key, acao, el){
   const it=ITENS[key]; if(!it) return;
   const i=it.item;
-  if(acao==='foco'){ send({action:'priorizar',key:i.ok||key,prioridade:!noFoco(i)}); return; }
+  if(acao==='foco'){
+    const foco=prioridade=>send({action:'priorizar',key:i.ok||key,prioridade}), antes=!!noFoco(i);
+    foco(!antes); guardarVolta(i.texto,()=>foco(antes)); return;
+  }
   if(acao==='anotar'){ tarefaDoPedido(i); return; }
   if(acao==='conferir'){
     menuCobrar({m:{ts:i.alvo.msg,text:i.o?.texto||i.texto},ch:i.alvo.channel,th:i.alvo.thread},el); return;
@@ -88,9 +91,16 @@ function acaoItem(key, acao, el){
   if(acao==='escolher'){ escolherItem(key); return; }
   if(acao==='concluir'){ concluirItem(key, it); return; }
   if(acao==='fazendo'){ marcarFazendo(i); return; }
+  if(acao==='projeto'){
+    const projeto=el.dataset.projeto;
+    send({action:'projeto_da_nota',chave:i.chave,id:i.id,projeto});
+    const {duvida}=i, trocar=x=>{ const t=D.seguidas?.[i.chave]?.analise?.tarefas?.find(t=>t.id===i.id); if(t) Object.assign(t,{duvida:null,projeto:null},x); render(D); };
+    trocar({projeto:projeto||null});
+    guardarVolta(i.texto,()=>{ send({action:'projeto_da_nota',chave:i.chave,id:i.id,duvida}); trocar({duvida}); }); return;
+  }
   if(acao==='respondido' && i.pedido){ resolver(i.pedido.ok, T`${i.pedido.de} em ${i.onde}`, T`Marcado como respondido`); return; }
   if(acao==='abrir'){ if(i.alvo&&i.alvo.channel) abrirChat(i.alvo.channel, {thread:i.alvo.thread, msg:i.alvo.msg}); return; }
-  if(acao==='resolver' && i.oks){ resolverVarios(i.oks, tituloItem(it), T`Marcado como entregue`); return; }
+  if(acao==='resolver' && i.oks){ resolverVarios(i.oks, tituloItem(it), i.aviso||T`Marcado como entregue`); return; }
   if(acao==='desfazer' && i.oks){ for(const k of i.oks) desfazer(k); return; }
   if(acao==='resolver'){ resolver(i.ok||i.key, tituloItem(it), ['entrega','pprom'].includes(it.tipo)?T`Marcado como entregue`:null); return; }
   if(acao==='adiar') menuAdiar(el,{...i,tituloAdiar:tituloItem(it)});
@@ -98,7 +108,7 @@ function acaoItem(key, acao, el){
 function resolver(key, titulo, msg, lembrete){
   send({action:'dispensar',key,titulo,lembrete}); D.feitos=D.feitos||{}; D.feitos[key]=agora();
   const d=D.dia||(D.dia={}); (d.resolvidas||(d.resolvidas=[])).push({key,titulo,t:agora(),lembrete});
-  toast(msg||T`Marcado como resolvido`, [{t:T`Desfazer`, fn:()=>{desfazer(key); if(lembrete) restaurarCobranca(lembrete);}}]); render(D);
+  toast(msg||T`Marcado como resolvido`, [{t:T`Desfazer`, nome:titulo, vale:()=>feito(key), fn:()=>{desfazer(key); if(lembrete) restaurarCobranca(lembrete);}},...verConcluidas()]); render(D);
 }
 // a mesma entrega pode ter mais de uma chave (a tarefa do caderno e a promessa que a pessoa escreveu)
 function resolverVarios(keys, titulo, msg){
@@ -107,7 +117,15 @@ function resolverVarios(keys, titulo, msg){
     send({action:'dispensar',key,titulo:n?undefined:titulo}); D.feitos[key]=agora();
     if(!n) (d.resolvidas||(d.resolvidas=[])).push({key,titulo,t:agora()});
   }
-  toast(msg||T`Marcado como resolvido`, [{t:T`Desfazer`, fn:()=>{ for(const key of keys) desfazer(key); }}]); render(D);
+  toast(msg||T`Marcado como resolvido`, [{t:T`Desfazer`, nome:titulo, vale:()=>keys.some(k=>feito(k)), fn:()=>{ for(const key of keys) desfazer(key); }},...verConcluidas()]); render(D);
+}
+// onde o item foi parar: as concluídas ficam no pé de Pendências, em Tudo
+function verConcluidas(){
+  if(naFila(UI.sel) && $('.concluida-fila')) return [];
+  return [{t:T`Ver concluídas`,fn:()=>{
+    selecionar('lista:agora',{buscaFila:'',verConcluidas:true});
+    $('.concluidas-fila')?.scrollIntoView({block:'start'});
+  }}];
 }
 function desfazer(key){
   send({action:'dispensar',key,desfazer:true}); if(D.feitos) delete D.feitos[key];
@@ -329,7 +347,7 @@ function assinaturaClaude(negrito){
 }
 function conexoesHTML(){
   const c=CHK;
-  if(!c) return linhaChk('', T`Conferindo conexões…`, T`Slack, Claude e agenda deste computador.`);
+  if(!c) return linhaChk('', T`Conferindo conexões…`, T`Slack, Claude e agenda.`);
   let h='';
   if(D.slack_ok) h+=linhaChk('ok','Slack',T`Conectado${c.nome?` ${T`como`} <b>${esc(c.nome)}</b>`:''}${c.time?` ${T`em`} <b>${esc(c.time)}</b>`:''}.`);
   else if(!c.slack) h+=linhaChk('err','Slack',T`Instale o aplicativo do Slack neste computador para conectar sua conta.`);
@@ -342,9 +360,9 @@ function conexoesHTML(){
   if(!c.claude) h+=linhaChk('warn','Claude',T`Instale o Claude Code para usar resumos e sugestões de escrita. O chat funciona sem ele.`);
   else if(!c.claude_logado) h+=linhaChk('warn','Claude',T`Entre na sua conta para usar o Claude Code.`,`<button class="btn sm primary" data-act="entrar-claude">${T`Entrar no Claude`}</button>`);
   else h+=linhaChk('ok','Claude',T`Conectado. ${assinaturaClaude(true)}.`);
-  const agenda=c.calendario?situacaoAgenda():'ausente';
-  if(agenda==='ok') h+=linhaChk('ok',T`Agenda`,T`Conectada. Veja as reuniões em Meu dia.`);
-  else if(agenda==='ausente') h+=linhaChk('warn',T`Agenda`,T`Opcional. Ative a cópia offline do calendário no Thunderbird para ver suas reuniões.`);
+  const agenda=situacaoAgenda();
+  if(agenda==='ok') h+=linhaChk('ok',T`Agenda`,T`Conectada pelo Google Calendar do Slack. Veja as reuniões em Meu dia.`);
+  else if(agenda==='ausente') h+=linhaChk('warn',T`Agenda`,T`Opcional. No Slack, abra o app Google Calendar e conecte sua conta para ver suas reuniões em Meu dia.`);
   else if(agenda==='consultando') h+=linhaChk('',T`Agenda`,avisoAgenda(agenda));
   else h+=linhaChk('warn',T`Agenda`,T`${avisoAgenda(agenda)} O Fio tenta de novo automaticamente.`);
   return h;
@@ -416,13 +434,15 @@ function ajustesConexoes(c){
     <div aria-live="polite">${conexoesHTML()}</div></section>
     <section class="grupo"><h2>${T`Conversas acompanhadas`}</h2>
       ${opt('claude_auto',T`Leitura automática`,T`O Claude Haiku lê as novas mensagens e atualiza o resumo e as tarefas das conversas escolhidas. Se desativar, use “Ler agora”.`,c.claude_auto!==false)}
+      ${opt('notas',T`Suas notas viram tarefas`,T`O Claude Sonnet lê o que você escreve para si no Slack e anota as tarefas, um minuto depois que você para de escrever. Se desativar, as tarefas que vieram das notas saem da lista.`,c.notas!==false)}
       <p class="nota-ajustes">${T`Na caixa de mensagem, use “Rascunhar” ou “Ajustar” para pedir uma sugestão ao Claude. Você revisa o texto antes de confirmar o envio.`}</p>
     </section>`;
 }
 const SECOES_AJUSTES={geral:T`Geral`,avisos:T`Avisos`,escrita:T`Escrita`,conexoes:T`Conexões`};
 function abrirSecaoAjustes(secao){
   if(UI.sel!=='ajustes' || !Object.hasOwn(SECOES_AJUSTES,secao)) return;
-  UI.ajSecao=secao;
+  marcarVolta('ajustes',null,secao);
+  UI.ajSecao=secao; renderTop();
   renderAjustes($('#main'),true);
   $('#main .home').scrollTop=0;
   $('#aj-sec-'+secao).focus({preventScroll:true});

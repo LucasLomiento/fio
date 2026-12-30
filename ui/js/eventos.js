@@ -144,6 +144,7 @@ window.__resultado = function(json){
   if(['adiar','dispensar','cobrar','descobrar'].includes(r.acao) && !r.ok){ toast(r.error); return; }
   if(['tarefa_salvar','tarefa_excluir','priorizar'].includes(r.acao)){ resultadoPlanejamento(r); return; }
   if(['agendar','desagendar','abrir_dm'].includes(r.acao)){ resultadoExtra(r); return; }
+  if(r.acao==='agenda_dia'){ resultadoAgenda(r); return; }
   if(r.acao==='enviar_chat'){ enviou(r); return; }
   if(r.acao?.startsWith('rotina_')){ resultadoRotina(r); return; }
   if(['reagir','editar_msg','apagar_msg'].includes(r.acao)){
@@ -219,7 +220,7 @@ const SELETOR='[data-bv],[data-bvesc],[data-ti],[data-mi],[data-emoji],[data-men
   '[data-ver],[data-baixar],[data-arqslack],[data-fecharlb],[data-edsalvar],[data-edcancelar],[data-fer],[data-claude],[data-enviar],[data-rmanx],'+
   '[data-av],[data-tar],[data-lembrar],[data-pend],[data-ask],[data-parar],[data-analisar],[data-resumir],[data-estilo],[data-cfg],[data-texto],[data-tema],[data-idioma],[data-exp],'+
   '[data-antigas],[data-recarregar],[data-thread],[data-url],[data-canal],[data-pi],#team,'+
-  '[data-agenda],[data-reler],[data-reabrir],[data-tirar],[data-dm],[data-resumo-pessoa],[data-pequipe],[data-seguir-frente],[data-x]';
+  '[data-reler],[data-reabrir],[data-tirar],[data-dm],[data-resumo-pessoa],[data-entender],[data-pequipe],[data-seguir-frente],[data-x]';
 function favoritar(ch){
   const sim=!(D.favoritos||[]).includes(ch);
   send({action:'favorito', id:ch, sim});
@@ -260,6 +261,7 @@ document.addEventListener('click', e=>{
       localStorage.setItem('fio.agendaLista',UI.agendaLista?'1':'0');
       renderMain(); renderRight();
     }
+    else if(a==='agenda-dia') verDiaAgenda(ds.dia);
     else if(a==='mais-cedo'){ UI.maisCedo=UI.maisCedo===diaLocal()?null:diaLocal(); renderMain(); }
     else if(a==='dia-completo'){ UI.diaCompleto=UI.diaCompleto===diaLocal()?null:diaLocal(); renderMain(); }
     else if(a==='ir-agenda') $('.agenda-dia')?.scrollIntoView({block:'start'});
@@ -398,9 +400,9 @@ document.addEventListener('click', e=>{
     toast(T`A tarefa voltou para a lista. O Claude não vai mais contar aquela mensagem.`); render(D); return;
   }
   // modo líder
-  if(ds.agenda){ UI.agenda=ds.agenda; renderRight(); return; }
   if(ds.dm){ abrirDM(ds.dm); return; }
   if(ds.resumoPessoa){ const uid=ds.resumoPessoa; send({action:'resumo_pessoa', id:uid}); D.ocupado=D.ocupado||{}; D.ocupado['p:'+uid]='resumindo'; renderMain(); return; }
+  if(ds.entender){ send({action:'entender_pessoa', id:ds.entender, clique:true}); (D.ocupado??={})['pe:'+ds.entender]='entendendo'; renderMain(); return; }
   if(ds.pequipe){ const i=infoPessoa(ds.pequipe); addEquipe({id:ds.pequipe, nome:i.nome, avatar:i.avatar}); return; }
   if(ds.tirar){
     const uid=ds.tirar;
@@ -479,6 +481,7 @@ document.addEventListener('input', e=>{
 document.addEventListener('click', e=>{ if(e.target.closest('.search .x')){ const q=$('#q'); q.value=''; UI.q=''; q.parentNode.classList.remove('tem'); renderSide(); } });
 document.addEventListener('keyup', e=>{ if(e.target.classList && e.target.classList.contains('resp') && /Arrow|Home|End/.test(e.key) && !$('#men').classList.contains('on')) sugerirMencao(e.target.dataset.onde); });
 document.addEventListener('change', e=>{
+  if(e.target.id==='dia-agenda'){ if(e.target.value) verDiaAgenda(e.target.value); return; }
   const t=e.target;
   if(t.matches('.para-amanha') && UI.sel==='dia') renderDia($('#main'));
   if(t.type==='file' && t.dataset.onde){ adicionarArquivos(t.dataset.onde, [...t.files]); t.value=''; }
@@ -486,6 +489,10 @@ document.addEventListener('change', e=>{
 document.addEventListener('keydown', e=>{
   const t=e.target;
   if(editorTarefa.open||editorRotina.open||dialogoRetorno.open||dialogoAtualizacao.open) return;
+  // num campo de texto, o Ctrl+Z é do próprio campo
+  if((e.ctrlKey||e.metaKey) && !e.shiftKey && !e.altKey && /^z$/i.test(e.key) && D && !t.closest?.('input:not([type=checkbox],[type=radio]),textarea,[contenteditable]')){
+    e.preventDefault(); desfazerUltima(); return;
+  }
   // a foto ampliada e o #menu ficam no fim da página: o Tab circula pelos botões deles em vez de sair da página
   // (na foto, também pelos do aviso por cima dela; no WebKitGTK o Shift+Tab chega como "Unidentified", só o code diz Tab)
   if((e.key==='Tab'||e.code==='Tab') && !e.ctrlKey && !e.altKey){

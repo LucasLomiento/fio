@@ -1,5 +1,19 @@
 "use strict";
-// Reuniões da equipe aparecem na agenda dela e nunca ocupam o seu dia.
+// Intervalos adjacentes não se sobrepõem. O horário de término já está livre.
+function conflitosDe(reunioes,prazos,agora_){
+  const sobrepostas=new Set(), durante=new Map();
+  for(const [j,r] of reunioes.entries()){
+    if(r.fim<=agora_) continue;
+    for(let k=j+1;k<reunioes.length && reunioes[k].ini<r.fim;k++){
+      if(reunioes[k].fim>agora_){ sobrepostas.add(r); sobrepostas.add(reunioes[k]); }
+    }
+    for(const i of prazos){
+      const t=i.pi.ord/1000;
+      if(t>=agora_ && t>=r.ini && t<r.fim && !durante.has(i.key)) durante.set(i.key,r);
+    }
+  }
+  return {sobrepostas,durante};
+}
 function agendaDoDia(){
   const {inicio,fim,intervalos,personalizado,virada}=limitesDia(), agora_=agora();
   let [abre,fecha]=intervalos.find(([,ate])=>ate>agora_)||intervalos.at(-1);
@@ -11,7 +25,7 @@ function agendaDoDia(){
     else if(abre===noite) fecha=virada;
   }
   const estado=situacaoAgenda();
-  const agenda=reunioesLocais().filter(r=>!r.pessoa);
+  const agenda=reunioesLocais();
   const reunioes=agenda.filter(r=>r.inicio_iso);
   const livres=[];
   // Só o turno atual conta. As reuniões conhecidas vão até a meia-noite.
@@ -26,18 +40,7 @@ function agendaDoDia(){
   }
   const fila=filaAgora(), {minhas,atrasadas,hoje}=totaisFila(fila);
   const prazos=minhas.filter(i=>i.pi.ord>=inicio*1000 && i.pi.ord<fim*1000 && i.prazo.includes('T'));
-  // Intervalos adjacentes não se sobrepõem. O horário de término já está livre.
-  const sobrepostas=new Set(), durante=new Map();
-  for(const [j,r] of reunioes.entries()){
-    if(r.fim<=agora_) continue;
-    for(let k=j+1;k<reunioes.length && reunioes[k].ini<r.fim;k++){
-      if(reunioes[k].fim>agora_){ sobrepostas.add(r); sobrepostas.add(reunioes[k]); }
-    }
-    for(const i of prazos){
-      const t=i.pi.ord/1000;
-      if(t>=agora_ && t>=r.ini && t<r.fim && !durante.has(i.key)) durante.set(i.key,r);
-    }
-  }
+  const {sobrepostas,durante}=conflitosDe(reunioes,prazos,agora_);
   const adiados=adiadosTodos(), rascunhos=listaRascunhos().length;
   const feitas=fila.length||adiados.length?0:todasTarefas().filter(t=>t.tipo!=='prometi' && D.feitos?.[t.key]>=inicio).length;
   return {inicio,fim,abre,fecha,personalizado,agora_,reunioes,estado,sobrepostas,durante,adiados,rascunhos,feitas,
@@ -168,12 +171,12 @@ function listaDoDia(d){
   const reuniao=r=>{
     const ativa=r.ini<=d.agora_ && r.fim>d.agora_;
     const periodo=(r.continua?T`Desde ontem até `:hhmm(r.ini)+'–')+horaLocal(r.fim,d.fim);
-    const nota=[ativa?T`Em andamento`:T`Reunião`,compararHora(r.t),r.url?T`Entrar na reunião`:''].filter(Boolean).join(' · ');
-    const tag=r.url?'button':'div';
-    return `<${tag} class="linha-agenda reuniao-dia${ativa?' em-curso':''}" ${r.url?'data-url="'+esc(r.url)+'"':''}>
+    const nota=[ativa?T`Em andamento`:T`Reunião`,compararHora(r.t)].filter(Boolean).join(' · ');
+    const entrar=r.url && r.fim>d.agora_?`<button class="btn sm${ativa?' primary':''}" data-url="${esc(r.url)}" title="${T`Entrar na reunião`}">${T`Entrar`}</button>`:'';
+    return `<div class="linha-agenda reuniao-dia${ativa?' em-curso':''}">
       <time>${esc(periodo)}</time><span class="marca-agenda">${ICON.cal}</span><span>${esc(r.titulo)}
-      <small>${esc(nota)}${r.url?' '+ICON.ext:''}</small>
-      ${d.sobrepostas.has(r)?`<small class="warn">${T`Coincide com outra reunião`}</small>`:''}</span></${tag}>`;
+      <small>${esc(nota)}</small>
+      ${d.sobrepostas.has(r)?`<small class="warn">${T`Coincide com outra reunião`}</small>`:''}</span>${entrar}</div>`;
   };
   const prazo=i=>{
     const t=i.pi.ord/1000, r=d.durante.get(i.key);
@@ -188,7 +191,7 @@ function listaDoDia(d){
   const lista=itens.sort((a,b)=>a.t-b.t).map(i=>i.html).join('');
   return `<div class="lista-dia">${anteriores.length?`<button class="btn sm ghost" data-act="mais-cedo" aria-expanded="${mostrar}">${mostrar?T`Ocultar reuniões anteriores`:T`Mais cedo`} · ${anteriores.length}</button>
     ${mostrar?anteriores.map(reuniao).join(''):''}` : ''}
-    ${lista||'<p class="muted">'+(d.estado==='ok'?T`Nenhum outro compromisso com hora marcada hoje.`:T`Nenhum prazo com hora marcada hoje.`)+'</p>'}</div>`;
+    ${lista||'<p class="muted">'+(d.outro?T`Nenhuma reunião neste dia.`:d.estado==='ok'?T`Nenhum outro compromisso com hora marcada hoje.`:T`Nenhum prazo com hora marcada hoje.`)+'</p>'}</div>`;
 }
 // O eixo cresce nos horários concorridos. Assim dois prazos no mesmo minuto
 // continuam clicáveis e a linha da hora acompanha a mesma escala dos eventos.
@@ -277,11 +280,11 @@ function renderInicio(M){
     ${plano?`<section class="plano-dia">
       <div class="rotulo-fio">${T`Pendências`} <button class="btn sm ghost" data-act="ir-agenda">${ICON.cal} ${T`Ver agenda`}${ICON.chev}</button></div>${plano}</section>`:''}
     <section class="agenda-dia">
-      ${relogiosDia(d)}
+      ${relogiosDia(d)}${diaEscolhido()?outroDia(diaEscolhido()):`
       <p class="frase-dia">${esc(fraseDia(d))}</p>
-      ${d.inteiro.map(r=>`<p>${T`Dia inteiro · ${esc(r.titulo)}`}</p>`).join('')}
+      ${d.inteiro.map(diaInteiro).join('')}
       ${semHora.length && !semPainel?`<div class="rotulo-fio">${T`Hoje, sem hora marcada`}</div>${semHora.map(i=>linkFila(i,T`Hoje`)).join('')}`:''}
-      ${UI.agendaLista?listaDoDia(d):alertasAgenda(d)+linhaDoDia(d)}
+      ${UI.agendaLista?listaDoDia(d):alertasAgenda(d)+linhaDoDia(d)}`}
     </section>${passos}</div>`;
   atualizarCentro(M,tela,'meu-dia');
 }

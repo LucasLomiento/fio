@@ -71,21 +71,58 @@ function compararHora(ts){
   const d=new Date(ts*1000);
   return f.nome+' · '+f.fmt.format(d)+' · '+f.dia.format(d);
 }
+// Hoje vem sozinho. Outro dia só quando você escolhe: o app Google Calendar do Slack mostra um dia por vez.
+const DIAS_AGENDA={};
+function diaEscolhido(){ return UI.diaAgenda>diaLocal()?UI.diaAgenda:null; }
+function verDiaAgenda(dia){
+  UI.diaAgenda=dia;
+  const g=DIAS_AGENDA[dia];
+  if(diaEscolhido() && !g?.buscando && !(agora()-g?.t<300)){
+    DIAS_AGENDA[dia]={buscando:true};
+    send({action:'agenda_dia',dia});
+  }
+  renderMain();
+}
+function resultadoAgenda(r){
+  DIAS_AGENDA[r.dia]=r.ok?{t:agora(),eventos:r.eventos}:{erro:true};
+  if(diaEscolhido()===r.dia) renderMain();
+}
+function seletorDia(){
+  const outro=diaEscolhido(), hoje=diaLocal(), amanha=diaLocal(new Date(retornoEm()*1000)), solto=outro && outro!==amanha;
+  const b=(dia,txt,on)=>`<button class="${on?'on':''}" aria-pressed="${on}" data-act="agenda-dia" data-dia="${dia}">${txt}</button>`;
+  return `<div class="dias-agenda"><div class="segm" role="group" aria-label="${T`Dia da agenda`}">${b(hoje,T`Hoje`,!outro)}${b(amanha,T`Amanhã`,outro===amanha)}</div>
+    <label class="btn sm campo-data${solto?' on':''}">${ICON.cal} ${solto?esc(dataCurta(outro)):T`Outro dia`}<input type="date" id="dia-agenda" min="${hoje}" value="${outro||''}" aria-label="${T`Outro dia`}"></label></div>`;
+}
+function dataCurta(dia){ return new Date(dia+'T12:00').toLocaleDateString(LOCALE,{weekday:'short',...DIA_MES}); }
+function outroDia(dia){
+  const g=DIAS_AGENDA[dia]||{};
+  if(g.buscando) return `<div class="busy-line"><span class="spin"></span>${T`Buscando no Google Calendar do Slack…`}</div>`;
+  if(!g.eventos) return `<p class="muted">${T`O Google Calendar do Slack não respondeu.`}</p>
+    <button class="btn sm" data-act="agenda-dia" data-dia="${dia}">${T`Tentar de novo`}</button>`;
+  const inicio=new Date(dia+'T00:00').getTime()/1000, fim=proximaMeiaNoite(inicio), agora_=agora();
+  const todas=g.eventos.map(r=>formatarReuniao(r,inicio,fim,dia)).filter(Boolean).sort((a,b)=>a.t-b.t), reunioes=todas.filter(r=>r.inicio_iso);
+  const prazos=totaisFila(filaAgora()).minhas.filter(i=>i.pi.ord>=inicio*1000 && i.pi.ord<fim*1000 && i.prazo.includes('T'));
+  return todas.filter(r=>!r.inicio_iso).map(diaInteiro).join('')+
+    listaDoDia({outro:dia,estado:'ok',agora_,inicio,fim,reunioes,prazos,...conflitosDe(reunioes,prazos,agora_)});
+}
+function proximaMeiaNoite(ts){ const d=new Date(ts*1000); return new Date(d.getFullYear(),d.getMonth(),d.getDate()+1).getTime()/1000; }
+function diaInteiro(r){ return `<p>${T`Dia inteiro · ${esc(r.titulo)}`}</p>`; }
 function relogiosDia(d){
   const local=cidadeFuso(fusoLocal()), extra=compararHora(d.agora_);
   const modo=(k,txt,ativo)=>`<button class="${ativo?'on':''}" aria-pressed="${ativo}" data-act="${k}">${txt}</button>`;
+  if(diaEscolhido()) return `<div class="cab-agenda"><h3>${T`Agenda`}</h3></div>${seletorDia()}`;
   return `<div class="cab-agenda"><h3>${T`Agenda`}</h3>
     <div class="modos-dia">
       ${UI.agendaLista?'':`<button class="btn sm ghost" data-act="agora-dia">${T`Ir para agora`}</button>`}
       <div class="segm" role="group" aria-label="${T`Visualização da agenda`}">${modo('ver-lista',T`Lista`,UI.agendaLista)}${modo('ver-linha',T`Linha do dia`,!UI.agendaLista)}</div>
-    </div></div>
+    </div></div>${d.estado==='ausente'?'':seletorDia()}
     <div class="relogios-dia"><span>${ICON.clock}${esc(local)} <strong>${hhmm(d.agora_)}</strong></span>
       <button class="btn sm ghost" data-act="ajustar-horarios" title="${T`Escolher o segundo fuso`}">${extra?esc(extra)+' '+ICON.pen:T`Comparar fuso`}</button>
     </div>`;
 }
 function situacaoAgenda(){
   const a=D.agenda;
-  if(!a?.estado) return 'consultando';
+  if(!a?.estado) return D.slack_ok?'consultando':'ausente';
   if(a.estado==='ok' && (!Number.isFinite(a.atualizada) || a.atualizada<hoje0() || a.atualizada<agora()-1200 || a.atualizada>agora()+60)) return 'erro';
   return a.estado;
 }
@@ -93,11 +130,11 @@ function avisoAgenda(estado){
   if(estado==='ok') return '';
   const ultima=D.agenda?.atualizada;
   if(estado==='consultando') return T`Conferindo a agenda…`;
-  if(estado==='ausente') return T`Sem agenda conectada. O Fio mostra seus prazos.`;
+  if(estado==='ausente') return T`Sem agenda conectada. Para ver suas reuniões aqui, conecte sua conta no app Google Calendar do Slack.`;
   return T`Agenda desatualizada.${ultima?T` Última leitura ${quandoCurto(ultima)}.`:''}`;
 }
-function formatarReuniao(r,inicio,fim){
-  if(!r.inicio_iso) return !r.dia||r.dia===diaLocal()?{...r,t:0,inicio:T`dia inteiro`}:null;
+function formatarReuniao(r,inicio,fim,dia=diaLocal()){
+  if(!r.inicio_iso) return !r.dia||r.dia===dia?{...r,t:0,inicio:T`dia inteiro`}:null;
   const t=Date.parse(r.inicio_iso)/1000;
   let ate=fimReuniao(r);
   if(!Number.isFinite(t)) return null;

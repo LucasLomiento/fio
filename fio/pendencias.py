@@ -18,7 +18,6 @@ from typing import Callable, Optional
 
 SETE_DIAS = 7 * 86400
 SEM_RESPOSTA = 1800   # a sua pergunta entra em Aguardando depois de meia hora sem resposta
-JANELA_PROMESSAS = 21 * 86400   # mensagem de até 3 semanas: o que vale é o prazo (vencido há 2 dias sai)
 RAJADA = 1800  # mensagens com menos de 30 min entre si contam como uma cobrança só
 
 
@@ -30,10 +29,16 @@ def _f(ts) -> float:
 
 
 _EMOJI = re.compile(r":[a-z0-9_+\-']+:|[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200d]")
-_FECHA = re.compile(r"^(?:(?:muito |mt |mto |super |tamo |ta |tá )?(?:obrigad[oa]s?|brigad[oa]|valeu+|vlw+|ok+|okay|blz|beleza|show|top|perfeito|perfeita|"
-                    r"combinado|fechado|fechou|tmj|junto|massa|boa|[óo]timo|legal|certo|entendi|anotado|de nada|imagina|maravilha|"
-                    r"thanks?|thank you|thx|ty|great|perfect|sounds good|cool|nice|got it|noted|awesome|sure|np|no worries|"
-                    r"you'?re welcome|kk+|haha+|rs+)[\s!.,]*)+$")
+_GRATO = r"(?:obrigad[oa]s?|brigad[oa]|valeu+|vlw+|thanks?|thank you|thx|ty|gracias)"
+_CERTO = (r"(?:ok+|okay|blz|beleza|show|top|perfeito|perfeita|combinado|fechado|fechou|tmj|junto|massa|boa|[óo]timo|legal|certo|"
+          r"entendi|anotado|de nada|imagina|maravilha|great|perfect|sounds good|cool|nice|got it|noted|awesome|sure|np|"
+          r"no worries|you'?re welcome|perfecto|dale|genial|listo|kk+|haha+|rs+)")
+# com o que costuma vir junto: "obrigada pela força, viu", "thanks so much for the update", "show de bola". Cada palavra
+# vai até o fim dela: sem isso, um "kkkkkkkkkkkkkkkk" comprido tem milhões de divisões e a varredura trava
+_FECHA = re.compile(r"^(?:(?:muito |muitas |muchas |many |mt |mto |super |tamo |ta |tá )?(?:" + _GRATO +
+                    r"(?:(?:[\s,]+(?:so much|very much|a lot|demais|mesmo))?\s+(?:pel[oa]s?|por|for)(?: the| your| a| o| tudo)? [\wÀ-ÿ]+)?|" + _CERTO +
+                    r")(?![\wÀ-ÿ])(?:[\s,]+(?:demais|mesmo|viu|mano|cara|gente|pessoal|all|guys|again|de novo|so much|very much|a lot|de bola)(?![\wÀ-ÿ]))*[\s!.,]*)+$")
+_GRATO_NOME = re.compile(r"\b(?i:(" + _GRATO + "|" + _CERTO + r"))[ ,]+[A-ZÀ-Ý][\wÀ-ÿ]+(?=\s*(?:[!.,]|$))")
 
 
 def _fechamento(texto: str | None) -> bool:
@@ -43,9 +48,52 @@ def _fechamento(texto: str | None) -> bool:
     falado = texto_falado(texto)
     if "?" in falado or (texto.strip() and not falado):
         return False
-    t = re.sub(r"@\S+(?:\s[A-ZÀ-Ý][\wÀ-ÿ]+)?", " ", falado)
+    t = _GRATO_NOME.sub(r"\1", re.sub(r"@\S+(?:\s[A-ZÀ-Ý][\wÀ-ÿ]+)?", " ", falado))   # "obrigada, Rui!"
     t = re.sub(r"\s+", " ", _EMOJI.sub(" ", t.lower())).strip(" !.,~")
-    return not t or (len(t) <= 40 and bool(_FECHA.match(t)))
+    return not t or (len(t) <= 60 and bool(_FECHA.match(t)))
+
+
+def _sem_cortesia(itens: list[dict]) -> list[dict]:
+    """O que ainda pede resposta. O "obrigada!" logo depois do pedido não é outro pedido nem o título dele; se só
+    agradeceram, nada pede resposta."""
+    return [d for d in itens if not _fechamento(d.get("text"))]
+
+
+_PEDE = re.compile(r"\b(?:preciso|precisamos|precisava|consegue|conseguem|pode|podem|poderia|me (?:manda|envia|passa|avisa|diz)|"
+                   r"por favor|pfv|please|pls|need|can you|could you)\b", re.I)
+
+
+def vistos(feitos: dict, de: str = "ok:") -> dict:
+    """chave da pendência -> até que mensagem você já dispensou ou resolveu (o "feito" é "ok:<chave>:<ts>").
+    de: "eq:<pessoa>:" é o que você marcou na página de alguém da equipe."""
+    out: dict = {}
+    for chave in feitos or {}:
+        if chave.startswith((de + "aw:", de + "pend:")):
+            key, ts = chave[len(de):].rsplit(":", 1)
+            if _f(ts) > _f(out.get(key)):
+                out[key] = ts
+    return out
+
+
+def _depois_de_ver(itens: list[dict], visto, marcado: bool = False) -> tuple[list[dict], Optional[str]]:
+    """O que chegou depois de você dispensar é um pedido novo, sem o antigo junto. O complemento logo em seguida que
+    não pede nada ("segue o link") ainda é o que você dispensou. O segundo valor diz isso: até onde já foi visto."""
+    if not visto:
+        return itens, None
+    corte = _f(visto)
+    novos = [d for d in itens if _f(d.get("ts")) > corte]
+    if any(marcado or d.get("mencionaMe") or _f(d.get("ts")) - corte > RAJADA or _tem_pergunta(d.get("text"))
+           or _PEDE.search(texto_falado(d.get("text"))) for d in novos):
+        return novos, None
+    return [d for d in itens if _f(d.get("ts")) <= corte] or itens, visto
+
+
+_CHAMA = re.compile(r"<@[A-Z0-9]+|<!(?:here|channel|everyone)")
+
+
+def _para_mim(d: dict) -> bool:
+    """Num grupo: quem marcou você, ou uma pergunta que não é para outra pessoa nem para todo mundo (@here)."""
+    return bool(d.get("mencionaMe") or (_tem_pergunta(d.get("text")) and not d.get("paraOutros")))
 
 
 def _depois_pendente(c: dict, minhas_thread: Optional[dict] = None, ch: str = "") -> list[dict]:
@@ -58,9 +106,7 @@ def _depois_pendente(c: dict, minhas_thread: Optional[dict] = None, ch: str = ""
     depois = depois[1 + max((i for i, d in enumerate(depois) if d.get("reagi") or d.get("respondi") or
                              (d.get("thread_ts") and mt.get((ch, d["thread_ts"]), 0) > _f(d.get("ts")))),
                             default=-1):]
-    if depois and all(_fechamento(d.get("text")) for d in depois):
-        return []   # "valeu!", "ok 👍": não pede resposta
-    return depois
+    return _sem_cortesia(depois)   # "valeu!", "ok 👍": não pede resposta
 
 
 def _leve(m: dict) -> dict:
@@ -90,17 +136,25 @@ def mencoes_por_mensagem(itens: list[dict]) -> dict:
 # ---------------------------------------------------------------------------
 # promessas: "te mando até umas 17h", "subo a correção hoje ainda", "I'll send it by 5pm"
 # ---------------------------------------------------------------------------
+# "vou atualizar o login até sexta", "coloco no ar amanhã": o que se faz no trabalho, dito por você
+_FACO = (r"atualizo|coloco|crio|monto|configuro|instalo|migro|escrevo|adiciono|incluo|removo|altero|arrumo|organizo|finalizo|"
+         r"concluo|verifico|analiso|compartilho|libero|trago|levo|refa[çc]o")
+_FAZER = (r"atualizar|colocar|p[ôo]r|criar|montar|configurar|instalar|implementar|migrar|escrever|documentar|adicionar|incluir|"
+          r"remover|tirar|trocar|alterar|mudar|arrumar|consertar|organizar|finalizar|concluir|completar|verificar|validar|checar|"
+          r"analisar|traduzir|gravar|desenhar|compartilhar|liberar|aprovar|ativar|desativar|refazer|apresentar|investigar|"
+          r"buscar|trazer|levar|pegar|dar uma olhada")
 _VERBO = re.compile(
     r"\b(?:mando|envio|passo|subo|rodo|fa[çc]o|fecho|termino|entrego|reviso|olho|vejo|confiro|ajusto|corrijo|"
     r"publico|testo|preparo|resolvo|aviso|falo|retorno|respondo|ligo|agendo|marco|consigo|cubro|"
     r"mandar|enviar|passar|subir|rodar|fazer|fechar|terminar|entregar|revisar|olhar|ver|conferir|ajustar|"
-    r"corrigir|publicar|testar|preparar|resolver|avisar|retornar|responder|ligar|agendar|marcar)\b"
+    r"corrigir|publicar|testar|preparar|resolver|avisar|retornar|responder|ligar|agendar|marcar|" + _FACO + "|" + _FAZER + r")\b"
     r"|\b(?:entregamos|mandamos|enviamos|subimos|terminamos|fechamos|passamos|publicamos|rodamos|resolvemos)\b"
     r"|\b(?:deliver|send|share|finish|fix|review|check|update|push|deploy|publish|ship|migrate|prepare|test|"
-    r"set up|get back|follow up|have (?:it|this|that|them|everything) (?:ready|done))\b"
+    r"create|write|implement|finali[sz]e|configure|investigate|set up|get back|follow up|have (?:it|this|that|them|everything) (?:ready|done))\b"
     r"|\b(?:i'?ll|i will|we'?ll|we will|will send|will do|will have|going to)\b", re.I)
 # pedido a outra pessoa ("consegue me mandar até 17h?") não é promessa sua
-_PEDIDO = re.compile(r"\b(?:consegue|conseguem|pode|podem|poderia|poderiam|voc[êe]|vc|can you|could you|would you)\b", re.I)
+_PEDIDO = re.compile(r"\b(?:consegue|conseguem|pode|podem|poderia|poderiam|voc[êe]|vc|can you|could you|would you|"
+                     r"please|pls|por favor|pfv|favor)\b", re.I)
 _MINHA = re.compile(r"\b(?:eu|te|vou|j[áa]|consigo|vamos|a gente|n[óo]s|conseguimos|"
                     r"i'?ll|i will|i can|we|we'?ll|we will|we can)\b", re.I)
 # pergunta não é promessa ("Quem vai rodar o deploy amanhã?"), a não ser que só confirme ("te mando amanhã, pode ser?")
@@ -111,9 +165,34 @@ _FIM_CONFIRMA = re.compile(r"[,\s]+(?:ok|okay|pode ser|pode|serve|beleza|blz|cer
 _FUTURO_MEU = re.compile(r"\b(?:vou|te mando|te envio|te passo|i'?ll|i will)\b", re.I)
 # o que já passou ("Ontem eu fiz o deploy às 15h") não é promessa; "ontem não deu, te mando hoje" é
 _ONTEM = re.compile(r"\b(?:ontem|yesterday)\b", re.I)
+# em cada oração: "não vou publicar hoje", "obrigado por enviar hoje", "o cliente vai mandar", "a reunião pra revisar o
+# guia" têm verbo e prazo, mas não são promessa sua; "não consigo hoje, mando amanhã" ainda promete o amanhã
+_ORACAO = re.compile(r"([,;:]\s+|\s+[-–—]\s+|(?<=[.!?])\s+|\s+(?:mas|por[ée]m|but)\s+)", re.I)
+_NEGA = re.compile(r"\b(?:n[ãa]o|nem|nunca)\s+(?:(?:te|lhe|me|eu|a gente|o|a)\s+)?(?:vou|vamos|vai|v[ãa]o|consigo|conseguimos|consegue|"
+                   r"posso|podemos|d[áa]|prometo|garanto|sei se|acho que|mando|envio|passo|subo|rodo|fa[çc]o|fecho|termino|entrego|"
+                   r"reviso|publico|testo|preparo|resolvo|" + _FACO + r")\b(?!.{0,12}\b(?:esquecer|falhar|atrasar))"
+                   r"|\b(?:won'?t|can'?t|cannot|will not|not going to|not able to|unable to|don'?t think)\b"
+                   r"(?!.{0,8}\b(?:forget|miss)\b)", re.I)
+_GRATO_POR = re.compile(r"\b" + _GRATO + r"\s+(?:por|pel[oa]s?|for)\b", re.I)
+_EU = re.compile(r"\b(?:eu|vou|vamos|consigo|conseguimos|a gente|i|we|you|i'?ll|we'?ll)\b", re.I)
+_OUTRO_VAI = re.compile(r"\b(?:vai|v[ãa]o)\b|\b(?!(?:and|then|so|also)\b)[\w']+\s+will\b", re.I)
+_ANTES_DE_FINALIDADE = re.compile(r"(?:\b(?:pra|para|por)|(?<!need )(?<!have )(?<!want )\bto)\s+$", re.I)
 _AGORA_EU = re.compile(r"\b(?:vou|vamos|i'?ll|i will|we'?ll|mando|envio|passo|subo|rodo|fa[çc]o|fecho|termino|"
                        r"entrego|reviso|olho|confiro|ajusto|corrijo|publico|testo|preparo|resolvo|aviso|retorno|"
-                       r"respondo)\b", re.I)
+                       r"respondo|" + _FACO + r")\b", re.I)
+
+
+def _minha_parte(frase: str) -> str:
+    """A frase sem as orações em que você não assume nada."""
+    partes, out = _ORACAO.split(frase), ""
+    for i in range(0, len(partes), 2):
+        o = partes[i]
+        verbos = list(_VERBO.finditer(o))
+        if _NEGA.search(o) or _GRATO_POR.search(o) or (not _EU.search(o) and (
+                _OUTRO_VAI.search(o) or (verbos and all(_ANTES_DE_FINALIDADE.search(o[:v.start()]) for v in verbos)))):
+            continue
+        out += o + (partes[i + 1] if i + 1 < len(partes) else "")
+    return out.strip()
 
 
 def _pergunta(frase: str) -> bool:
@@ -329,10 +408,9 @@ def promessas(minhas: list[dict], agora: Optional[float] = None) -> list[dict]:
     out = []
     for m in minhas:
         ts = _f(m.get("ts"))
-        if agora - ts > JANELA_PROMESSAS:
-            continue
         txt = sem_citacao(m.get("text") or "")
-        falado = texto_falado(m.get("text"))   # sem log ou código colado e sem links: o prazo sai do que você disse
+        # sem log ou código colado, sem links e sem o nome dos arquivos: o prazo sai do que você disse
+        falado = "\n".join(x for x in texto_falado(m.get("text")).replace("’", "'").splitlines() if not x.startswith("📎"))
         if not _VERBO.search(falado):
             continue
         # frase a frase (e duas seguidas, para "Vou mandar o relatório. Até sexta."): a mesma mensagem pode
@@ -342,15 +420,16 @@ def promessas(minhas: list[dict], agora: Optional[float] = None) -> list[dict]:
                                                for i in range(len(frases) - 1)]
         prazo = trecho = frase = None
         for f, antes in cands:
+            meu = _minha_parte(f)
             # o "pode?" / "ok pra você?" do fim só confirma: não faz da frase um pedido
-            if not _VERBO.search(f) or (_PEDIDO.search(_FIM_CONFIRMA.sub("", f)) and not _MINHA.search(f)):
+            if not _VERBO.search(meu) or (_PEDIDO.search(_FIM_CONFIRMA.sub("", f)) and not (_MINHA.search(meu) or _AGORA_EU.search(meu))):
                 continue
             # pergunta ("Quem vai rodar o deploy? Amanhã.") e o que já passou ("Ontem fiz o deploy às 15h")
             if _pergunta(f) or (antes and _pergunta(antes) and not _VERBO.search(f[len(antes):])):
                 continue
             if _ONTEM.search(f) and not _AGORA_EU.search(f):
                 continue
-            prazo, trecho = prazo_de(f, ts)
+            prazo, trecho = prazo_de(meu, ts)
             if prazo:
                 frase = f
                 break
@@ -376,6 +455,35 @@ def _fim_prazo(prazo: Optional[str]) -> Optional[float]:
         return None
 
 
+def assuntos_da_pessoa(assuntos: list, itens: list[dict]) -> list[dict]:
+    """O que o Claude devolveu (números I#) com as chaves que a janela conhece. Cada item vale uma vez; número que não
+    existe, entrega sem item e assunto vazio saem: a janela mostra o que sobrou como estava."""
+    from . import caderno
+    usados: set = set()
+
+    def chaves(ns) -> list[str]:
+        out = []
+        for n in ns or []:
+            if isinstance(n, int) and 0 < n <= len(itens) and n not in usados:
+                usados.add(n)
+                out.append(itens[n - 1]["key"])
+        return out
+    prontos = []
+    for a in assuntos:
+        if not isinstance(a, dict) or not str(a.get("titulo") or "").strip():
+            continue
+        entregas = []
+        for e in a.get("entregas") or []:
+            ks = chaves(e.get("itens")) if str(e.get("texto") or "").strip() else []
+            if ks:
+                entregas.append({"texto": str(e["texto"]).strip()[:200], "prazo": caderno._prazo(e.get("prazo")), "keys": ks})
+        outros = chaves(a.get("outros"))
+        if entregas or outros:
+            prontos.append({"titulo": str(a["titulo"]).strip()[:90], "resumo": str(a.get("resumo") or "").strip()[:400],
+                            "entregas": entregas, "outros": outros})
+    return prontos
+
+
 def juntar_promessas(antigas: list[dict], novas: list[dict], agora: Optional[float] = None,
                      relidas: Optional[list[dict]] = None) -> list[dict]:
     """A busca só traz as últimas 100 mensagens da pessoa: uma promessa de dias atrás (com prazo ainda
@@ -390,7 +498,7 @@ def juntar_promessas(antigas: list[dict], novas: list[dict], agora: Optional[flo
         if not isinstance(p, dict) or p.get("key") in chaves or p.get("key") in vistas:
             continue
         fim = _fim_prazo(p.get("prazo"))
-        if fim is None or agora - fim > 2 * 86400 or agora - _f(p.get("ts")) > JANELA_PROMESSAS:
+        if fim is None or agora - fim > 2 * 86400:
             continue
         if fim < _f(p.get("ts")) or not sem_citacao(p.get("mensagem") or p.get("texto") or ""):
             continue   # guardada antes destas regras: prazo antes da mensagem, ou só uma mensagem compartilhada
@@ -406,7 +514,7 @@ def _raiz(m: dict) -> str:
     return m.get("thread_ts") or m["ts"]
 
 
-def esperando(c: dict, agora: Optional[float] = None) -> Optional[dict]:
+def esperando(c: dict, agora: Optional[float] = None, visto=None) -> Optional[dict]:
     """O pedido que chegou numa conversa acompanhada e que o Claude ainda não leu: na direta, qualquer mensagem
     depois da sua última; no canal, a que marca você e ficou sem a sua resposta. Lida, vale o que o Claude disser."""
     pend = set(c.get("pendentes") or [])
@@ -428,10 +536,11 @@ def esperando(c: dict, agora: Optional[float] = None) -> Optional[dict]:
         if max(minhas.get(_raiz(m), 0), 0 if m.get("thread_ts") and not dm else minhas.get("", 0)) > ts:
             continue   # você já respondeu, na thread dela ou logo abaixo
         pedidos.append(m)
-    if not pedidos or all(_fechamento(m.get("text")) for m in pedidos):
+    pedidos, visto = _depois_de_ver(_sem_cortesia(pedidos), visto)
+    if not pedidos:
         return None
     ult = pedidos[-1]
-    return {"desde": pedidos[0]["ts"], "ultima_ts": ult["ts"], "n": _cobrancas(pedidos), "de": ult.get("userName"),
+    return {"desde": pedidos[0]["ts"], "ultima_ts": visto or ult["ts"], "n": _cobrancas(pedidos), "de": ult.get("userName"),
             "avatar": ult.get("avatar"), "texto": ult.get("text"), "thread_ts": ult.get("thread_ts"),
             "pessoas": sorted({m.get("userName") or "?" for m in pedidos})}
 
@@ -478,8 +587,9 @@ def perguntas_seguidas(seguidas: dict, grupos=(), agora: Optional[float] = None)
 # ---------------------------------------------------------------------------
 class Varredura:
     def __init__(self, me_id: str, ler: Callable[..., Optional[list[dict]]], cache: dict,
-                 agora: Optional[float] = None, orcamento: int = 8):
+                 agora: Optional[float] = None, orcamento: int = 8, vistos: Optional[dict] = None):
         self.me = me_id
+        self.vistos = vistos or {}   # o que você já dispensou, de vistos()
         self.ler = ler            # ler(channel, thread_ts, oldest, limite) -> mensagens preparadas, ou None
         self.cache = cache
         self.agora = agora or time.time()
@@ -544,17 +654,17 @@ class Varredura:
                     if c.get("respondida") or c.get("sem_pedido"):
                         continue
             c = self.cache.get(ck) if (self.cache.get(ck) or {}).get("L") == L else None
-            if c and c.get("pedidos") and all(_fechamento(p.get("text")) for p in c["pedidos"]):
-                continue   # só agradeceram
             if c and c.get("pedidos"):
-                pedidos = c["pedidos"]
+                pedidos, visto = _depois_de_ver(_sem_cortesia(c["pedidos"]), self.vistos.get(f"aw:{ch}:{root}"), True)
+                if not pedidos:
+                    continue   # só agradeceram
                 ult = pedidos[-1]
-                item = {"desde": pedidos[0]["ts"], "ultima_ts": ult["ts"], "de": ult.get("userName"),
+                item = {"desde": pedidos[0]["ts"], "ultima_ts": visto or ult["ts"], "de": ult.get("userName"),
                         "de_id": ult.get("user"), "avatar": ult.get("avatar"), "texto": ult.get("text"),
                         "n": _cobrancas(pedidos), "contexto": c.get("contexto") or [], "titulo": c.get("titulo"),
                         "pessoas": sorted({p.get("userName") or "?" for p in pedidos})}
             else:   # ainda não deu para ler a thread: fica com o que a busca trouxe
-                pedidos = ms
+                pedidos = ms = _depois_de_ver(ms, self.vistos.get(f"aw:{ch}:{root}"), True)[0]
                 item = {"desde": ms[0]["ts"], "ultima_ts": ultima["ts"], "de": ultima.get("userName"),
                         "de_id": ultima.get("user"), "avatar": ultima.get("avatar"), "texto": ultima.get("text"),
                         "n": _cobrancas(ms), "contexto": [_leve(x) for x in ms[-4:]], "titulo": None,
@@ -585,7 +695,7 @@ class Varredura:
                 # "latest". O que já não pede resposta ("valeu!", só conversa no grupo) não gasta leitura.
                 espera = _depois_pendente(c, minhas_thread, ch) if c else []
                 if r.get("tipo") == "grupo":
-                    espera = [d for d in espera if d.get("mencionaMe") or _tem_pergunta(d.get("text"))]
+                    espera = [d for d in espera if _para_mim(d)]
                 # a última mensagem que o Slack conta não está entre as lidas (a leitura veio antes dela): não dá para
                 # dizer que você já respondeu
                 falta = bool(c) and not r.get("app") and _f(((c.get("contexto") or [{}])[-1]).get("ts")) < latest - 1e-6
@@ -609,7 +719,7 @@ class Varredura:
                     # pode já ter resolvido uma menção que ainda aparece no grupo.
                     separadas = []
                     for d in depois:
-                        if not d.get("mencionaMe") and not _tem_pergunta(d.get("text")):
+                        if not _para_mim(d):
                             continue
                         raiz = d.get("thread_ts") or d["ts"]
                         if (ch, raiz) in marcadas or (ch, d["ts"]) in marcadas or f"{ch}:{raiz}" in seguidas:
@@ -620,9 +730,10 @@ class Varredura:
                     depois = separadas
                     if not depois:
                         continue
+                depois, visto = _depois_de_ver(depois, self.vistos.get(f"aw:{ch}"))
                 ult = depois[-1]
                 voce.append({"key": f"aw:{ch}", "tipo": r["tipo"], "channel": ch, "thread_ts": None, "root": None,
-                             "desde": depois[0]["ts"], "ultima_ts": ult["ts"], "de": ult.get("userName"),
+                             "desde": depois[0]["ts"], "ultima_ts": visto or ult["ts"], "de": ult.get("userName"),
                              "de_id": ult.get("user"), "avatar": ult.get("avatar") or r.get("avatar"),
                              "texto": ult.get("text"), "n": _cobrancas(depois), "contexto": c.get("contexto") or [],
                              "pessoas": sorted({d.get("userName") or "?" for d in depois}),
@@ -720,7 +831,7 @@ class Varredura:
         eu_ultimo = bool(pessoas) and bool(pessoas[-1].get("eu"))
         return {"latest": latest, "checked": self.agora, "eu_ultimo": eu_ultimo,
                 "minha": _leve(pessoas[-1]) if eu_ultimo else None,
-                "depois": [{**_leve(m), "mencionaMe": m.get("mencionaMe"), "respondi": m.get("respondi")}
-                           for m in depois][-10:],
+                "depois": [{**_leve(m), "mencionaMe": m.get("mencionaMe"), "respondi": m.get("respondi"),
+                            "paraOutros": bool(_CHAMA.search(m.get("raw") or ""))} for m in depois][-10:],
                 "reagi": bool(depois) and bool(depois[-1].get("reagi")),
                 "contexto": [_leve(m) for m in pessoas[-8:]]}

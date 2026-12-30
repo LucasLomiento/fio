@@ -202,7 +202,7 @@ function pedirNaRotina(r){
   const rotulo=trocar?T`Trocar o texto que está na caixa`:r.tipo==='texto'?T`Usar o texto pronto`:tem?T`Escrever de novo`:T`Escrever com o Claude`;
   atualizarTrecho($('#rot-pedir'),`<div class="row pedir-rotina"><button class="btn ${tem&&!trocar?'':trocar?'danger':'primary'}" data-x="rotina-escrever" ${ocupado?'disabled':''}>
     ${ocupado?`<span class="spin"></span> ${T`Escrevendo…`}`:(r.tipo==='texto'?ICON.pronta:ICON.spark)+' '+rotulo}</button>
-    ${tem||ocupado?'':`<span class="muted">${r.tipo==='texto'?T`Ou escreva direto na caixa.`:T`Ou escreva você na caixa.`}</span>`}</div>`);
+    ${tem||ocupado?'':`<span class="muted">${r.tipo==='texto'?T`Ou escreva direto na caixa.`:T`Ou escreva você na caixa.`}</span>`}</div>${ocupado?trabalhando(T`O Claude está escrevendo a mensagem`,T`Ela aparece na caixa para você revisar. Nada é enviado sozinho.`):''}`);
   atualizarTrecho($('#rot-arq'),!r.arquivos?'':c.arquivos.length?`<div class="arq-rotina ok">${ICON.check}<span>${c.arquivos.length===1?T`1 arquivo anexado`:T`${c.arquivos.length} arquivos anexados`}</span></div>`
     :`<div class="arq-rotina">${ICON.clip}<span>${T`Esta mensagem leva arquivos${r.quais?': '+esc(r.quais):''}`}</span><button class="btn sm" data-fer="anexar" data-onde="rotina">${T`Anexar`}</button></div>`);
 }

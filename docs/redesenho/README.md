@@ -165,4 +165,4 @@ Rode `python3 teste/unidade.py` e `python3 teste/ponta.py`. Para ver a tela, use
 `teste/fotos.sh`: eles usam um Slack falso e um Claude falso.
 
 Nunca use o Slack de verdade, a porta 9271 ou o comando `claude` de verdade nos testes. Os scripts já
-ligam `FIO_SEM_AVISO=1` e `FIO_AGENDA_FALSA=1` e um `FIO_APP_ID` de teste.
+ligam `FIO_SEM_AVISO=1` e um `FIO_APP_ID` de teste.

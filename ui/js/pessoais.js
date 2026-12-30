@@ -134,9 +134,11 @@ function enviarTarefa(excluir=false){
   erro.textContent='';
   e.salvando=true;
   $('#salvar-tarefa').disabled=$('#excluir-tarefa').disabled=true;
-  if(excluir) send({action:'tarefa_excluir',key:e.key});
-  else{
-    e.prazo=dataTarefa.value?(dataTarefa.value+(horaTarefa.value?'T'+horaTarefa.value:'')):null; e.texto=texto;
+  e.prazo=dataTarefa.value?(dataTarefa.value+(horaTarefa.value?'T'+horaTarefa.value:'')):null; e.texto=texto;
+  if(excluir){
+    e.volta={origem:e.origem,texto,passo:$('#tarefa-passo').value.trim(),prazo:e.prazo,prioridade:$('#tarefa-foco').checked};
+    send({action:'tarefa_excluir',key:e.key});
+  }else{
     send({action:'tarefa_salvar',key:e.key,origem:e.origem,texto,passo:$('#tarefa-passo').value.trim(),prazo:e.prazo,prioridade:$('#tarefa-foco').checked});
   }
 }
@@ -152,7 +154,7 @@ function resultadoPlanejamento(r){
   if(!r.ok){ $('#erro-tarefa').textContent=r.error; return; }
   editorTarefa.close();
   if(e.depois){ e.depois(r.key,{texto:e.texto,prazo:e.prazo}); return; }
-  if(r.acao==='tarefa_excluir'){ toast(T`Tarefa excluída`); return; }
+  if(r.acao==='tarefa_excluir'){ toast(T`Tarefa excluída`,e.volta?.texto?[{t:T`Desfazer`,nome:e.volta.texto,fn:()=>send({action:'tarefa_salvar',...e.volta})}]:[]); return; }
   if(!e.key && (UI.sel==='lista:agora'||UI.sel==='lista:tarefas') && !UI.buscaFila){
     const linha=linhaAtual(r.key);
     if(linha){ escolherItem(r.key); linha.scrollIntoView({block:'nearest'}); }

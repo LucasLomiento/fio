@@ -16,7 +16,7 @@ import subprocess
 import time
 from collections import Counter
 
-from . import sistema
+from . import segredos, sistema
 
 MAX_PASTAS = 10
 MAX_ITENS = 150        # os mais novos; a tela diz quando ficou algo de fora
@@ -29,7 +29,6 @@ ANTES_SEGUNDOS = 4     # se a procura passar disso, ninguém é chamado de novo
 # letras que vão para o Claude: (tudo, cada resposta)
 ESSENCIAL, FUNDO = (30_000, 900), (120_000, 4_000)
 _PULAR = {"node_modules", "target", "dist", "build", "vendor", "venv", "__pycache__"}
-_SEGREDO = re.compile(r"\b(?:sk|pk|rk|ghp|gho|ghs|github_pat|glpat|xox[a-z]|sbp|npm|AKIA|AIza|eyJ)[-_A-Za-z0-9.]{14,}")
 
 
 # ---- as pastas ------------------------------------------------------------------------------
@@ -167,7 +166,10 @@ class _Nomes:
         while len(achado) >= len(p):
             if achado in self.repos:
                 return self.repos[achado]
-            achado = os.path.dirname(achado)
+            cima = os.path.dirname(achado)
+            if cima == achado:   # a raiz do disco é a pasta de cima dela mesma
+                break
+            achado = cima
         # sem git: a primeira pasta que não é só um lugar de guardar outros projetos. Um arquivo solto não conta
         aqui, nome = self.pasta, []
         for x in (x for x in re.split(r"[\\/]", os.path.normpath(caminho)[len(self.pasta):]) if x):
@@ -424,12 +426,13 @@ def _projetos(itens: list[dict], nomes: _Nomes, antigos: set[str], desde: float)
 
 
 # ---- tudo junto -----------------------------------------------------------------------------
-def _sem_segredo(texto: str) -> str:
-    return _SEGREDO.sub("[segredo]", texto)
-
-
 def _corta(texto: str, n: int) -> str:
     return texto if len(texto) <= n else texto[:n].rstrip() + "…"
+
+
+def _sem_segredo(texto: str, n: int) -> str:
+    """Sem senhas e chaves, e só depois cortado: metade de uma chave já não pareceria chave."""
+    return _corta(segredos.esconder(texto), n)
 
 
 def _repartir(itens: list[dict], cabe) -> list[dict]:
@@ -481,17 +484,17 @@ def feito(pastas: list[str], desde: float, fundo: bool = False) -> dict:
                 vistos.add(c["id"])
                 daqui.append(c)
         projs += [p for p in _projetos(daqui, nomes, antigos, desde) if p["pasta"] not in {x["pasta"] for x in projs}]
-        itens += daqui
+        itens += [{**i, "raiz": pasta} for i in daqui]
         if fundo:
             for nome in ("README.md", "CLAUDE.md"):
                 try:
                     with open(os.path.join(pasta, nome), encoding="utf-8", errors="replace") as f:
-                        sobre.append(f"{nome} de {os.path.basename(pasta)}:\n{f.read(12_000).strip()}")
+                        sobre.append((pasta, False, f"{nome} de {os.path.basename(pasta)}:\n{f.read(12_000).strip()}"))
                 except OSError:
                     pass
             for t, texto in sorted(resumos, reverse=True)[:2]:
-                sobre.append(f"Resumo de trabalho de {dt.datetime.fromtimestamp(t):%Y-%m-%d %H:%M} em {os.path.basename(pasta)} "
-                             f"(pode falar de coisas já entregues antes):\n{_corta(texto, 14_000)}")
+                sobre.append((pasta, True, f"Resumo de trabalho de {dt.datetime.fromtimestamp(t):%Y-%m-%d %H:%M} em {os.path.basename(pasta)} "
+                                           f"(pode falar de coisas já entregues antes):\n{_sem_segredo(texto, 14_000)}"))
     # o nome da pasta; se duas se chamam igual, com a de cima
     iguais = Counter(p["nome"] for p in projs)
     chamado = {p["pasta"]: "/".join(p["pasta"].split(os.sep)[-2:]) if iguais[p["nome"]] > 1 else p["nome"] for p in projs}
@@ -509,6 +512,17 @@ def para_tela(r: dict) -> list[dict]:
              "onde": i["onde"], "projeto": i["projeto"], "autor": i["autor"]} for i in r["itens"]]
 
 
+def sobre(r: dict, fora=()) -> list[str]:
+    """O que apresenta cada projeto, sem o dos desmarcados: o de um cliente não vai no relatório de outro. Na pasta que
+    junta vários, o LEIAME é de todos e fica; o resumo de uma conversa pode falar de qualquer um: só vai com todos marcados."""
+    marcados: dict = {}
+    for i in r["itens"]:
+        projs = marcados.setdefault(i["raiz"], {})
+        projs[i["projeto"]] = projs.get(i["projeto"], False) or not {i["id"], i["projeto"]} & set(fora)
+    return [texto for pasta, mistura, texto in r["sobre"]
+            if pasta not in marcados or (all if mistura else any)(marcados[pasta].values())]
+
+
 def para_claude(r: dict, fora=(), fundo: bool = False) -> str:
     """O material do relatório, do mais velho para o mais novo, no tamanho que a rotina pede.
     fora: ids de itens ou nomes de projetos desmarcados."""
@@ -521,17 +535,17 @@ def para_claude(r: dict, fora=(), fundo: bool = False) -> str:
     for i in itens:
         quando = f"{dt.datetime.fromtimestamp(i['t']):%Y-%m-%d %H:%M}"
         if i["tipo"] == "commit":
-            linha = f"[{quando}] COMMIT em {i['onde']}{' por ' + i['autor'] if i['autor'] else ''}: {_corta(i['titulo'], 200)}"
+            linha = f"[{quando}] COMMIT em {i['onde']}{' por ' + i['autor'] if i['autor'] else ''}: {_sem_segredo(i['titulo'], 200)}"
             if fundo and i["texto"]:
-                linha += "\n" + _corta(i["texto"], 600)
+                linha += "\n" + _sem_segredo(i["texto"], 600)
         else:
             respostas = i["respostas"] if fundo else i["respostas"][-1:]
-            linha = f"[{quando}] PEDIDO em {i['onde']}: {_corta(' / '.join(i['pedidos']), 500)}"
+            linha = f"[{quando}] PEDIDO em {i['onde']}: {_sem_segredo(' / '.join(i['pedidos']), 500)}"
             if respostas:
                 # a última é a que diz como terminou: ela leva a maior parte do espaço
-                antes = [_corta(x, max(150, limite // 4 // len(respostas[:-1]))) for x in respostas[:-1]][-6:]
-                linha += "\nCOMO TERMINOU: " + "\n— ".join(antes + [_corta(respostas[-1], limite)])
-        linhas[i["id"]] = _sem_segredo(linha)
+                antes = [_sem_segredo(x, max(150, limite // 4 // len(respostas[:-1]))) for x in respostas[:-1]][-6:]
+                linha += "\nCOMO TERMINOU: " + "\n— ".join(antes + [_sem_segredo(respostas[-1], limite)])
+        linhas[i["id"]] = linha
 
     def ha_lugar(i):
         nonlocal cabe

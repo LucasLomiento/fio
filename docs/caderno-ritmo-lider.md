@@ -24,6 +24,12 @@ a ponte (Python) e a janela (ui/js).
   thread): o texto guardado muda, ela ganha `editada` (a hora da edição, que conta como
   mensagem nova para a calma e o teto) e volta para `pendentes`; o Claude a vê marcada "(editada)".
 - No máximo 2 leituras por vez, menções/DM primeiro. Elas correm numa thread à parte (`_ler_fila`): o ciclo segue.
+- **Senhas e chaves não vão para o Claude** (`fio/segredos.py`): `claude._run`, o único ponto por onde qualquer texto sai,
+  troca o valor por `[escondido]` (`[hidden]`, `[oculto]`) e deixa o nome. Pega `NOME=valor` em maiúsculas (várias linhas
+  seguidas: a linha toda), "a senha é / the password is / la contraseña es", campos como `client_secret`, endereços com senha,
+  chaves de formato conhecido, chave privada e a mensagem que é só uma palavra com cara de senha. Senha solta no meio de uma
+  frase não tem como reconhecer. Sempre ligado, sem opção. O que vai ser cortado passa antes do corte. Em "reescrever", a senha
+  do próprio rascunho sai numerada (`[escondido 1]`) e volta aqui. Arquivo mandado na conversa: só o nome, nunca o conteúdo.
 - `conversations.history` só com `oldest` devolve as mais ANTIGAS do período: nenhuma leitura usa `oldest` sozinho.
 - O que pede você não espera o Claude. A mesma consulta leve traz `diretas` (última mensagem de cada DM e grupo) e
   `marcas` (marcações não lidas por canal, e `threads`): DM nova roda já a varredura de pendências (`rapida`, com as suas
@@ -33,6 +39,12 @@ a ponte (Python) e a janela (ui/js).
   chave de depois da leitura; lido, some e vale `analise.pendente_resposta`.
 - Pergunta sua sem resposta há 30 min (`SEM_RESPOSTA`) entra em Aguardando. Na conversa acompanhada, enquanto o Claude não a
   leu, ela vem de `pendencias.perguntas_seguidas` (em `pendencias.outros`, com `seguida` = a chave da conversa).
+- **Suas notas** (`c.notas`): a sua conversa com você mesmo entra sozinha nas acompanhadas (`bridge._ver_notas`; `config.notas`
+  desliga, e parar de acompanhá-la também). Só as da última semana para cá. Aqui a sua mensagem conta: lê depois de 1 min sem
+  você escrever, como numa DM; arquivo ou link sem comentário não chama o Claude. Quem lê é o Sonnet (`claude.ler_notas`), sem
+  exigir verbo nem prazo, e devolve o formato do caderno mais `projeto` em cada tarefa nova. Os nomes possíveis saem de
+  `_projetos_das_notas` (os já usados, conversas acompanhadas, pastas das rotinas e canais). Na dúvida entre dois ou três, a
+  tarefa vem com `duvida: [nomes]` e a janela pergunta: `{action:'projeto_da_nota', chave, id, projeto}` (vazio: nenhum).
 - Leitura automática desligada (Ajustes): só marca `analise_pendente` e espera o clique.
 - Falhou: espera 5, 10, 20 min… (até 2 h). Depois de 3 falhas seguidas (`c.falhas`) para de
   tentar sozinho (`ritmo.motivo:'parou'`, só pelo clique), menos quando a última foi passageira
@@ -129,12 +141,18 @@ Ações da janela:
    resumo:{texto,erro,t}|null}
   ```
 - Entregas da pessoa = tarefas abertas dos cadernos com `dono_id == uid` (a janela calcula).
-- Agenda: `D.reunioes[i].pessoa` = uid quando o evento é da agenda de alguém da equipe
-  (calendário do Thunderbird com o e-mail ou o nome da pessoa), `null` = sua. `agenda` = nome
-  do calendário.
+- Agenda: `D.reunioes` tem só as suas reuniões de hoje, lidas do app Google Calendar do Slack. Outro dia:
+  `{action:'agenda_dia', dia:'AAAA-MM-DD'}` → `{acao:'agenda_dia', dia, ok, eventos}`.
+- `entendido: {assuntos:[{titulo, resumo, entregas:[{texto, prazo, keys}], outros:[keys]}], lidos, t, erro, erro_t}`: o que o
+  Claude entendeu do que está em aberto. Ao abrir a página da pessoa com algo novo, `{action:'entender_pessoa', id, clique}`
+  faz uma leitura (Sonnet, `D.ocupado['pe:'+uid]`): até 25 itens e 8 conversas. Sem novidade não lê de novo; com a leitura
+  automática desligada, só pelo clique ("Resumir por assunto"); se falhar, espera 5 min e guarda o anterior.
 - Ações: `{action:'equipe_add', id, nome, avatar}`, `{action:'equipe_remover', id}`,
   `{action:'resumo_pessoa', id}` (Claude por clique; enquanto isso `D.ocupado['p:'+uid]='resumindo'`).
 - O Fio só vê o que você vê no Slack: canais em que você está; não as DMs dela com outras pessoas.
+
+Com `entendido`, `juntarAssuntos` põe no mesmo cartão as conversas do mesmo assunto, com o resumo, e as mensagens de verdade
+ficam em "O que aconteceu". O que o Claude ainda não leu aparece como sempre.
 
 Página da pessoa (ui/js/equipe.js, `frentesDe`): tudo o que ela tem numa mesma conversa
 (canal, ou canal + thread) fica junto, uma "frente" por conversa. Dentro dela, cada entrega
@@ -225,6 +243,17 @@ Os textos comparados no código (erros do `cdp.py`, `TEMPO_ESGOTADO`, `SEM_CLAUD
   do Slack cede lugar ao que cresce à direita: se ela ficaria com menos de 200 px (`BUSCA_MIN`), somem as palavras e ficam o
   desenho e o número. O fundo de cada botão é sólido, para a leitura não depender do tema que a pessoa deu à barra.
 
+## 3j. Setas, Ctrl+Z e avisos dentro do Slack (30/12/2026)
+
+- **Setas.** O agente (`passoNoHistorico`) manda `fio-voltar` ou `fio-avancar` para o documento da tela; se `ui/js/dentro.js` tem um
+  passo (`UI.hist`, `UI.frente`), ele anda e cancela o evento, e o Slack fica onde está. Sem passo, a seta sai da tela. Cada
+  abertura é uma visita (`data-fio-visita`), e a marca em `telaMarcas` guarda qual foi, para a volta cair no mesmo lugar. Nada é
+  gravado no histórico do Slack.
+- **Ctrl+Z.** Todo aviso com *Desfazer* entra em `VOLTAS` (`guardarVolta`, em `base.js`); ação sem aviso chama a função direto. `vale`
+  diz se ainda há o que desfazer. Num campo de texto, o Ctrl+Z é do campo. Com o foco fora da tela, o agente manda `fio-desfazer`;
+  com a lista do topo aberta, vale o último ✓ dela.
+- **Claude trabalhando.** `trabalhando(titulo, detalhe)` é o cartão para o que vai mudar a tela.
+
 ## 3g. Botão direito (22/12/2026)
 
 `ui/js/direito.js` escuta `contextmenu` na página e usa o mesmo `#menu` dos outros menus, no lugar do mouse. Campos de texto,
@@ -256,7 +285,7 @@ O que entra (`fio/projetos.py`): os arquivos `~/.claude/projects/*/*.jsonl` (ou 
 Conversa aberta na pasta, ou abaixo dela, entra inteira; aberta numa pasta acima, só os pedidos que mexeram nesta. De cada
 pedido vão o texto e como terminou (o último texto antes do fim do turno), nunca o que as ferramentas devolveram. Resposta
 curta ("sim, pode") continua o pedido anterior. Os commits vêm de `git log` em todos os branches já baixados. `fundo` manda
-respostas maiores, o README, o CLAUDE.md e os dois últimos resumos de conversa. Chaves e tokens conhecidos viram `[segredo]`.
+respostas maiores, o README, o CLAUDE.md e os dois últimos resumos de conversa. Senhas e chaves viram `[escondido]` (`fio/segredos.py`, seção 1).
 
 O período começa no último envio (pela rotina, ou o modelo mais novo) ou, sem um dos últimos 31 dias, na vez anterior.
 

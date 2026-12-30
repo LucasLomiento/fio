@@ -13,6 +13,7 @@ Para os testes:
                   passa a mostrar a conversa como não lida (e com menção, se marcar você ou for DM).
   GET  /_enviadas o que o Fio mandou (mensagens, reações, edições, agendadas que saíram).
 """
+import datetime as dt
 import itertools
 import json
 import math
@@ -32,6 +33,7 @@ USERS = {
     "U0ANA01": {"id": "U0ANA01", "name": "ana", "real_name": "Ana Prado"},
     "U0RUI01": {"id": "U0RUI01", "name": "rui", "real_name": "Rui Campos"},
     "U0BIA01": {"id": "U0BIA01", "name": "bia", "real_name": "Bia Nunes"},
+    "U0GCAL1": {"id": "U0GCAL1", "name": "googlecalendar", "real_name": "Google Calendar", "is_bot": True},
 }
 # perfil do Slack (users.info / users.list): e-mail, cargo e status ("Em reunião" até tal hora)
 PERFIS = {
@@ -56,7 +58,7 @@ def usuario(uid):
     perfil = {"real_name": u["real_name"], "display_name": pf.get("display_name", u["name"]),
               "email": pf.get("email"), "title": pf.get("title", ""), "status_text": pf.get("status_text", ""),
               "status_emoji": pf.get("status_emoji", ""), "status_expiration": ate, "image_72": None}
-    return {**u, "profile": perfil, "deleted": False, "is_bot": False, "tz": "America/Sao_Paulo",
+    return {**u, "profile": perfil, "deleted": False, "is_bot": bool(u.get("is_bot")), "tz": "America/Sao_Paulo",
             "tz_label": "Horário de Brasília", "tz_offset": -10800}
 CHANNELS = {
     "C0AURO1": {"id": "C0AURO1", "name": "proj-aurora", "is_member": True},
@@ -65,8 +67,63 @@ CHANNELS = {
     "D0ANA01": {"id": "D0ANA01", "is_im": True, "user": "U0ANA01"},
     "D0RUI01": {"id": "D0RUI01", "is_im": True, "user": "U0RUI01"},
     "D0BIA01": {"id": "D0BIA01", "is_im": True, "user": "U0BIA01"},
+    "D0GCAL1": {"id": "D0GCAL1", "is_im": True, "user": "U0GCAL1"},
     "G0GRUPO1": {"id": "G0GRUPO1", "is_mpim": True, "name": "mpdm-ana--bia--lucas-1"},
 }
+
+
+# o app Google Calendar: a tela inicial mostra um dia, trocado pelo seletor de data (blocks.actions)
+AGENDA = {"dia": dt.date.today() + dt.timedelta(days=1), "hash": 1, "pedidos": []}
+
+
+def _hora(dia, h, m=0):
+    return int(dt.datetime.combine(dia, dt.time(h, m)).timestamp())
+
+
+def eventos_agenda(dia):
+    """(início, fim, título, resposta, sala) de cada evento do dia."""
+    n = (dia - dt.date.today()).days
+    if n == 0:
+        return [(_hora(dia, 10, 30), _hora(dia, 10, 45), "Daily da equipe", "ACCEPTED", "https://meet.google.com/abc-defg-hij"),
+                (_hora(dia, 12), _hora(dia, 13), "Almoço com o fornecedor", "DECLINED", None)]
+    if n == 1:
+        return [(_hora(dia, 14), _hora(dia, 14, 30), "Revisão do guia &amp; exemplos", "NEEDS_ACTION", None),
+                (_hora(dia, 9), _hora(dia, 10), "Planejamento da Aurora", "ACCEPTED", "https://meet.google.com/klm-nopq-rst")]
+    return []
+
+
+def tela_agenda():
+    dia, blocos = AGENDA["dia"], []
+    for ini, fim, titulo, resposta, sala in eventos_agenda(dia):
+        # os que já passaram vêm sem o link
+        nome = f"<https://www.google.com/calendar/event?eid=e{ini}|{titulo}>" if fim > time.time() else titulo
+        vai = {"ACCEPTED": "\n*Going?* Yes", "DECLINED": "\n*Going?* No"}.get(resposta, "\n*Going?*") if fim > time.time() else ""
+        blocos.append({"type": "section", "block_id": f"s{ini}", "text": {"type": "mrkdwn", "text":
+                       f" *{nome}* (lucas@exemplo.com)\n<!date^{ini}^{{time}}|x>–<!date^{fim}^{{time}}|x>{vai}"},
+                       "accessory": {"type": "overflow", "action_id": f"calendar_event_overflow:e{ini}:RSVP_{resposta}", "options": []}})
+        if sala and fim > time.time():
+            blocos.append({"type": "actions", "elements": [{"type": "button", "action_id": f"calendar_event_join:e{ini}", "url": sala,
+                                                            "text": {"type": "plain_text", "text": "Join Google Meet meeting"}}]})
+        blocos.append({"type": "divider"})
+    if not blocos:
+        blocos = [{"type": "section", "text": {"type": "mrkdwn", "text": f"Your schedule for *{dia:%A, %B %d}* is clear"}}]
+    botao = lambda k, t: {"type": "button", "action_id": "calendar_agenda_" + k, "text": {"type": "plain_text", "text": t}}
+    return {"id": "V0GCAL1", "type": "home", "bot_id": "B0GCAL1", "app_installed_team_id": "T0AURORA", "state": {"values": {}},
+            "hash": f"{int(NOW)}.{AGENDA['hash']}", "blocks": [
+                {"type": "section", "text": {"type": "mrkdwn", "text": f"*<!date^{_hora(dia, 0)}^{{date_long_pretty}}|x>*"}},
+                {"type": "actions", "block_id": "barra", "elements": [botao("today", "Today"), botao("tomorrow", "Tomorrow"),
+                 {"type": "datepicker", "action_id": "calendar_agenda_datepicker"}]}, {"type": "divider"}, *blocos]}
+
+
+def mensagem_agenda():
+    """A mensagem "Today" que o app manda de manhã."""
+    hoje = dt.date.today()
+    return {"type": "message", "ts": f"{_hora(hoje, 0) + 60:.6f}", "user": "U0GCAL1", "bot_id": "B0GCAL1", "channel": "D0GCAL1",
+            "text": f"*Today* | <!date^{_hora(hoje, 0)}^{{date_long}}|x>", "attachments": [
+                {"id": n + 1, "blocks": [{"type": "section", "text": {"type": "mrkdwn", "text":
+                 f"<!date^{ini}^{{time}}|x>–<!date^{fim}^{{time}}|x> *<https://www.google.com/calendar/event?eid=e{ini}|{titulo}>* (lucas@exemplo.com)"}},
+                 {"type": "section", "text": {"type": "mrkdwn", "text": "*Going?* " + ("No" if r == "DECLINED" else "Yes")}}]}
+                for n, (ini, fim, titulo, r, _) in enumerate(eventos_agenda(hoje))]}
 
 
 def canal_busca(ch):
@@ -106,6 +163,7 @@ HISTORY = {
         m(-200, "U0ANA01", "oi! <@U0ME001> você me manda o orçamento do GitBook até amanhã?", "D0ANA01"),
     ],
 }
+HISTORY["D0GCAL1"] = [mensagem_agenda()]
 # conversas antigas (dias atrás) com respostas "minhas": o Fio aprende o jeito de escrever com elas
 ANTIGAS = [
     ("D0ANA01", -3*86400, "U0ANA01", "Lucas, consegue me mandar o relatório da migração hoje?"),
@@ -392,6 +450,8 @@ def entregar_agendadas():
 def injetar(dados):
     """POST /_injetar {channel, user, text, thread_ts?}: alguém escreve agora (testes do ritmo)."""
     ch, u, txt, th = dados.get("channel"), dados.get("user"), dados.get("text"), dados.get("thread_ts")
+    if ch == "D0EU001":   # a conversa com você mesmo só existe quando um teste escreve nela
+        CHANNELS.setdefault(ch, {"id": ch, "is_im": True, "user": "U0ME001"})
     if ch not in CHANNELS:
         return {"ok": False, "error": "channel_not_found"}
     if u not in USERS:
@@ -657,9 +717,19 @@ class H(BaseHTTPRequestHandler):
             ENVIADAS.append({"channel": ch, "thread_ts": th, "text": x["text"],
                              "arquivos": [(f["name"], f["size"]) for f in files]})
             return {"ok": True, "files": [{"id": f["id"]} for f in files]}
+        if path == "/api/blocks.actions":
+            a = json.loads(form.get("actions") or "[]")[0]
+            if a.get("action_id") != "calendar_agenda_datepicker" or not a.get("selected_date") or a.get("block_id") != "barra" \
+                    or form.get("service_id") != "B0GCAL1" or json.loads(form.get("container") or "{}").get("view_id") != "V0GCAL1":
+                return {"ok": False, "error": "invalid_arguments"}
+            AGENDA.update(dia=dt.date.fromisoformat(a["selected_date"]), hash=AGENDA["hash"] + 1)
+            AGENDA["pedidos"].append(a["selected_date"])
+            return {"ok": True}
         if path == "/api/conversations.info":
             cid = form.get("channel", "")
             ch = {**CHANNELS.get(cid, {}), **INFO.get(cid, {}), "last_read": LIDO.get(cid, f"{NOW - 60:.6f}")}
+            if cid == "D0GCAL1" and form.get("return_app_home"):
+                return {"ok": True, "channel": ch, "app_home": {"home_tab_enabled": True}, "home_view": tela_agenda()}
             return {"ok": True, "channel": ch}
         if path == "/api/users.info":
             uid = form.get("user", "")
@@ -747,7 +817,7 @@ def pagina():
 .p-view_contents{min-height:100%;background:rgb(26,29,33);color:rgb(209,210,211)}</style></head>
 <body class="sk-client-theme--dark">
 <div class="p-ia4_top_nav" data-qa="top-nav"><div class="p-ia4_top_nav__native_ui_spacer"></div>
- <div class="p-ia4_top_nav__container_wrapper"><div class="p-ia4_top_nav__left_container"></div>
+ <div class="p-ia4_top_nav__container_wrapper"><div class="p-ia4_top_nav__left_container"><button data-qa="history_back_button" onclick="history.back()">‹</button><button data-qa="history_forward_button" onclick="history.forward()">›</button></div>
   <div class="p-ia4_top_nav__middle_container"><button data-qa="top_nav_search">Pesquisar em Estúdio Norte</button></div>
   <div class="p-ia4_top_nav__right_container"><div class="p-ia4_top_nav__right_container--start"><button data-qa="slackbot-ai-button">◆</button></div>
    <div id="controles"><button>Agentes ▾</button><button>?</button></div></div></div></div>

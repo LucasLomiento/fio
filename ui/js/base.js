@@ -50,17 +50,15 @@ function hash(s){ let h=0; for(const c of String(s)) h=(h*31 + c.charCodeAt(0))|
 // Voltar e Avançar, como num navegador: cada ida a outro lugar (outra tela, outra conversa, outra
 // thread) guarda de onde você veio; voltar guarda onde você estava para poder avançar de novo
 function aqui(){
-  const lugar={sel:UI.sel||null, thread:UI.thread?.ts||null};
-  if(naFila(UI.sel)){
-    lugar.fila={itemAgora:UI.itemAgora, expandido:UI.expandido, buscaFila:UI.buscaFila};
-    lugar.rolagem=$('#main .home')?.scrollTop||0;
-  }
+  const lugar={sel:UI.sel||null, thread:UI.thread?.ts||null, rolagem:$('#main .home')?.scrollTop||0};
+  if(naFila(UI.sel)) lugar.fila={itemAgora:UI.itemAgora, expandido:UI.expandido, buscaFila:UI.buscaFila};
+  if(UI.sel==='ajustes') lugar.secao=UI.ajSecao;
   return lugar;
 }
-function mesmoLugar(a, b){ return !!a && !!b && a.sel===b.sel && a.thread===b.thread; }
-function marcarVolta(sel, thread){
+function mesmoLugar(a, b){ return !!a && !!b && a.sel===b.sel && a.thread===b.thread && (a.secao||'')===(b.secao||''); }
+function marcarVolta(sel, thread, secao){
   const de=aqui();
-  if(UI.voltando || mesmoLugar(de, {sel:sel||null, thread:thread||null})) return;
+  if(UI.voltando || mesmoLugar(de, {sel:sel||null, thread:thread||null, secao:secao||(sel==='ajustes'?de.secao:'')})) return;
   UI.frente=[];                      // caminho novo: o "avançar" de antes não vale mais
   if(mesmoLugar(UI.hist[UI.hist.length-1], de)) return;
   UI.hist.push(de); if(UI.hist.length>40) UI.hist.shift();
@@ -72,8 +70,9 @@ function irPara(v){
       abrirChat(v.sel.slice(2), {thread:v.thread||undefined, foco:false});
     } else {
       selecionar(v.sel,v.fila);
+      if(v.secao && v.secao!==UI.ajSecao) abrirSecaoAjustes(v.secao);
       const home=$('#main .home');
-      if(v.fila && home) home.scrollTop=v.rolagem;
+      if(home) home.scrollTop=v.rolagem||0;
     }
   } finally { UI.voltando=false; }
   renderTop();
@@ -112,8 +111,27 @@ function guardarSelecao(campo){
 
 // aviso rápido, com botões opcionais: toast('Salvo', [{t:'Abrir', fn}])
 // O tempo cresce com o texto e para enquanto o mouse ou o foco estão no aviso.
+// O que tinha "Desfazer" no aviso continua podendo voltar com Ctrl+Z depois que ele some, do mais novo para o mais antigo.
+// vale: se ainda há o que desfazer (a tarefa pode já ter sido reaberta por outro caminho).
+const VOLTAS=[];
+function guardarVolta(nome, fn, vale){
+  const v={nome,fn,vale}; VOLTAS.push(v); if(VOLTAS.length>30) VOLTAS.shift();
+  return ()=>{ const n=VOLTAS.indexOf(v); if(n>=0) VOLTAS.splice(n,1); fn(); };
+}
+function desfazerUltima(){
+  let v=VOLTAS.pop();
+  while(v && v.vale && !v.vale()) v=VOLTAS.pop();
+  if(!v){ toast(T`Nada para desfazer`); return; }
+  v.fn();
+  toast(T`Desfeito: ${curto(v.nome,90)}`);
+}
+// O Claude (ou o Fio) trabalhando em algo que vai mudar esta tela: um cartão, para não passar despercebido
+function trabalhando(titulo, detalhe){
+  return `<div class="trabalhando" role="status"><span class="spin"></span><span class="tx"><b>${titulo}</b>${detalhe?`<small>${detalhe}</small>`:''}</span></div>`;
+}
 function toast(t, acoes, ms){
   const el=$('#toast');
+  acoes=(acoes||[]).map(a=>a.t===T`Desfazer`?{...a,fn:guardarVolta(a.nome||t,a.fn,a.vale)}:a);
   el.innerHTML=`<span class="t">${esc(t)}</span>`+(acoes||[]).map((a,i)=>`<button class="btn sm ${i?'ghost':''}" data-ti="${i}">${esc(a.t)}</button>`).join('');
   el._acoes=acoes||[];
   lugarToast(el);
@@ -589,7 +607,7 @@ function promessasTodas(){
   const out=[];
   for(const c of seguidas()) for(const t of tarefasDe(c)) if(t.tipo==='prometi')
     out.push({...t, kind:'tarefa', onde:label(c.name), para:t.para, alvo:alvoOrigem(c, t.origem)});
-  // O núcleo já remove as promessas das conversas e threads que têm análise.
+  // O núcleo já tira as que o Claude leu: elas vêm do caderno.
   for(const p of P().promessas||[]){
     out.push({kind:'msg', key:p.key, texto:p.texto, prazo:p.prazo, onde:label(p.label), p, alvo:{channel:p.channel, thread:p.thread_ts||null, msg:p.ts}}); }
   return out.filter(x=>!feito(x.key)).map(x=>({...x, pi:prazoInfo(x.prazo)})).sort((a,b)=>a.pi.ord-b.pi.ord);

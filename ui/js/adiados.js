@@ -50,7 +50,7 @@ function opcoesAdiar(i){
     d.setHours(h<13?14:18,0,0,0);
     ops.push({t:T`Hoje às ${hhmm(d.getTime()/1000)}`,ate:d.getTime()/1000});
   }
-  const fim=situacaoAgenda()==='ok' && reunioesLocais().filter(r=>!r.pessoa && r.ini<=agora_ && agora_<r.fim).reduce((v,r)=>Math.max(v,r.fim),0);
+  const fim=situacaoAgenda()==='ok' && reunioesLocais().filter(r=>r.ini<=agora_ && agora_<r.fim).reduce((v,r)=>Math.max(v,r.fim),0);
   if(fim>agora_) ops.push({t:T`Depois da reunião`,ate:fim});
   for(const {t,quando} of rapidos) ops.push({t,ate:quando});
   return ops.filter((o,j)=>ops.findIndex(x=>Math.abs(x.ate-o.ate)<60)===j);
@@ -69,7 +69,7 @@ function adiarAcoes(alvos,ate){
   if(ate<=agora()){ toast(T`Escolha um horário futuro.`); return; }
   const desfazer=adiarQuieto(alvos,ate);
   const frase=alvos.length===1?T`Volta `:T`Voltam ${alvos.length} itens `;
-  toast(frase+voltaQuando(ate),[{t:T`Desfazer`,fn:desfazer}]);
+  toast(frase+voltaQuando(ate),[{t:T`Desfazer`,nome:alvos.length===1?alvos[0].tituloAdiar||alvos[0].texto:frase,vale:()=>alvos.some(i=>D.adiados?.[i.key]?.ate===ate),fn:desfazer}]);
 }
 // adia e devolve como desfazer
 function adiarQuieto(alvos,ate){

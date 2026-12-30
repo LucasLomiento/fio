@@ -35,7 +35,7 @@ os.environ.update({
     # lembrete e app do Slack de mentira (teste/bin-falso): "Lembrar" e "Abrir no Slack" só ficam no BIN_LOG
     "PATH": os.pathsep.join([os.path.join(AQUI, "teste", "bin-falso"), os.path.join(AQUI, "teste", "claude-falso"),
                              os.environ["PATH"]]),
-    "FIO_IDIOMA": "pt", "FIO_SEM_AVISO": "1", "FIO_AGENDA_FALSA": "1", "FIO_SLACK_PORT": str(PORT), "XDG_DATA_HOME": os.path.join(DIR, "data"),
+    "FIO_IDIOMA": "pt", "FIO_SEM_AVISO": "1", "FIO_SLACK_PORT": str(PORT), "XDG_DATA_HOME": os.path.join(DIR, "data"),
     "FIO_RITMO_ESCALA": str(ESCALA), "FAKE_CLAUDE_LOG": LOG, "FIO_CADENCIA": "2",
     "FAKE_BIN_LOG": BIN_LOG, "FIO_SLACK_BIN": os.path.join(AQUI, "teste", "bin-falso", "slack"),
     "FIO_SLACK_PERFIL": os.path.join(DIR, "slack-perfil"), "XDG_STATE_HOME": os.path.join(DIR, "state"),
@@ -279,6 +279,9 @@ def rodar() -> int:
     ok("modo líder: a entrega dela que o Claude já tinha anotado", any(
         t.get("dono_id") == "U0BIA01" and t["status"] == "aberta"
         for c in seg.values() for t in (c.get("caderno") or {}).get("tarefas") or []))
+    b.entender_pessoa("U0BIA01")
+    ent = store.data["equipe_dados"]["U0BIA01"].get("entendido") or {}
+    ok("modo líder: abrir a página junta as entregas por assunto", bool(ent.get("assuntos")) and len(chamadas()) == base + 1, str(ent)[:300])
     b.resumo_pessoa("U0BIA01")
     d = store.data["equipe_dados"]["U0BIA01"]
     ok("resumo da semana por clique", bool((d.get("resumo") or {}).get("texto")))
@@ -303,6 +306,37 @@ def rodar() -> int:
     ok("limite do plano: o painel sabe até quando", (cp.get("ritmo") or {}).get("motivo") == "limite")
     del os.environ["FAKE_CLAUDE_LIMITE"]
     store.data["claude_pausa"] = None
+
+    # 7b) agenda: o app Google Calendar do Slack, hoje sozinho e outro dia só com o clique
+    for _ in range(40):
+        if (store.data.get("agenda") or {}).get("estado") == "ok":
+            break
+        time.sleep(.5)
+    ok("reuniões de hoje pelo app do Slack, sem a recusada", [r["titulo"] for r in store.data["reunioes"]] == ["Daily da equipe"],
+       str(store.data.get("agenda")))
+    amanha = b.agenda_dia((dt.date.today() + dt.timedelta(days=1)).isoformat())
+    ok("amanhã, em ordem e com a sala", [(r["titulo"], bool(r["url"])) for r in amanha.get("eventos") or []]
+       == [("Planejamento da Aurora", True), ("Revisão do guia & exemplos", False)], str(amanha)[:200])
+    ok("ver amanhã não mexe em hoje", [r["titulo"] for r in store.data["reunioes"]] == ["Daily da equipe"])
+
+    # 7c) as suas notas: você escreve para você mesmo e, um minuto depois (aqui, encurtado), já é tarefa
+    base = len(chamadas())
+    injetar("D0EU001", "U0ME001", "sales:\n1. trocar o menu e deixar um rodape so\n2. cores do painel")
+    notas = lambda: store.data["seguidas"].get("D0EU001") or {}
+    fim = time.time() + 60
+    while time.time() < fim and not (notas().get("analise") or {}).get("tarefas"):
+        time.sleep(1)
+        ciclo()
+    feitas = [x["tipo"] for x in chamadas()[base:]]
+    ok("nota para você mesmo vira tarefa sozinha, sem verbo nem prazo", [t["texto"] for t in (notas().get("analise") or {}).get("tarefas") or []]
+       == ["trocar o menu e deixar um rodape so", "cores do painel"] and feitas.count("notas") == 1, str(notas().get("analise"))[:300] + str(feitas))
+    injetar("D0EU001", "U0ME001", "feito: cores do painel")
+    fim = time.time() + 60
+    while time.time() < fim and len((notas().get("analise") or {}).get("tarefas") or []) != 1:
+        time.sleep(1)
+        ciclo()
+    ok("escrever que fez conclui a tarefa", [t["texto"] for t in notas()["analise"]["tarefas"]] == ["trocar o menu e deixar um rodape so"],
+       str(notas().get("analise"))[:300])
 
     # 8) extras: busca, agendar envio, "me lembre se ninguém responder"
     b.buscar("hotfix")

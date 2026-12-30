@@ -30,7 +30,7 @@ def testar(casos):
         for caso in casos:
             with tempfile.TemporaryDirectory(prefix="fio-bandeja-") as tmp:
                 env = dict(os.environ, GDK_BACKEND="x11", FIO_JANELA=motor, FIO_SEM_PONTE="1",
-                           FIO_SEM_BANDEJA="0", FIO_SEM_AVISO="1", FIO_IDIOMA="pt", FIO_AGENDA_FALSA="1",
+                           FIO_SEM_BANDEJA="0", FIO_SEM_AVISO="1", FIO_IDIOMA="pt",
                            FIO_APP_ID="io.writechoice.fio.bandeja.teste", XDG_DATA_HOME=tmp, XDG_CACHE_HOME=tmp,
                            XDG_CONFIG_HOME=tmp, XDG_RUNTIME_DIR=tmp, GIO_USE_VFS="local",
                            GSETTINGS_BACKEND="memory", GTK_A11Y="none")

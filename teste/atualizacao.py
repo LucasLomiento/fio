@@ -12,6 +12,7 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.response
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -20,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fio import atualizacao, atualizacao_linux, releases, sistema  # noqa: E402
 from fio.nucleo import Nucleo  # noqa: E402
 
-POPEN, ABRE_AQUI = subprocess.Popen, atualizacao_linux._abre_aqui
+POPEN, ABRE_AQUI, ABRIR = subprocess.Popen, atualizacao_linux._abre_aqui, releases._abrir
 
 
 def abre_de_verdade(nova):
@@ -70,24 +71,72 @@ class Teste(unittest.TestCase):
         self.iniciar(patch.object(atualizacao_linux, "_abre_aqui", side_effect=abre_de_verdade))
         self.meta = manifesto()
         self.dados_arquivo = b"exemplo"
+        self.limitado = False
+        self.pagina = releases.SITE + "/tag/v1.10.0"
+        self.sha256 = hashlib.sha256(b"exemplo").hexdigest().encode() + b"  pacote\r\n"
+        self.tamanho = str(len(b"exemplo"))
         self.abrir = self.iniciar(patch.object(releases, "_abrir", side_effect=self.servidor))
 
-    def servidor(self, caminho, arquivo=False):
-        if not arquivo:
-            self.assertEqual(caminho, "/latest")
+    def servidor(self, url, arquivo=False, metodo="GET"):
+        if url == releases.API + "/latest":
+            if self.limitado:
+                raise releases.Limite("limite")
             return io.BytesIO(json.dumps(self.meta).encode())
-        self.assertIn(caminho, ("/assets/21", "/assets/22"))
-        return io.BytesIO(self.dados_arquivo)
+        site = releases.SITE + "/download/v1.10.0/"
+        nomes = [a["name"] for a in manifesto()["assets"]]
+        if url == releases.SITE + "/latest":
+            self.assertEqual(metodo, "HEAD")
+            corpo, final = b"", self.pagina
+        elif url in [site + n + ".sha256" for n in nomes]:
+            corpo, final = self.sha256, url
+        else:
+            self.assertIn(url, [site + n for n in nomes])
+            corpo, final = self.dados_arquivo if metodo == "GET" else b"", url
+        self.assertEqual(arquivo, url != releases.SITE + "/latest")
+        return urllib.response.addinfourl(io.BytesIO(corpo), {"Content-Length": self.tamanho}, final)
 
     def test_so_consulta_metadados_e_escolhe_pacote(self):
-        for win, id_ in ((True, 22), (False, 21)):
+        for win, nome in ((True, "Fio-1.10.0-setup.exe"), (False, "fio-1.10.0-linux.tar.gz")):
             sistema.WINDOWS = win
             oferta = releases.procurar()
-            self.assertEqual(oferta["_pacote"].id, id_)
+            self.assertEqual(oferta["_pacote"].nome, nome)
             self.assertEqual(oferta["versao"], "1.10.0")
             self.assertTrue(oferta["link"].endswith("/releases/tag/v1.10.0"))
         self.assertEqual(self.abrir.call_count, 2)
-        self.abrir.assert_called_with("/latest")
+        self.abrir.assert_called_with(releases.API + "/latest")
+
+    def test_consulta_limitada_usa_o_site_e_da_a_mesma_oferta(self):
+        for win in (True, False):
+            sistema.WINDOWS = win
+            self.limitado = False
+            pela_api = releases.procurar()
+            self.limitado = True
+            self.assertEqual(releases.procurar(), pela_api)
+        with patch.object(atualizacao_linux, "instalar", return_value="/fio/novo"):
+            self.assertEqual(releases.instalar(releases.procurar(), Mock()), "/fio/novo")
+        self.pagina = releases.SITE + "/tag/v1.9.9"
+        self.assertEqual(releases.procurar()["estado"], "em_dia")
+
+    def test_site_com_dados_incompletos_nao_oferece_nada(self):
+        self.limitado = True
+        for alteracao in ({"pagina": releases.SITE}, {"pagina": releases.SITE + "/tag/v2.0.0-beta"},
+                          {"pagina": "https://github.com/outra/coisa/releases/tag/v1.10.0"}, {"sha256": b""},
+                          {"sha256": b"\xff\xfe"}, {"sha256": b"123  pacote"}, {"tamanho": None}, {"tamanho": "0"},
+                          {"tamanho": "abc"}, {"tamanho": str(releases.LIMITE + 1)}):
+            with self.subTest(alteracao=alteracao), patch.multiple(self, **alteracao), self.assertRaises(releases.Erro):
+                releases.procurar()
+
+    def test_so_403_e_429_contam_como_limite(self):
+        self.abrir.side_effect = ABRIR
+        for codigo, limite in ((403, True), (429, True), (404, False), (500, False)):
+            erro = urllib.error.HTTPError(releases.API, codigo, "", {}, io.BytesIO())
+            with patch.object(releases.urllib.request.OpenerDirector, "open", side_effect=erro):
+                with self.subTest(codigo=codigo), self.assertRaises(releases.Erro) as c:
+                    releases._abrir(releases.API + "/latest")
+                self.assertEqual(isinstance(c.exception, releases.Limite), limite)
+                # o site também recusou: a mensagem chega à tela, sem repetir para sempre
+                with self.assertRaises(releases.Erro):
+                    releases.procurar()
 
     def test_nao_oferece_downgrade_nem_versao_igual(self):
         for tag in ("v1.9.9", "1.9.8", "v1.0.91"):
@@ -100,7 +149,7 @@ class Teste(unittest.TestCase):
             self.meta = {**manifesto(), **alteracao}
             with self.subTest(alteracao=alteracao), self.assertRaises(releases.Erro):
                 releases.procurar()
-        for alteracao in ({"name": "outro.tar.gz"}, {"state": "new"}, {"size": 0}, {"id": -1},
+        for alteracao in ({"name": "outro.tar.gz"}, {"state": "new"}, {"size": 0}, {"size": "7"},
                           {"size": releases.LIMITE + 1}, {"digest": None}, {"digest": "sha256:123"}):
             self.meta = manifesto()
             self.meta["assets"][0].update(alteracao)
@@ -126,7 +175,7 @@ class Teste(unittest.TestCase):
         with patch("subprocess.Popen") as executar:
             self.assertIsNone(releases.instalar(oferta, progresso.append))
         self.assertEqual(progresso[-2:], [100, None])
-        self.abrir.assert_called_with("/assets/22", arquivo=True)
+        self.abrir.assert_called_with(releases.SITE + "/download/v1.10.0/Fio-1.10.0-setup.exe", arquivo=True)
         executar.assert_called_once()
         comando = executar.call_args.args[0][-1]
         self.assertLess(comando.index("WaitForExit"), comando.index("Get-FileHash"))
@@ -322,7 +371,7 @@ class Teste(unittest.TestCase):
             app._mensagem('{"action":"atualizacao_pasta"}')
             app.store.set_config.assert_called_once_with({"atualizacoes_pasta": str(self.home)})
             self.assertEqual(app._atualizacao_publica()["estado"], "vazia")
-            self.abrir.assert_called_once_with("/latest")
+            self.abrir.assert_called_once_with(releases.API + "/latest")
         app.store.config.return_value["atualizacoes_pasta"] = str(self.home)
         app._mensagem('{"action":"atualizacao_pasta_padrao"}')
         app.store.set_config.assert_called_with({"atualizacoes_pasta": None})

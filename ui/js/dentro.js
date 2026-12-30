@@ -50,6 +50,37 @@ document.addEventListener('click',e=>{
   if(r && !b.querySelector('.agendada')) copiarAqui(r.texto);
 },true);
 
+// ---------- voltar e avançar ----------
+// As setas do Slack perguntam aqui primeiro (passoDentro, no agente): dentro da tela, cada aba, rotina, pessoa ou seção dos
+// Ajustes é um passo, e só quando eles acabam a seta sai da tela. Cada vez que ela abre é uma visita, com o caminho dela.
+{
+  const raiz=document.documentElement, visitas=new Map(), ir=window.__ir;
+  let visita='', veioNumItem=false;
+  const chegar=()=>{
+    const {fioVisita:n='',fioPasso:passo,fioItem}=raiz.dataset;
+    if(n===visita) return;
+    if(visita) visitas.set(visita,{hist:UI.hist,frente:UI.frente,lugar:aqui()});
+    const v=visitas.get(n);
+    visita=n; veioNumItem=!!fioItem;
+    UI.hist=v?.hist||[]; UI.frente=passo==='1'&&v?.frente||[];
+    if(v) irPara(v.lugar);
+  };
+  const passo=(pilha,andar)=>e=>{
+    const d=$('dialog[open]');
+    if(!d && !UI[pilha].length) return;
+    e.preventDefault();
+    if(!d) andar();
+    else if(d.dispatchEvent(new Event('cancel',{cancelable:true}))) d.close();   // um editor aberto fecha, como no Esc
+  };
+  // a tela aberta já numa pendência ou rotina: voltar sai dela, não vai para onde a tela estava antes
+  window.__ir=json=>{ ir(json); if(veioNumItem) UI.hist=[]; veioNumItem=false; };
+  document.addEventListener('fio-visita',chegar);
+  document.addEventListener('fio-voltar',passo('hist',voltar));
+  document.addEventListener('fio-avancar',passo('frente',avancar));
+  document.addEventListener('fio-desfazer',e=>{ e.preventDefault(); if(!$('dialog[open]')) desfazerUltima(); });
+  chegar();
+}
+
 // ---------- o visual ----------
 // Um cartão por grupo, uma cor por tipo e a foto de quem pediu. Em Meu dia, o que fazer de um lado e a agenda do outro.
 UI.quadros=localStorage.getItem('fio.quadros')==='1';   // aqui a lista começa por urgência
@@ -68,14 +99,24 @@ function fotoDe(i,nome){
     || (i.c?.mensagens||[]).filter(dela).at(-1)?.avatar || (D.recentes||[]).find(r=>r.tipo==='dm' && dela(r))?.avatar || null;
 }
 function peca(i){ return `<span class="peca ${i.tipo}">${forma(i.tipo)}</span>`; }
-function metaLinha(i,canal=true){
+// Quem pediu, o que você está fazendo e a entrega, ligados por um pontilhado. Os passos são botões: clicar muda a etapa.
+function trilha(i){
+  const [inicio,...passos]=etapasDe(i), quem=quemDaLinha(i), foto=quem?avatar(fotoDe(i,quem),quem,'xs'):'', espero=i.tipo==='outros';
+  const passo=e=>{
+    const cor=e.agora==='warn'?' warn':e.agora?' agora':'', dentro=(e.agora&&espero?foto:`<span class="dot${e.agora?' cheio':''}"></span>`)+esc(e.t);
+    return `<span class="ln"></span>`+(e.it?`<button class="etapa${cor}" data-it="${e.it}" title="${esc(e.dica)}"${e.marcada===undefined?'':` aria-pressed="${e.marcada}"`}>${dentro}</button>`
+      :`<span class="etapa${cor}">${dentro}</span>`);
+  };
+  return `<span class="trilha" role="group" aria-label="${T`Etapas`}"><span class="quem-fila">${espero?'':foto}${esc(inicio.t)}</span>${passos.map(passo).join('')}</span>`;
+}
+function metaLinha(i,canal=true,passos=false){
   const quem=quemDaLinha(i), espero=i.tipo==='outros', foto=quem?avatar(fotoDe(i,quem),quem,'xs'):'', direta=i.x?.tipo==='dm' || i.alvo.channel?.startsWith('D') || i.onde?.startsWith('@');
-  const onde=i.kind==='pessoal'?T`Tarefa pessoal`:canal && !direta?i.onde:'';
+  const onde=i.kind==='pessoal'?T`Tarefa pessoal`:i.c?.notas?(canal?i.onde:i.projetoNoTitulo?'':i.projeto):canal && !direta?i.onde:'';
   const selo=(t,cor='',av='')=>`<span class="selo ${cor}">${av}${esc(t)}</span>`;
   const selos=[fazendoDesde(i)?selo(T`Fazendo`,'tarefas'):'', i.pedido?selo(T`Falta responder`,'precisa'):'',
     !espero?'':i.avisado?selo(T`Hora de conferir`,'warn',foto):selo(quem?T`Aguardando ${primeiroNome(quem)}`:T`Aguardando`,'',foto)];
-  const notas=(i.notas||[]).filter(Boolean).map(n=>`<span${n===T`bloqueante`?' class="warn"':''}>${esc(n)}</span>`);
-  return `<span class="meta-fila">${selos.join('')}${onde?`<b>${esc(onde)}</b>`:''}<span class="quem-fila">${espero?'':foto}${esc(etapasDe(i)[0].t)}</span>${notas.join('')}</span>`;
+  const notas=(i.notas||[]).filter(n=>n && !(passos && i.duvida && n===T`de qual projeto?`)).map(n=>`<span${n===T`bloqueante`?' class="warn"':''}>${esc(n)}</span>`);
+  return `<span class="meta-fila">${passos?'':selos.join('')}${onde?`<b>${esc(onde)}</b>`:''}${passos?trilha(i):`<span class="quem-fila">${espero?'':foto}${esc(etapasDe(i)[0].t)}</span>`}${notas.join('')}${passos?escolhaProjeto(i):''}</span>`;
 }
 // "@você consegue ver isso?": a marcação no começo é sempre você
 function semMeuNome(t){
@@ -90,7 +131,7 @@ function linhaCartao(i,{quadro=false,ir=false}={}){
   return `<div class="item-fila${ativa?' ativa':''}" data-item="${esc(k)}">
     <div class="linha-fila" ${ir?`data-ir-item="${esc(k)}"`:'data-it="escolher"'}>${marca}<div class="corpo-fila">
       <button class="texto-fila" ${ir?'':`aria-expanded="${ativa}"`}><span>${esc(semMeuNome(i.tituloFila||i.texto))}</span>${
-        i.topico?`<span class="previa-fila">${esc(semAssunto(i.texto,i.topico))}</span>`:''}</button>${metaLinha(i,!quadro)}</div>
+        i.topico?`<span class="previa-fila">${esc(semAssunto(i.texto,i.topico))}</span>`:''}</button>${metaLinha(i,!quadro,!ir)}</div>
     <span class="prazo-fila">${foco}${quando?`<span class="quando ${i.pi.cls}" title="${esc(i.rotulo)}">${esc(quando)}</span>`:''}</span></div>
     ${ir?'':`<div class="abre-fila" ${ativa?'':'inert'}><div>${ativa?detalheFila(i,true):''}</div></div>`}</div>`;
 }
@@ -99,12 +140,35 @@ linhaFila=(i,quadro=false)=>linhaCartao(i,{quadro});
   const linha=linhaDoFechamento;
   linhaDoFechamento=(i,selecao)=>linha({...i,tituloFila:semMeuNome(i.tituloFila||i.texto)},selecao);
 }
-{ // as etapas da janela viram um botão na linha aberta
-  const detalhe=detalheFila;
-  detalheFila=(i,inline)=>{
-    const sim=!!i && !!fazendoDesde(i);
-    return !['tarefas','prometeu'].includes(i?.tipo)?detalhe(i,inline):detalhe(i,inline).replace('</div><div class="row opcoes-fila">',
-      `<button class="btn btn-fazendo" data-it="fazendo" aria-pressed="${sim}" title="${sim?T`Voltar para a fazer`:T`Marcar que você começou`}"><span class="dot"></span> ${T`Fazendo`}</button></div><div class="row opcoes-fila">`);
+// O mesmo pedido (ou a mesma thread) que virou várias tarefas é um assunto só: um cartão, com as partes embaixo do título.
+// Fica onde está a parte mais urgente; cada uma mostra o próprio prazo. O que você pôs no foco continua sozinho lá.
+function chaveAssunto(i){
+  const {channel,thread,msg}=i.alvo;
+  return channel && (thread||msg) && !i.prioridade ? (i.tipo==='outros'?'outros ':'')+channel+':'+(thread||msg) : '';
+}
+{
+  const porUrgencia=gruposFila;
+  gruposFila=(itens,filtro)=>{
+    const assuntos=new Map();
+    return porUrgencia(itens,filtro).map(g=>{
+      const blocos=[];
+      for(const i of g.itens){
+        const k=chaveAssunto(i), ja=k && assuntos.get(k);
+        if(ja){ ja.itens.push(i); continue; }
+        const b={k:k.split(' ').at(-1),itens:[i]};
+        if(k) assuntos.set(k,b);
+        blocos.push(b);
+      }
+      return {...g,n:g.itens.length,blocos};
+    }).filter(g=>g.blocos.length).map(g=>({...g,itens:g.blocos.flatMap(b=>b.itens)}));
+  };
+  mesmoCartao=(a,b)=>UI.quadros || (!!chaveAssunto(a) && chaveAssunto(a)===chaveAssunto(b));
+  cartaoFila=({blocos})=>{
+    let h='', soltas=[];
+    const fechar=()=>{ if(soltas.length) h+=`<div class="cartao">${soltas.join('')}</div>`; soltas=[]; };
+    for(const b of blocos) if(b.itens.length>1){ fechar(); h+=quadroHTML(b,false); } else soltas.push(linhaFila(b.itens[0]));
+    fechar();
+    return h;
   };
 }
 // a rotina aberta: à esquerda o que se faz agora, um cartão por passo; à direita o que serve de consulta
@@ -179,9 +243,9 @@ renderInicio=M=>{
       ${proximoPasso(d,sugestao)}${rotinasDoDia()}
       ${grupos.map(g=>cartao(esc(g.nome),g.itens,'lista:agora',corGrupo(g.nome))).join('')}
     </div><div>
-      <section class="agenda-dia cartao">${relogiosDia(d)}<p class="frase-dia">${esc(fraseAgenda(d))}</p>
-        ${d.inteiro.map(r=>`<p>${T`Dia inteiro · ${esc(r.titulo)}`}</p>`).join('')}
-        ${UI.agendaLista?listaDoDia(d):alertasAgenda(d)+linhaDoDia(d)}</section>
+      <section class="agenda-dia cartao">${relogiosDia(d)}${diaEscolhido()?outroDia(diaEscolhido()):`<p class="frase-dia">${esc(fraseAgenda(d))}</p>
+        ${d.inteiro.map(diaInteiro).join('')}
+        ${UI.agendaLista?listaDoDia(d):alertasAgenda(d)+linhaDoDia(d)}`}</section>
       ${cartao(T`Aguardando retorno`,d.esperas,'lista:outros')}
       ${outros.length?`<div class="cartao atalhos-dia">${outros.map(([sel,ic,t,n])=>`<button data-sel="${sel}">${ic}<span>${esc(cap(t))}</span><small>${n}</small></button>`).join('')}</div>`:''}
     </div></div></div>`,'meu-dia');
