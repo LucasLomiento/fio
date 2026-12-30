@@ -1167,6 +1167,7 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         if not novas:
             return False
         ctx_txt, novas_txt, mapa = caderno.numerar(contexto, novas)
+        lidas_antes = {m["ts"] for m in contexto} | ({m["ts"] for m in novas if m["ts"] not in pend} if modo in ("zero", "rever") else set())
         equipe = [p["nome"] for p in self.store.equipe()] if self.store.config().get("modo_lider") else []
         if not self._marcado(k):
             self._marcar(k, "lendo")
@@ -1187,8 +1188,11 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         try:
             # A pessoa pode ter concluído uma tarefa durante a leitura.
             res = caderno.aplicar(cad, delta, mapa, k, self.store.data["feitos"], me_id, me_nome, self._nomes(msgs), agora,
-                                  zero=(modo == "zero"))
+                                  zero=(modo == "zero"), relendo=(modo in ("zero", "rever")), lidas=lidas_antes,
+                                  andamento=self.store.data.get("andamento"))
             c["caderno"] = cad
+            if res["itens_novos"]:
+                self.store.tarefa_voltou(k, [t for t, _ in res["itens_novos"]])
             self.store.promessa_no_caderno(k, res["novas"])
             base = {x: delta.get(x) for x in ("titulo", "resumo", "me_envolve", "pendente_resposta", "pergunta",
                                               "prioridade")}
@@ -1241,10 +1245,13 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
                 self.store.evento(T("O Claude leu 1 mensagem nova em {nome}", nome=nome) if de_outros == 1 else
                                   T("O Claude leu {n} mensagens novas em {nome}", n=de_outros, nome=nome), k)
             self._avisar_tarefas_novas(k, c, res["novas"])
+        self._avisar_itens_novos(k, c, res["itens_novos"])
         # em toda leitura (também na releitura das regras novas e no Reler do zero): o que foi fechado aparece na
         # Atividade, para você conferir e desfazer
         for t in res["concluidas"]:
             self.store.evento(T("Concluída em {nome}: {tarefa}", nome=nome, tarefa=t["texto"][:70]), k)
+        for t, i in res["itens_feitos"]:
+            self.store.evento(T("Item feito em {tarefa}: {item}", tarefa=t["texto"][:60], item=i["texto"][:60]), k)
         self.store.limpar_feitos()   # o Claude já não vê o pedido: o "Já resolvi" dele não vale para o próximo
         self.store.save()
         return True
@@ -1311,6 +1318,19 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
             self._notificar(T("{n} tarefas novas em {nome}", n=len(novas), nome=nome),
                             " · ".join(t.get("texto", "")[:50] for t in novas[:3]), "tarefa", abrir=k)
         self.store.evento(T("Tarefa nova em {nome}: {tarefa}", nome=nome, tarefa=novas[0].get("texto", "")[:80]), k)
+
+    def _avisar_itens_novos(self, k: str, c: dict, novos: list[tuple]):
+        """O trabalho que você já tinha ganhou uma parte. O aviso é só do que outra pessoa pediu."""
+        for t, i in novos:
+            self.store.evento(T("Item novo em {tarefa}: {item}", tarefa=t["texto"][:60], item=i["texto"][:60]), k)
+        eu = self._me.get("userId")
+        dos_outros = [(t, i) for t, i in novos if i.get("origem") and i["origem"].get("uid") != eu]
+        if not dos_outros:
+            return
+        t, i = dos_outros[0]
+        texto = i["texto"][:90] if len(dos_outros) == 1 else " · ".join(i["texto"][:50] for _, i in dos_outros[:3])
+        self._notificar(T("Item novo em {tarefa}", tarefa=t["texto"][:70]) if len({t["id"] for t, _ in dos_outros}) == 1
+                        else T("{n} itens novos em {nome}", n=len(dos_outros), nome=c.get("name", k)), texto, "tarefa", abrir=k)
 
     # ---- modo líder ---------------------------------------------------------
     def pedir_equipe(self, uid: Optional[str] = None):

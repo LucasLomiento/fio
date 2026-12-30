@@ -299,7 +299,7 @@ def caderno():
                 "prazo": quando(1, 17), "bloqueante": False, "para": "Rui Campos"}
         decisoes = ["Orçamento do GitBook vai para a Ana até amanhã", "A planilha do cliente é a base do orçamento"]
 
-    out = {**base, "tarefas_novas": [], "tarefas_concluidas": [], "tarefas_alteradas": [], "decisoes_novas": []}
+    out = {**base, "tarefas_novas": [], "itens_novos": [], "tarefas_concluidas": [], "tarefas_alteradas": [], "decisoes_novas": []}
     if r["vazio"] or r["zero"]:
         out["decisoes_novas"] = [{"texto": d, "msg": melhor(d, todas)} for d in decisoes]
     if r["vazio"]:
@@ -337,9 +337,19 @@ def caderno():
         if x["n"] in usadas or primeiro(x["de"]) == primeiro(eu) or not pede_a_mim(x["texto"], eu):
             continue
         txt = pedido_em_tarefa(x["texto"], x["de"])
+        # "… também" sobre um trabalho que já está no caderno, aberto ou feito: mais uma parte dele
+        meu = max((t for t in r["abertas"] + r["feitas"] if t["dono"] == "eu"), default=None,
+                  key=lambda t: len(palavras(t["texto"]) & palavras(x["texto"])))
+        if re.search(r"\btamb[ée]m\b", x["texto"], re.I) and meu and len(palavras(meu["texto"]) & palavras(x["texto"])) > 1:
+            out["itens_novos"].append({"tarefa": meu["id"], "texto": txt, "msg": x["n"]})
+            extra.append(f"{x['de'].split(' ')[0]} pediu mais uma parte: {txt[:1].lower() + txt[1:]}.")
+            break
         if any(parecida(txt, j) for j in ja):
             continue
-        out["tarefas_novas"].append({"texto": txt, "dono": "eu", "tipo": "pediram", "prazo": prazo_do(x["texto"]),
+        # "pode migrar o site: guias; blog; rodapé?" é um trabalho com três partes
+        partes = [p.strip(" ?.!") for p in txt.partition(":")[2].split(";")] if ";" in txt.partition(":")[2] else []
+        txt = txt.partition(":")[0] if partes else txt
+        out["tarefas_novas"].append({"texto": txt, "dono": "eu", "tipo": "pediram", "itens": partes, "prazo": prazo_do(x["texto"]),
                                      "bloqueante": False, "para": x["de"], "msg": x["n"]})
         out.update(pendente_resposta=True, pergunta=f"{x['de'].split(' ')[0]}: {x['texto'].strip()[:140]}",
                    prioridade="alta", me_envolve=True)

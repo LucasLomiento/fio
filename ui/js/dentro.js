@@ -115,8 +115,10 @@ function metaLinha(i,canal=true,passos=false){
   const selo=(t,cor='',av='')=>`<span class="selo ${cor}">${av}${esc(t)}</span>`;
   const selos=[fazendoDesde(i)?selo(T`Fazendo`,'tarefas'):'', i.pedido?selo(T`Falta responder`,'precisa'):'',
     !espero?'':i.avisado?selo(T`Hora de conferir`,'warn',foto):selo(quem?T`Aguardando ${primeiroNome(quem)}`:T`Aguardando`,'',foto)];
-  const notas=(i.notas||[]).filter(n=>n && !(passos && i.duvida && n===T`de qual projeto?`)).map(n=>`<span${n===T`bloqueante`?' class="warn"':''}>${esc(n)}</span>`);
-  return `<span class="meta-fila">${passos?'':selos.join('')}${onde?`<b>${esc(onde)}</b>`:''}${passos?trilha(i):`<span class="quem-fila">${espero?'':foto}${esc(etapasDe(i)[0].t)}</span>`}${notas.join('')}${passos?escolhaProjeto(i):''}</span>`;
+  const trabalho=ehTrabalho(i), notas=(i.notas||[]).filter(n=>n && !(passos && i.duvida && n===T`de qual projeto?`)).map(n=>`<span${n===T`bloqueante`?' class="warn"':''}>${esc(n)}</span>`);
+  // o trabalho mostra o andamento; os passos dele são os itens, no cartão aberto
+  if(trabalho) return `<span class="meta-fila"><span class="quem-fila">${foto}${esc(etapasDe(i)[0].t)}</span>${onde?`<span class="canal-fila">${esc(onde)}</span>`:''}${miniProgresso(i)}${selos.join('')}${notas.join('')}${passos?escolhaProjeto(i):''}</span>`;
+  return `<span class="meta-fila">${passos?'':selos.join('')}${onde?`<b>${esc(onde)}</b>`:''}${passos?trilha(i):`<span class="quem-fila">${espero?'':foto}${esc(etapasDe(i)[0].t)}</span>`}${notas.join('')}</span>`;
 }
 // "@você consegue ver isso?": a marcação no começo é sempre você
 function semMeuNome(t){
@@ -125,14 +127,14 @@ function semMeuNome(t){
 }
 function linhaCartao(i,{quadro=false,ir=false}={}){
   const k=registrar(i.kind==='cobrar'?'cobrar':TIPO_ITEM[i.tipo],i), ativa=!ir && UI.expandido===k;
-  const marca=i.tipo==='tarefas'?`<button class="marcar-fila" data-it="concluir" aria-label="${T`Concluir ${esc(i.texto)}`}" title="${T`Marcar como feita`}">${ICON.check}</button>`:peca(i);
+  const marca=ehTrabalho(i)?bolinha(i):peca(i);
   const comPrazo=i.pi.cls && i.rotulo===i.pi.txt, quando=comPrazo?i.pi.curto||i.rotulo:i.rotulo===T`sem prazo`?'':i.rotulo;
   const foco=i.prioridade?`<span class="foco-marca" role="img" title="${T`Foco de hoje`}" aria-label="${T`Foco de hoje`}">${ICON.flag}</span>`:'';
   return `<div class="item-fila${ativa?' ativa':''}" data-item="${esc(k)}">
     <div class="linha-fila" ${ir?`data-ir-item="${esc(k)}"`:'data-it="escolher"'}>${marca}<div class="corpo-fila">
-      <button class="texto-fila" ${ir?'':`aria-expanded="${ativa}"`}><span>${esc(semMeuNome(i.tituloFila||i.texto))}</span>${
+      <button class="texto-fila" ${ir?'':`aria-expanded="${ativa}"`}><span>${esc(semMeuNome(i.tituloFila||i.texto))}${seloNovos(i)}</span>${
         i.topico?`<span class="previa-fila">${esc(semAssunto(i.texto,i.topico))}</span>`:''}</button>${metaLinha(i,!quadro,!ir)}</div>
-    <span class="prazo-fila">${foco}${quando?`<span class="quando ${i.pi.cls}" title="${esc(i.rotulo)}">${esc(quando)}</span>`:''}</span></div>
+    <span class="prazo-fila">${foco}${quando?`<span class="quando ${i.pi.cls}" title="${esc(i.rotulo)}">${esc(quando)}</span>`:''}${!ir && ehTrabalho(i)?entregaTrabalho(i):''}</span></div>
     ${ir?'':`<div class="abre-fila" ${ativa?'':'inert'}><div>${ativa?detalheFila(i,true):''}</div></div>`}</div>`;
 }
 linhaFila=(i,quadro=false)=>linhaCartao(i,{quadro});
@@ -166,7 +168,13 @@ function chaveAssunto(i){
   cartaoFila=({blocos})=>{
     let h='', soltas=[];
     const fechar=()=>{ if(soltas.length) h+=`<div class="cartao">${soltas.join('')}</div>`; soltas=[]; };
-    for(const b of blocos) if(b.itens.length>1){ fechar(); h+=quadroHTML(b,false); } else soltas.push(linhaFila(b.itens[0]));
+    for(const b of blocos){
+      if(b.itens.length>1){ fechar(); h+=quadroHTML(b,false); continue; }
+      const trabalho=ehTrabalho(b.itens[0]);   // cada trabalho é um cartão; os pedidos curtos seguem juntos num só
+      if(trabalho) fechar();
+      soltas.push(linhaFila(b.itens[0]));
+      if(trabalho) fechar();
+    }
     fechar();
     return h;
   };

@@ -25,7 +25,7 @@ import re
 import time
 from typing import Callable, Optional
 
-from . import segredos
+from . import itens as partes, segredos
 
 MAX_DECISOES = 15
 MAX_FEITAS = 40
@@ -38,7 +38,7 @@ FEITAS_NO_CADERNO = 10
 ABERTAS_NO_CADERNO = 40   # o Claude vê no máximo tantas abertas (as mais recentes)
 PARADA = 30 * 86400       # tarefa aberta sem nenhum sinal há tanto tempo sai do caderno
 
-REGRAS = 3                # versão das regras de leitura (sobe quando o que se anota muda)
+REGRAS = 4                # versão das regras de leitura (sobe quando o que se anota muda)
 
 TIPOS_MEUS = ("pediram", "prometi", "minha")
 # de outra pessoa: "pedi" = você pediu; "outros" = entre outras pessoas ("equipe" = o nome antigo)
@@ -178,12 +178,18 @@ def texto(cad: dict, k: str, feitos: dict, me_nome: str, zero: bool = False, sem
             if t.get("nao_por"):   # o Desfazer: o Claude sabe que aquela prova não valeu
                 extra.append("reaberta por ele: só conta mensagem depois de " + _data(max(float(x) for x in t["nao_por"])))
             linhas.append(f"T{t['id']} · {dono} · {t['texto']} ({', '.join(x for x in extra if x)})")
+            for i in t.get("itens") or []:
+                nota = " (feita)" if i.get("feito") else ""
+                if i.get("nao_por") and not nota:
+                    nota = " (reaberta por ele: só conta mensagem depois de " + _data(max(float(x) for x in i["nao_por"])) + ")"
+                linhas.append(f"  T{i['id']} · parte de T{t['id']} · {i['texto']}{nota}")
     if feitas:
-        linhas.append("Tarefas já feitas (não recrie):")
+        linhas.append("Tarefas já feitas (não recrie; o que pedirem a mais sobre uma delas vai em itens_novos):")
         feitas.sort(key=lambda t: t.get("feita_em") or t.get("criada") or 0)
         for t in feitas[-FEITAS_NO_CADERNO:]:
             dono = "eu" if t.get("dono") == "eu" else t.get("dono") or "?"
-            linhas.append(f"T{t['id']} · {dono} · {t['texto']}")
+            ps = "; ".join(i["texto"] for i in t.get("itens") or [])
+            linhas.append(f"T{t['id']} · {dono} · {t['texto']}" + (f" (partes: {ps})" if ps else ""))
     return "\n".join(linhas) if linhas else "(vazio: é a primeira leitura desta conversa)"
 
 
@@ -263,12 +269,17 @@ def _origem(m: Optional[dict]) -> Optional[dict]:
 
 
 def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Optional[str], me_nome: str,
-            nomes: dict, agora: Optional[float] = None, zero: bool = False) -> dict:
-    """Aplica o que o Claude devolveu. Devolve {"novas": [...], "concluidas": [...]}."""
+            nomes: dict, agora: Optional[float] = None, zero: bool = False, relendo: bool = False,
+            lidas=(), andamento: Optional[dict] = None) -> dict:
+    """Aplica o que o Claude devolveu. relendo: a conversa inteira de novo (as tarefas soltas podem virar partes de um
+    trabalho só). lidas: os ts que ele já tinha lido antes. andamento: o que você marcou como fazendo.
+    Devolve {"novas": [tarefas], "concluidas": [tarefas], "paradas": n, "reabertas": [tarefas],
+    "itens_novos" e "itens_feitos": [(tarefa, item)]}."""
     agora = agora or time.time()
     tarefas = cad.setdefault("tarefas", [])
     por_id = {t["id"]: t for t in tarefas}
-    res = {"novas": [], "concluidas": [], "paradas": 0}
+    feitos = dict(feitos)   # a tarefa que volta a abrir aqui já conta como aberta até o fim (quem grava é o Store)
+    res = {"novas": [], "concluidas": [], "paradas": 0, "reabertas": [], "itens_novos": [], "itens_feitos": []}
     if not isinstance(delta, dict):
         delta = {}
 
@@ -300,10 +311,28 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
     # concluídas: só com a mensagem que mostra (e não uma que você já disse que não conta). A lista de conferência
     # (uma linha por tarefa aberta) e, das respostas de antes dela, a das concluídas
     concluidas = [x for x in itens("tarefas_conferidas") if x.get("situacao") == "feita"] + itens("tarefas_concluidas")
+    da_parte = {i["id"]: (t, i) for t in tarefas if not feita(k, t, feitos) for i in t.get("itens") or []}
+
+    def provar(t, i, m):
+        """Uma parte feita: só com a mensagem que mostra, de depois do pedido e da última que você recusou."""
+        pedida = (i.get("origem") or t.get("origem") or {}).get("ts")
+        if i.get("feito") or float(m["ts"]) <= max(float(x or 0) for x in [pedida, *(i.get("nao_por") or [])]):
+            return
+        i.update(feito=agora, fazendo=None, prova=_origem(m))
+        i.pop("novo", None)
+        res["itens_feitos"].append((t, i))
+
     for x in concluidas:
         t = por_id.get(x.get("id"))
         m = msg(x.get("msg"))
+        if m and x.get("id") in da_parte:
+            provar(*da_parte[x["id"]], m)
+            continue
         if not t or t.get("status") != "aberta" or not m:
+            continue
+        if t.get("itens"):   # o trabalho todo pronto marca as partes: quem conclui a tarefa é você
+            for i in t["itens"] if not feita(k, t, feitos) else ():
+                provar(t, i, m)
             continue
         # reaberta por você: só conta mensagem depois da que você recusou (outra mais antiga do mesmo assunto,
         # como um "QA pronto" antes do "all done", fecharia de novo na leitura seguinte)
@@ -316,7 +345,37 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
         t["status"], t["feita_em"], t["prova"] = "feita", agora, _origem(m)
         res["concluidas"].append(t)
 
+    if relendo:
+        for x in itens("trabalhos"):
+            _juntar(cad, x, k, feitos, andamento or {}, agora)
+        tarefas = cad["tarefas"]
+        por_id = {t["id"]: t for t in tarefas}
+
+    soltas = []   # a parte de uma tarefa que não existe, ou que é de outra pessoa: entra como tarefa, não se perde
+    for x in itens("itens_novos"):
+        txt, m, t = partes.limpo(x.get("texto")), msg(x.get("msg")), por_id.get(x.get("tarefa"))
+        t = t or next((t for t in tarefas for i in t.get("itens") or [] if i["id"] == x.get("tarefa")), None)
+        if not any(len(p) > 2 for p in palavras(txt)):
+            continue
+        if not t or t.get("dono") != "eu":
+            soltas.append({"texto": txt, "msg": x.get("msg"), "dono": t["dono"] if t else "eu",
+                           "tipo": t["tipo"] if t else "minha" if m and me_id and m.get("user") == me_id else "pediram"})
+            continue
+        voltou = feita(k, t, feitos)
+        i = _mais_uma(cad, t, txt, m, k, feitos, not m or m["ts"] in lidas, andamento or {}, agora)
+        if i:
+            if not relendo or voltou:
+                i["novo"] = True
+                res["itens_novos"].append((t, i))
+            if voltou:
+                feitos.pop(chave_tarefa(k, t), None)
+                res["reabertas"].append(t)
+
+    da_parte = {i["id"]: i for t in tarefas for i in t.get("itens") or []}
     for x in itens("tarefas_alteradas"):
+        i = da_parte.get(x.get("id"))
+        if i and not i.get("feito") and not i.get("seu") and partes.limpo(x.get("texto")):
+            i["texto"] = partes.limpo(x["texto"])
         t = por_id.get(x.get("id"))
         if not t or t.get("status") != "aberta":
             continue
@@ -341,7 +400,7 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
             return False
         return palavras(t["texto"]) == w if feita(k, t, feitos) else parecidas(w, palavras(t["texto"]))
 
-    for x in itens("tarefas_novas"):
+    for x in itens("tarefas_novas") + soltas:
         txt = x.get("texto").strip() if isinstance(x.get("texto"), str) else ""
         w = palavras(txt)
         if not any(len(p) > 2 for p in w):
@@ -355,10 +414,16 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
         if tipo not in TIPOS_MEUS + TIPOS_OUTROS or tipo == "equipe":
             tipo = _tipo_para(dono, tipo)
         ja = next((t for t in recentes if repete(w, dono_id or dono, t)), None)
+        # as partes são só das suas tarefas: do que é de outra pessoa, cada entrega é uma tarefa
+        separadas = _separadas(x.get("itens"), ja) if dono == "eu" else []
         if ja:
             if not feita(k, ja, feitos):
                 ja["visto"] = agora   # o Claude listou de novo: a tarefa continua viva
+                if separadas and not ja.get("itens"):
+                    ja["itens"] = [_numerado(cad, p) for p in separadas]
             continue
+        if any(palavras(i["texto"]) == w for t in recentes if t.get("dono") == dono for i in t.get("itens") or []):
+            continue   # já é uma parte de um trabalho dele
         m = msg(x.get("msg"))
         t = {"id": cad.get("prox", 1), "texto": txt[:200], "dono": dono, "dono_id": dono_id, "tipo": tipo,
              "prazo": _prazo(x.get("prazo")), "bloqueante": bool(x.get("bloqueante")), "para": x.get("para"),
@@ -371,6 +436,8 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
         elif len(set(nomes_pr)) > 1:
             t["duvida"] = list(dict.fromkeys(nomes_pr))[:3]
         cad["prox"] = t["id"] + 1
+        if separadas:
+            t["itens"] = [_numerado(cad, p) for p in separadas]
         tarefas.append(t)
         recentes.append(t)
         res["novas"].append(t)
@@ -390,12 +457,101 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
     return res
 
 
+def _numerado(cad: dict, texto: str, **mais) -> dict:
+    """Um item novo, com o próximo número do caderno (as partes e as tarefas dividem a numeração)."""
+    i = partes.novo(cad.get("prox", 1), texto, **mais)
+    cad["prox"] = i["id"] + 1
+    return i
+
+
+def _separadas(v, t: Optional[dict] = None) -> list[str]:
+    """As partes que o Claude deu a uma tarefa: sem repetir nem trazer de volta as que você tirou. Uma só não é lista."""
+    vistas = [palavras(x["item"]["texto"]) for x in (t or {}).get("tirados") or []]
+    out = []
+    for txt in map(partes.limpo, v if isinstance(v, list) else []):
+        w = palavras(txt)
+        if any(len(p) > 2 for p in w) and w not in vistas:
+            vistas.append(w)
+            out.append(txt)
+    return out[:partes.MAX_ITENS] if len(out) > 1 else []
+
+
+def _mais_uma(cad, t, txt, m, k, feitos, ja_lida, andamento, agora) -> Optional[dict]:
+    """Uma parte a mais num trabalho que já está no caderno. O concluído volta a abrir, só com um pedido que o Claude
+    não tinha lido ou de depois da conclusão."""
+    w, ts, lista = palavras(txt), float(m["ts"]) if m else agora, t.get("itens") or []
+    fechada = max(float(t.get("feita_em") or 0), float(feitos.get(chave_tarefa(k, t)) or 0)) if feita(k, t, feitos) else 0
+    if fechada and ja_lida and ts <= fechada:
+        return None
+    if not fechada and not lista and parecidas(w, palavras(t["texto"])):
+        return None   # é a própria tarefa
+    for i in lista:   # a parte feita só se repete com um pedido novo, de depois dela
+        if parecidas(w, palavras(i["texto"])) and (not i.get("feito") or w != palavras(i["texto"]) or ts <= i["feito"]):
+            return None
+    if len(lista) >= partes.MAX_ITENS or any(
+            parecidas(w, palavras(x["item"]["texto"])) and ts <= x["t"] for x in t.get("tirados") or []):
+        return None
+    if fechada:
+        for i in lista:   # você concluiu com partes em aberto: elas não voltam
+            i["feito"] = i.get("feito") or fechada
+        t["status"], t["feita_em"], t["prova"] = "aberta", None, None
+    elif not lista:       # a tarefa simples vira a primeira parte dela mesma
+        lista = [_numerado(cad, t["texto"], origem=t.get("origem"), fazendo=andamento.get(chave_tarefa(k, t)))]
+    i = _numerado(cad, txt, origem=_origem(m))
+    t["itens"], t["visto"] = [*lista, i], agora
+    return i
+
+
+def _juntar(cad, x, k, feitos, andamento, agora):
+    """As suas tarefas que são partes do mesmo trabalho viram uma só: x = {id, texto, partes: [{id, texto}]}. id é a que
+    fica; a parte com o número de outra leva o estado dela (feita, fazendo). Prazo diferente continua separado."""
+    meus = {t["id"]: t for t in cad["tarefas"] if t.get("dono") == "eu"}
+    alheias = {t["id"] for t in cad["tarefas"]} - set(meus)
+    t = meus.get(x.get("id"))
+    if not t or t.get("itens") or feita(k, t, feitos):
+        return
+    prazo, juntas, dadas = t.get("prazo"), [], []
+    tirados = [palavras(y["item"]["texto"]) for y in t.get("tirados") or []]
+    for p in x["partes"] if isinstance(x.get("partes"), list) else []:
+        if not isinstance(p, dict) or p.get("id") in alheias:
+            continue
+        txt = partes.limpo(p.get("texto"))
+        velha = meus.get(p.get("id")) or next((o for o in meus.values() if o is not t and palavras(o["texto"]) == palavras(txt)), None)
+        txt = txt or (velha or {}).get("texto", "")
+        if not palavras(txt) or palavras(txt) in tirados or any(palavras(txt) == palavras(d[0]) for d in dadas):
+            continue
+        if velha and velha is not t:
+            if velha in juntas or velha.get("itens") or (prazo and velha.get("prazo") and velha["prazo"] != prazo):
+                continue
+            prazo = prazo or velha.get("prazo")
+            juntas.append(velha)
+        dadas.append((txt, velha))
+    if len(dadas) < 2:
+        return
+    lista = []
+    for txt, velha in dadas:
+        if not velha or velha is t:
+            lista.append(_numerado(cad, txt))
+            continue
+        i = partes.novo(velha["id"], txt, origem=velha.get("origem"), nao_por=velha.get("nao_por"), prova=velha.get("prova"),
+                        fazendo=andamento.get(chave_tarefa(k, velha)))
+        if feita(k, velha, feitos):
+            i["feito"], i["fazendo"] = float(velha.get("feita_em") or feitos.get(chave_tarefa(k, velha)) or agora), None
+        lista.append(i)
+    t["texto"] = partes.limpo(x.get("texto")) or t["texto"]
+    t["prazo"], t["itens"], t["visto"] = prazo, lista, agora
+    t["bloqueante"] = any(o.get("bloqueante") for o in [t, *juntas])
+    fora = {o["id"] for o in juntas}
+    cad["tarefas"] = [o for o in cad["tarefas"] if o["id"] not in fora]
+
+
 def visao(cad: dict, k: str, me_id: Optional[str], base: dict) -> dict:
     """O "analise" que a janela entende: suas tarefas, o que você espera dos outros, decisões, feitas."""
     meus = [t for t in cad.get("tarefas", []) if t.get("dono") == "eu" or (me_id and t.get("dono_id") == me_id)]
     tarefas = [{"id": t["id"], "texto": t["texto"], "prazo": t.get("prazo"), "bloqueante": t.get("bloqueante", False),
                 "tipo": t.get("tipo") if t.get("tipo") in TIPOS_MEUS else "minha", "para": t.get("para"),
-                "origem": t.get("origem"), **{x: t[x] for x in ("projeto", "duvida") if t.get(x)}}
+                "origem": t.get("origem"), **{x: t[x] for x in ("projeto", "duvida") if t.get(x)},
+                **({"itens": partes.da_janela(t)} if t.get("itens") else {})}
                for t in meus if t.get("status") == "aberta"]
     aguardando = [{"id": t["id"], "quem": t.get("dono") or "?", "quem_id": t.get("dono_id"), "o_que": t["texto"],
                    "desde": t.get("criada"), "prazo": t.get("prazo"), "origem": t.get("origem")}

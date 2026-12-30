@@ -424,8 +424,10 @@ _TAREFA_NOVA = {
         "bloqueante": {"type": "boolean"},
         "para": {"type": ["string", "null"], "description": "quem espera por isso (nome, ou o cliente) ou null"},
         "msg": {"type": ["integer", "null"], "description": "número (#) da mensagem de onde a tarefa saiu"},
+        "itens": {"type": "array", "items": {"type": "string"},
+                  "description": "as partes do trabalho, curtas, começando por verbo, na ordem de fazer; vazio quando é uma coisa só ou de outra pessoa"},
     },
-    "required": ["texto", "dono", "tipo", "prazo", "bloqueante", "para", "msg"],
+    "required": ["texto", "dono", "tipo", "prazo", "bloqueante", "para", "msg", "itens"],
 }
 
 _CADERNO_SCHEMA = {
@@ -441,6 +443,14 @@ _CADERNO_SCHEMA = {
         "pergunta_msg": {"type": ["integer", "null"], "description": "número (#) da mensagem desse pedido, ou null"},
         "prioridade": {"type": "string", "enum": ["alta", "media", "baixa"]},
         "tarefas_novas": {"type": "array", "items": _TAREFA_NOVA},
+        "itens_novos": {
+            "type": "array",
+            "description": "partes a mais de uma tarefa dele que já está no caderno",
+            "items": {"type": "object", "additionalProperties": False,
+                      "properties": {"tarefa": {"type": "integer", "description": "o número (T) da tarefa"},
+                                     "texto": {"type": "string"}, "msg": {"type": ["integer", "null"]}},
+                      "required": ["tarefa", "texto", "msg"]},
+        },
         # uma linha por tarefa aberta: com a lista para preencher, o Claude confere cada uma (antes, só o que lhe
         # ocorria; um "all done" do trabalho inteiro não fechava as partes e a entrega combinada antes)
         "tarefas_conferidas": {
@@ -466,8 +476,25 @@ _CADERNO_SCHEMA = {
         },
     },
     "required": ["titulo", "resumo", "assunto", "me_envolve", "pendente_resposta", "pergunta", "pergunta_msg", "prioridade",
-                 "tarefas_novas", "tarefas_conferidas", "tarefas_alteradas", "decisoes_novas"],
+                 "tarefas_novas", "itens_novos", "tarefas_conferidas", "tarefas_alteradas", "decisoes_novas"],
 }
+
+# só ao ler a conversa inteira de novo: as tarefas que o Fio anotou soltas viram partes de um trabalho só
+_TRABALHOS = {
+    "type": "array",
+    "items": {"type": "object", "additionalProperties": False,
+              "properties": {
+                  "id": {"type": "integer", "description": "o número (T) da tarefa dele que fica, a principal"},
+                  "texto": {"type": "string", "description": "o nome do trabalho inteiro, começando por verbo"},
+                  "partes": {"type": "array", "items": {
+                      "type": "object", "additionalProperties": False,
+                      "properties": {"id": {"type": ["integer", "null"], "description": "o número da tarefa que vira esta parte, ou null"},
+                                     "texto": {"type": "string"}},
+                      "required": ["id", "texto"]}}},
+              "required": ["id", "texto", "partes"]},
+}
+_RELEITURA_SCHEMA = {**_CADERNO_SCHEMA, "properties": {**_CADERNO_SCHEMA["properties"], "trabalhos": _TRABALHOS},
+                     "required": [*_CADERNO_SCHEMA["required"], "trabalhos"]}
 
 
 def ler_conversa(me_nome: str, canal: str, caderno_txt: str, contexto_txt: str, novas_txt: str,
@@ -486,6 +513,7 @@ def ler_conversa(me_nome: str, canal: str, caderno_txt: str, contexto_txt: str, 
         " tarefa de quem recebeu o pedido, para = quem pediu. O dono é o nome como aparece nas mensagens."
         " Não é tarefa: cumprimento, agradecimento, o que a própria conversa já mostra feito."
     )
+    juntar = primeira and re.search(r"^T\d+ · eu · ", caderno_txt, re.M)
     system = _sistema(me_nome, escrever=False) + (
         " Você mantém o CADERNO de uma conversa do Slack: do que se trata, decisões e tarefas numeradas (T1, T2…)."
         " Cada mensagem vem numa linha só; ⏎ é uma quebra de linha dentro da mesma mensagem."
@@ -495,7 +523,18 @@ def ler_conversa(me_nome: str, canal: str, caderno_txt: str, contexto_txt: str, 
         " tarefas_novas: só o que ainda não está nas listas de tarefas do caderno (abertas ou feitas), nem com outras"
         " palavras; o que só aparece em 'Do que se trata', nas decisões ou no resumo NÃO está anotado e entra como"
         " tarefa; msg = o número (#) da mensagem de onde saiu."
-        " tarefas_conferidas: uma linha para CADA tarefa aberta do caderno (T…), sem pular nenhuma, de qualquer pessoa:"
+        f" itens: um trabalho com várias partes pedido a {me_nome}, ou assumido por ele, é UMA tarefa só, com o nome do"
+        " trabalho em texto e uma parte por item. Ex.: 'Migrar o site da Aurora' com os itens 'Migrar os guias', 'Migrar a"
+        " referência da API' e 'Conferir as páginas migradas'. É uma parte cada coisa que dá para entregar e marcar"
+        " separado: cada produto, documento, página ou etapa que as mensagens citam. Não invente etapa que ninguém citou"
+        " e não parta uma ação simples ('mandar a planilha' não tem itens). Pedidos de trabalhos diferentes, ou com prazos"
+        " diferentes, são tarefas separadas. Tarefa de outra pessoa: itens vazio, e cada entrega dela é uma tarefa."
+        " itens_novos: o que apareceu a mais no mesmo trabalho de uma tarefa dele que já está no caderno, aberta ou feita:"
+        " não crie outra tarefa, ponha a parte aqui, com tarefa = o número (T) dela. Vale também para a que está em 'Tarefas já"
+        " feitas': com 'Revisar o contrato' já feita, 'faltou a cláusula de prazo no contrato' é uma parte nova dela, não uma"
+        " tarefa nova. Assunto diferente é tarefa nova."
+        " tarefas_conferidas: uma linha para CADA tarefa aberta do caderno (T…), sem pular nenhuma, de qualquer pessoa,"
+        " e uma para cada 'parte de T…' que não está feita:"
         " situacao 'feita' quando alguma mensagem (nova ou já lida) mostra que ela foi feita ou cancelada, com msg = o"
         " número (#) dessa mensagem; 'aberta', com msg null, quando nada mostra isso. Conta como feita: (1) quem devia"
         " fazer, ou quem esperava, diz que fez ou que não precisa mais ('subi', 'feito', 'entreguei', 'pode esquecer',"
@@ -517,6 +556,12 @@ def ler_conversa(me_nome: str, canal: str, caderno_txt: str, contexto_txt: str, 
         + (" Desta vez as mensagens NOVAS são a conversa inteira (ou o fim dela): registre as tarefas que continuam"
            " abertas no fim da conversa e ainda não estão no caderno, e confira as abertas do caderno contra a conversa"
            " toda." if primeira else "")
+        + (f" trabalhos: as tarefas abertas de {me_nome} (dono eu) que são partes do mesmo trabalho viram uma só: id = a"
+           " principal, texto = o nome do trabalho, partes = cada parte, na ordem de fazer, com id = o número da tarefa que"
+           " vira essa parte, ou null quando a parte só aparece no texto de uma tarefa ou nas mensagens. Uma tarefa que"
+           " sozinha já reúne várias coisas ('Migrar os guias, a API e o blog') também entra, com uma parte para cada."
+           " Não junte trabalhos diferentes nem prazos diferentes; tarefa simples e tarefa de outra pessoa não entram."
+           if juntar else "")
     )
     partes = [f"Conversa: {canal}.", "CADERNO:\n" + caderno_txt]
     if equipe:
@@ -524,7 +569,7 @@ def ler_conversa(me_nome: str, canal: str, caderno_txt: str, contexto_txt: str, 
     if contexto_txt:
         partes.append("Mensagens já lidas (contexto):\n" + contexto_txt)
     partes.append("Mensagens NOVAS:\n" + (novas_txt or "(nenhuma)"))
-    res = _run(system, "\n\n".join(partes), _CADERNO_SCHEMA)
+    res = _run(system, "\n\n".join(partes), _RELEITURA_SCHEMA if juntar else _CADERNO_SCHEMA)
     # tarefa, pergunta e resumo ficam numa linha: um ⏎ copiado da mensagem vira espaço (a pergunta vai ao rascunho)
     return _sem_marca(res, " ") if res else {"_erro": "sem resposta"}
 
@@ -719,7 +764,8 @@ def ler_notas(me_nome: str, caderno_txt: str, contexto_txt: str, novas_txt: str,
         " um nome que não está na lista, use o da nota. Se a nota não diz e mais de um projeto da lista serviria, projeto null"
         " e os nomes em opcoes: a pessoa escolhe. Se não é de projeto nenhum, null e opcoes vazio. Nunca adivinhe."
         " tarefas_conferidas: uma linha para CADA tarefa aberta do caderno: 'feita' só quando uma nota nova diz que foi feita"
-        " ou que não precisa mais, com msg = o número (#) dela; senão 'aberta', com msg null."
+        " ou que não precisa mais, com msg = o número (#) dela; senão 'aberta', com msg null. As linhas 'parte de T…'"
+        " também: uma para cada parte que não está feita."
         " tarefas_alteradas: prazo ou texto que uma nota nova mudou (null no que não mudou)."
         " decisoes_novas: o que ficou decidido ou vale lembrar e não é tarefa (de uma reunião, por exemplo), curto."
         " Prazos: converta 'quinta 17h', 'amanhã' para ISO absoluto a partir da data de cada nota; null quando a nota não diz."

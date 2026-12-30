@@ -109,6 +109,18 @@ function guardarSelecao(campo){
   };
 }
 
+// o mesmo para o que estiver com o foco em raiz (um botão, um campo com texto pela metade), achado pelo data-foco
+function guardarFoco(raiz){
+  const el=document.activeElement, id=raiz.contains(el) && el.dataset.foco;
+  if(!id) return ()=>{};
+  const campo=el.matches('input'), {value,selectionStart,selectionEnd}=el;
+  return ()=>{
+    const novo=$$('[data-foco]',raiz).find(x=>x.dataset.foco===id);
+    novo?.focus({preventScroll:true});
+    if(campo && novo?.value===value) novo.setSelectionRange(selectionStart,selectionEnd);
+  };
+}
+
 // aviso rápido, com botões opcionais: toast('Salvo', [{t:'Abrir', fn}])
 // O tempo cresce com o texto e para enquanto o mouse ou o foco estão no aviso.
 // O que tinha "Desfazer" no aviso continua podendo voltar com Ctrl+Z depois que ele some, do mais novo para o mais antigo.

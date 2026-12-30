@@ -9,7 +9,7 @@ import re
 import threading
 import time
 
-from . import acoes, claude, projetos
+from . import acoes, claude, itens, projetos
 from .idioma import T
 
 PASSOS = 3            # quantas vezes o Claude é chamado por pergunta, no máximo (a última só responde)
@@ -222,7 +222,7 @@ class ConsultaMixin:
                 partes.append("Esperam resposta dele: " + _curto(pedido, 200))
             minhas = [t for t in a.get("tarefas") or [] if f"tar:{k}:t{t.get('id')}" not in feitos]
             if minhas:
-                partes.append("Tarefas dele: " + "; ".join(_curto(t["texto"], 160) + prazo(t) + pediu(t) for t in minhas[:12]))
+                partes.append("Tarefas dele: " + "; ".join(_curto(t["texto"], 160) + _curto(itens.em_texto(t), 500) + prazo(t) + pediu(t) for t in minhas[:12]))
             espera = [t for t in a.get("aguardando_de") or [] if f"ag:{k}:t{t.get('id')}" not in feitos]
             if espera:
                 partes.append("Ele espera: " + "; ".join(f"{t.get('quem')}: {_curto(t.get('o_que'), 140)}{prazo(t)}" for t in espera[:8]))
@@ -245,5 +245,5 @@ class ConsultaMixin:
                            channel=x["channel"], ts=ts or None, thread_ts=x.get("thread_ts"), label=x.get("label"), tipo=x.get("tipo"),
                            userName=x.get("de"), user=x.get("de_id"), avatar=x.get("avatar"), texto=_curto(x.get("texto"), 240))
         soltas = [t for key, t in (d.get("pessoais") or {}).items() if key not in feitos]
-        extra = "\n".join("Tarefa que ele anotou: " + _curto(t.get("texto"), 200) + prazo(t) for t in soltas[:30])
+        extra = "\n".join("Tarefa que ele anotou: " + _curto(t.get("texto"), 200) + _curto(itens.em_texto(t), 500) + prazo(t) for t in soltas[:30])
         return "\n".join(x for x in ["\n".join(fontes.linhas), extra] if x)

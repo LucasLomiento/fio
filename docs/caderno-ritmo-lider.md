@@ -177,6 +177,21 @@ não acompanhada oferece "Acompanhar com o Claude".
 - **Etapas** (`etapasDe`): quem pediu → (falta responder) → fazendo → feito. "Fazendo" é marcado por você:
   `{action:'etapa', key, fazendo}` → `D.andamento = {chave: quando}`.
 
+## 3b2. Um trabalho e os itens dele (30/12/2026)
+
+- Tarefa sua (do caderno ou criada por você) pode ter `itens: [{id, texto, feito, fazendo, novo?, prova?, nao_por?, origem?, seu?}]`
+  e `tirados` (`fio/itens.py`). Os números saem da mesma contagem das tarefas: para o Claude, `  T6 · parte de T5 · texto (feita)`.
+- **Leitura** (regras 4): `tarefas_novas[].itens` cria as partes (só com duas ou mais, só nas suas); `itens_novos: [{tarefa, texto,
+  msg}]` acrescenta a um trabalho aberto ou feito; `tarefas_conferidas` tem uma linha por parte aberta. O Claude marca partes, com a
+  mensagem que prova; nunca conclui um trabalho que tem itens. Na releitura, `trabalhos: [{id, texto, partes:[{id, texto}]}]` junta
+  tarefas soltas do mesmo trabalho (`_juntar`), sem perder o que já estava marcado e sem misturar prazos diferentes.
+- **Reabrir** (`_mais_uma`): um item novo num trabalho concluído só o traz de volta se a mensagem ainda não tinha sido lida ou é de
+  depois da conclusão. As partes de antes ficam feitas; a chave sai de `feitos`, `adiados` e `dia.resolvidas` (`store.tarefa_voltou`).
+- **Na janela**: `{action:'item', key, op, …}` com `op` = `novo{texto}`, `marcar{item, feito?, fazendo?}`, `ordem{ids}`,
+  `texto{item, texto}`, `tirar{item}`, `voltar{item}` ou `visto`. A tela (`ui/js/itens.js`) muda na hora e o estado chega depois; durante um
+  arrasto nada é redesenhado. Seu texto e sua ordem valem nas leituras seguintes; o que você tirou não volta por um pedido antigo.
+- Quem conclui é a bolinha do título. Com tudo marcado ela fica verde e o cartão continua na fila.
+
 ## 3c. Pedir ao Claude (22/12/2026)
 
 `{action:'consultar', id, q, historico:[{q, r, acoes?}], itens}` → `window.__consulta({id, fase:'pensando'|'buscando'|'lendo'|'escrevendo',

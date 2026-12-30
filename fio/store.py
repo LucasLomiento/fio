@@ -13,7 +13,7 @@ import threading
 import time
 from typing import Any
 
-from . import caderno, idioma, pendencias, pessoais, rotinas, sistema
+from . import caderno, idioma, itens, pendencias, pessoais, rotinas, sistema
 from .idioma import T
 
 DATA_DIR = sistema.pasta_dados()
@@ -611,6 +611,48 @@ class Store:
             if fazendo:
                 andamento[chave] = time.time()
             self._gravar({"andamento": andamento})
+
+    def _tarefa_do_caderno(self, chave: str) -> tuple:
+        """"tar:<conversa>:t<número>" -> (a conversa, a tarefa no caderno dela), ou (None, None)."""
+        k, _, numero = str(chave)[4:].rpartition(":t") if str(chave).startswith("tar:") else ("", "", "")
+        c = self.data["seguidas"].get(k) or {}
+        return next(((c, t) for t in (c.get("caderno") or {}).get("tarefas") or [] if str(t.get("id")) == numero), (None, None))
+
+    def item(self, chave: str, op: str, dados: dict):
+        """Você mexeu num item de uma tarefa sua, do caderno ou criada por você (fio/itens.py)."""
+        with self._lock:
+            c, t = self._tarefa_do_caderno(chave)
+            pessoal = self.data["pessoais"].get(chave) if isinstance(chave, str) else None
+            if not t and not pessoal:
+                raise ValueError(T("Tarefa não encontrada."))
+            nova = dict(t or pessoal)
+            # começar uma parte é começar o trabalho
+            mudancas = {"andamento": {chave: time.time(), **self.data["andamento"]}
+                        if op == "marcar" and dados.get("fazendo") else self.data["andamento"]}
+            if pessoal:
+                itens.mudar(nova, op, dados, itens.proximo(nova))
+                return self._gravar({**mudancas, "pessoais": {**self.data["pessoais"], chave: nova}})
+            cad, antes = c["caderno"], (dict(t), c["caderno"].get("prox"))
+            cad["prox"] = itens.mudar(nova, op, dados, int(cad.get("prox") or 1))
+            na_janela = next((x for x in (c.get("analise") or {}).get("tarefas") or [] if x.get("id") == t["id"]), {})
+            t.update(nova, visto=time.time())   # a mesma tarefa que uma leitura em andamento tem na mão
+            na_janela["itens"] = itens.da_janela(t)
+            try:
+                self._gravar(mudancas)
+            except OSError:
+                t.clear()
+                t.update(antes[0])
+                cad["prox"], na_janela["itens"] = antes[1], itens.da_janela(t)
+                raise
+
+    def tarefa_voltou(self, k: str, tarefas: list[dict]):
+        """O Claude pôs um item novo nestas tarefas: a concluída volta a abrir e a adiada volta para a lista."""
+        chaves = {f"tar:{k}:t{t['id']}" for t in tarefas}
+        with self._lock:
+            mudancas = {campo: {x: v for x, v in self.data[campo].items() if x not in chaves} for campo in ("feitos", "adiados")}
+            dia = self._dia()
+            mudancas["dia"] = {**dia, "resolvidas": [r for r in dia.get("resolvidas", []) if r.get("key") not in chaves]}
+            self._gravar(mudancas)
 
     def dispensar(self, chave: str, desfazer: bool = False, titulo: str | None = None,
                   lembrete: dict | None = None):

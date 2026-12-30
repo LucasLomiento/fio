@@ -264,14 +264,48 @@ def rodar():
     ok("o mesmo pedido em duas tarefas é um cartão, onde está a mais urgente", bool(na_tela(f"(q => !!q && q.querySelectorAll('.item-fila').length === 2 && q.closest('.grupo-fila').querySelector('h3 span').textContent"
        f" !== '' && ![...document.querySelectorAll('.cartao .item-fila')].some(i => /(Levar|Conferir) o guia/.test(i.textContent)))({cartao})")))
     ok("dois pedidos soltos do mesmo canal continuam separados", bool(na_tela("[...document.querySelectorAll('.grupo-fila > .cartao .item-fila')].filter(i => /Trocar o rodapé|Mandar o orçamento/.test(i.textContent)).length === 2")))
-    ok("cada parte tem a linha do tempo, e os passos parecem botão", bool(na_tela(f"(q => [...q.querySelectorAll('.item-fila')].every(i => i.querySelector('.trilha .quem-fila').textContent.includes('Ana pediu') && i.querySelectorAll('button.etapa').length === 2)"
-       f" && [...q.querySelectorAll('button.etapa')].every(b => getComputedStyle(b).backgroundColor !== 'rgba(0, 0, 0, 0)'))({cartao})")))
-    na_tela(f"({cartao}.querySelectorAll('[data-it=fazendo]')[1].click(), 1)")
+    ok("cada tarefa mostra quem pediu e uma bolinha para concluir", bool(na_tela(f"(q => [...q.querySelectorAll('.item-fila')].every(i => i.querySelector('.quem-fila').textContent.includes('Ana pediu') && i.querySelector('.marcar-fila') && !i.querySelector('.trilha')))({cartao})")))
+    na_tela(f"({cartao}.querySelectorAll('.linha-fila')[1].click(), 1)")
+    ok("aberta, tem as ações com cara de botão, o prazo por extenso, a origem e o histórico, e nenhum botão de concluir a mais", bool(na_tela(
+       f"(i => [...i.querySelectorAll('.acoes-trabalho .btn')].length >= 4 && [...i.querySelectorAll('.acoes-trabalho .btn')].every(b => getComputedStyle(b).backgroundColor !== 'rgba(0, 0, 0, 0)')"
+       f" && i.querySelector('.entrega').offsetHeight > 0 && i.querySelector('.entrega').textContent.includes('faltam') && !!i.querySelector('.origem-fila') && !!i.querySelector('.etapas-fila')"
+       f" && i.querySelectorAll('[data-it=concluir]').length === 1)({cartao}.querySelectorAll('.item-fila')[1])")))
+    na_tela(f"({cartao}.querySelector('.ativa [data-it=fazendo]').click(), 1)")
     ok("clicar em Fazendo marca só aquela parte, e fica guardado", ate(lambda: list(store.data.get("andamento") or {})) == [f"tar:C0GERAL:{raiz}:t2"]
-       and bool(na_tela(f"[...{cartao}.querySelectorAll('[data-it=fazendo]')].map(b => b.getAttribute('aria-pressed')).join() === 'false,true'")), str(store.data.get("andamento")))
-    na_tela(f"({cartao}.querySelectorAll('.etapa[data-it=concluir]')[0].click(), 1)")
-    ok("clicar em Feito conclui só aquela, e a outra continua", ate(lambda: list(store.data["feitos"])) == [f"tar:C0GERAL:{raiz}:t1"]
+       and bool(na_tela(f"[...{cartao}.querySelectorAll('.item-fila')].map(i => /Fazendo/.test(i.querySelector('.meta-fila').textContent)).join() === 'false,true'")), str(store.data.get("andamento")))
+    na_tela(f"({cartao}.querySelectorAll('.marcar-fila')[0].click(), 1)")
+    ok("a bolinha conclui só aquela, e a outra continua", ate(lambda: list(store.data["feitos"])) == [f"tar:C0GERAL:{raiz}:t1"]
        and bool(na_tela("(t => t.includes('Conferir o guia') && !t.includes('Levar o guia'))([...document.querySelectorAll('.grupo-fila')].map(g => g.textContent).join())")), str(store.data["feitos"])[:200])
+    na_tela("(document.querySelector('#toast button').click(), 1)")
+    ate(lambda: not store.data["feitos"])
+    # ---- um trabalho com itens: o clique, o campo e o arrasto chegam no arquivo, e o cartão só sai pela bolinha ----
+    k_t = f"tar:C0GERAL:{raiz}:t1"
+    cad = {**caderno.novo(), "prox": 9, "tarefas": [{**parte(1, "Migrar o guia do Nimbus", 5), "itens": [
+        {"id": 5, "texto": "Migrar a instalação", "feito": None, "fazendo": None}, {"id": 6, "texto": "Migrar os exemplos", "feito": None, "fazendo": None, "novo": True}]}]}
+    store.data["seguidas"][f"C0GERAL:{raiz}"].update(caderno=cad, analise={**caderno.visao(cad, f"C0GERAL:{raiz}", None, {"titulo": "Guia do Nimbus"}), "resumo": "A Ana quer o guia migrado."})
+    n.tela.atualizar()
+    trab = "[...document.querySelectorAll('.item-fila')].find(i => i.textContent.includes('Migrar o guia do Nimbus'))"
+    no_disco = lambda: [(i["texto"], bool(i["feito"]), bool(i["fazendo"])) for i in cad["tarefas"][0]["itens"]]
+    ok("um item novo leva o cartão para o alto, com o andamento", bool(na_tela(f"(i => i === document.querySelector('.item-fila') && i.querySelector('.tag-novo').textContent === '1 item novo' && i.querySelector('.mini-itens').textContent === '0 de 2')({trab})")))
+    na_tela(f"({trab}.querySelector('.linha-fila').click(), 1)")
+    ok("abrir conta como visto", ate(lambda: not any(i.get("novo") for i in cad["tarefas"][0]["itens"])))
+    ok("numa tela larga, os itens ficam à esquerda e o resumo à direita", bool(na_tela(f"(i => i.querySelector('.lado-trabalho').textContent.includes('A Ana quer o guia migrado.')"
+       f" && (innerWidth < 960 || i.querySelector('.lado-trabalho').getBoundingClientRect().left >= i.querySelector('.esq-trabalho').getBoundingClientRect().right))({trab})")))
+    na_tela(f"({trab}.querySelectorAll('.marca-item')[0].click(), 1)")
+    ok("marcar um item guarda, e ele fica riscado no lugar", ate(lambda: no_disco()[0] == ("Migrar a instalação", True, False))
+       and bool(na_tela(f"(i => i.querySelectorAll('.sub-item').length === 2 && getComputedStyle(i.querySelector('.feito .texto-item')).textDecorationLine === 'line-through')({trab})")), str(no_disco()))
+    na_tela(f"({trab}.querySelectorAll('[data-op=fazendo]')[0].click(), 1)")
+    ok("marcar o outro como fazendo", ate(lambda: no_disco()[1] == ("Migrar os exemplos", False, True)), str(no_disco()))
+    na_tela(f"({trab}.querySelector('[data-op=abrir]').click(), (c => {{ c.value = 'Conferir <b>tudo</b>'; c.dispatchEvent(new Event('input', {{bubbles: true}})); c.dispatchEvent(new KeyboardEvent('keydown', {{key: 'Enter', bubbles: true, cancelable: true}})); }})(document.querySelector('.campo-item')), 1)")
+    ok("adicionar guarda o texto como foi escrito", ate(lambda: len(no_disco()) == 3 and no_disco()[2][0] == "Conferir <b>tudo</b>")
+       and bool(na_tela(f"document.activeElement.matches('.campo-item') && [...{trab}.querySelectorAll('.texto-item')].at(-1).textContent === 'Conferir <b>tudo</b>'")), str(no_disco()))
+    na_tela(f"(document.querySelector('.campo-item').dispatchEvent(new KeyboardEvent('keydown', {{key: 'Escape', bubbles: true, cancelable: true}})), {trab}.querySelectorAll('.pega')[2].dispatchEvent(new KeyboardEvent('keydown', {{key: 'ArrowUp', bubbles: true, cancelable: true}})), 1)")
+    ok("a ordem que você escolhe é guardada", ate(lambda: [x[0] for x in no_disco()] == ["Migrar a instalação", "Conferir <b>tudo</b>", "Migrar os exemplos"]), str(no_disco()))
+    na_tela(f"({trab}.querySelectorAll('.marca-item')[1].click(), {trab}.querySelectorAll('.marca-item')[2].click(), 1)")
+    ok("tudo marcado não conclui: a bolinha fica verde e espera você", ate(lambda: all(x[1] for x in no_disco())) and k_t not in store.data["feitos"]
+       and bool(na_tela(f"!!{trab}.querySelector('.marcar-fila.pronto') && {trab}.querySelector('.prog-itens').textContent.includes('marque a bolinha')")), str(no_disco()))
+    na_tela(f"({trab}.querySelector('.marcar-fila').click(), 1)")
+    ok("a bolinha conclui o trabalho", ate(lambda: k_t in store.data["feitos"]))
     na_tela("(document.querySelector('#toast button').click(), 1)")
     ate(lambda: not store.data["feitos"])
     for k in ("C0GERAL", f"C0GERAL:{raiz}"):

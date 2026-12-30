@@ -2,7 +2,7 @@
 // O contexto escolhe o conteúdo. Detalhes e agenda ficam acessíveis por clique.
 let threadMontada=null;
 function renderRight(){
-  if(!usaPainel()) return;
+  if(!usaPainel() || movendo) return;
   const ch=chatAberto(), pessoa=UI.sel?.startsWith('p:')?UI.sel.slice(2):null;
   const fila=naFila(UI.sel);
   const item=fila?filaVisivel.find(i=>i.key===UI.itemAgora):null;
@@ -46,7 +46,8 @@ function renderRight(){
   if(!mudou && R._html===corpo) return;
   const st=mudou?0:R.scrollTop;
   const inp=!mudou && $('#askin'), restaurar=guardarSelecao(inp);
-  R.innerHTML=corpo; R._html=corpo; R.scrollTop=st;
+  const foco=guardarFoco(R);
+  R.innerHTML=corpo; R._html=corpo; R.scrollTop=st; foco();
   const ni=$('#askin'); if(inp && ni){ ni.value=inp.value; restaurar?.(ni); }
   pedirImagens(R);
 }
@@ -81,7 +82,7 @@ function linhaTarefa(t, mostrarConv){
   const ao=t.origem ? alvoTarefa(t) : null;
   return `<div class="task${done?' done':''}">${botaoConclusao(t.key,t.texto)}
     <div class="tx"><div class="tt">${!done?`<button class="ver-pessoal" data-ir-item="${esc(t.key)}">${esc(t.texto)}</button>`:esc(t.texto)}</div><div class="meta">
-    ${pi.txt&&!done?`<span class="${pi.cls}">${esc(pi.txt)}</span>`:''}${t.bloqueante&&!done?`<span class="warn">${T`bloqueante`}</span>`:''}
+    ${pi.txt&&!done?`<span class="${pi.cls}">${esc(pi.txt)}</span>`:''}${t.itens?.length?`<span>${T`${textoProgresso(t)} itens`}</span>`:''}${t.bloqueante&&!done?`<span class="warn">${T`bloqueante`}</span>`:''}
     ${al?`<button ${attrAlvo(al)}>${esc(label(t.conv))}</button>`:''}
     ${t.prazo&&!done&&D.tem_lembrete?`<button data-lembrar="${esc(t.key)}" title="${T`Criar um lembrete no sino da barra`}">${T`Lembrar`}</button>`:''}
     ${ao?`<button ${attrAlvo(ao)} title="${T`Ver a mensagem: ${esc(curto(textoPlano(t.origem.texto),140))}`}">${esc(origemTxt(t))}</button>`:''}</div></div></div>`;

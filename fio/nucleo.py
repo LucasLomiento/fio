@@ -316,8 +316,11 @@ class Nucleo:
             if self.bridge and msg.get("id"):
                 _bg(self.bridge.rotina_escrever, msg["id"], msg.get("notas", ""), msg.get("arquivos"),
                     msg.get("instrucao"), msg.get("texto", ""), msg.get("revisao"), msg.get("desde"), msg.get("fora"))
-        elif a in ("dispensar", "adiar", "etapa"):
+        elif a in ("dispensar", "adiar", "etapa", "item"):
             try:
+                if a == "item":
+                    self.store.item(msg.get("key", ""), msg.get("op", ""), msg)
+                    return self._push()
                 if a == "etapa":
                     self.store.etapa(msg.get("key", ""), bool(msg.get("fazendo")))
                 elif a == "dispensar":

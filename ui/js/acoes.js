@@ -21,7 +21,7 @@ async function feitoOuErro(msg){ const r=await pedirAoFio(msg); if(!r.ok) throw 
 function diaHora(t){ return diaLocal(new Date(t*1000))+'T'+hhmm(t); }
 function pendenciasParaClaude(){
   const linha=(i,ate)=>({k:i.key,t:i.kind==='pessoal'?i.texto:i.tituloFila||i.texto,tipo:i.tipo,quem:i.quem||'',onde:i.kind==='pessoal'&&!i.o?'':i.onde,
-    prazo:i.prazo||null,meu:i.kind==='pessoal',ate:ate?diaHora(ate):null});
+    itens:itensEmTexto(i),prazo:i.prazo||null,meu:i.kind==='pessoal',ate:ate?diaHora(ate):null});
   return [...filaAgora().filter(i=>i.kind!=='cobrar').map(i=>linha(i)),...adiadosTodos().map(i=>linha(i,i.retorno))].slice(0,120);
 }
 // a tarefa e o pedido da mesma mensagem são uma pendência só

@@ -124,6 +124,64 @@ button.cab-quadro:hover{background:var(--hover)}
 .passo-fila .dot{margin:0 auto 1px}
 .passo-fila:not(:last-child)::after{content:"";position:absolute;top:21px;bottom:-9px;left:6.5px;width:1px;background:var(--border)}
 .passo-fila .quando{max-width:17ch}
+/* ---------- um trabalho e os itens dele ---------- */
+.tag-novo{display:inline-block;margin-left:9px;padding:0 7px;border-radius:5px;font-size:12px;line-height:20px;font-weight:600;vertical-align:1px;white-space:nowrap;
+  color:var(--precisa,var(--warn));background:color-mix(in srgb,var(--precisa,var(--warn)) 16%,transparent)}
+.marcar-fila.pronto::before{border-color:var(--ok);box-shadow:0 0 0 4px color-mix(in srgb,var(--ok) 22%,transparent)}
+.marcar-fila.pronto .ic{color:var(--ok);visibility:visible}
+.titulo-trabalho{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px;align-items:start;margin:5px 0 12px}
+.det-fila .titulo-trabalho h2{margin:0}
+.acoes-trabalho{margin:14px 0 0;gap:5px}
+.interno>.acoes-trabalho{margin-top:2px}
+.det-fila .acoes-trabalho .btn{padding-inline:8px}
+.btn-fazendo{gap:7px}
+.btn-fazendo .dot{width:8px;height:8px;background:none;border:1.5px solid currentColor;opacity:.75}
+.btn-fazendo[aria-pressed=true]{color:var(--tarefas,var(--action));font-weight:600}
+.btn-fazendo[aria-pressed=true] .dot{background:currentColor;opacity:1}
+.det-fila>.de-qual+*,.trabalho .pedido-vinculado{margin-top:12px}
+.corpo-trabalho{margin-top:14px}
+.trabalho .sub-fila{margin-top:20px} .trabalho :is(.esq-trabalho,.lado-trabalho)>.sub-fila:first-child{margin-top:0}
+.esq-trabalho .passo-pessoal{margin-bottom:14px}
+.lado-trabalho{margin-top:18px}
+.barra-itens{display:block;flex:0 1 160px;height:5px;border-radius:3px;background:color-mix(in srgb,var(--fg) 13%,transparent);overflow:hidden}
+.barra-itens i{display:block;height:100%;border-radius:3px;background:var(--ok);transition:width .2s ease-out}
+.prog-itens{display:flex;align-items:center;gap:4px 12px;padding:2px 0 6px;font-size:12.5px;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums}
+.prog-itens .barra-itens{flex-shrink:0;min-width:60px} .prog-itens.tudo{color:var(--ok);flex-wrap:wrap}
+.mini-itens{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-variant-numeric:tabular-nums} .mini-itens .barra-itens{flex:none;width:72px} .mini-itens.tudo{color:var(--ok)}
+/* os pontinhos ficam no recuo: a caixa do item se alinha ao texto de cima */
+.subs-itens{margin:0 -6px 0 -20px}
+.sub-item{position:relative;display:flex;align-items:flex-start;border-radius:7px;font-size:14px;line-height:21px}
+.sub-item:hover,.sub-item:focus-within{background:color-mix(in srgb,var(--fg) 5%,transparent)}
+.pega{flex:none;display:grid;place-items:center;width:20px;height:34px;padding:0;border:0;border-radius:6px;background:none;color:var(--muted);cursor:grab;touch-action:none}
+.pega svg{width:9px;height:15px;fill:currentColor;opacity:.4} .sub-item:hover .pega svg,.pega:focus-visible svg{opacity:.95}
+.marca-item{flex:1;min-width:0;display:flex;align-items:flex-start;gap:10px;padding:6px 6px 6px 0;border:0;border-radius:6px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.marca-item:disabled{cursor:default}
+.caixa-item{flex:none;box-sizing:border-box;width:18px;height:18px;margin-top:1.5px;border-radius:5.5px;border:2px solid color-mix(in srgb,var(--fg) 42%,transparent);display:grid;place-items:center}
+.caixa-item .ic{width:12px;height:12px;stroke-width:3.4;visibility:hidden}
+.marca-item:hover:enabled .caixa-item{border-color:var(--ok)}
+.feito .caixa-item{background:var(--ok);border-color:var(--ok)} .feito .caixa-item .ic{visibility:visible;color:var(--bg)}
+.texto-item{min-width:0;overflow-wrap:anywhere}
+.feito .texto-item{color:var(--muted);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--muted) 60%,transparent)}
+/* as ações aparecem ao passar o mouse; quem está em andamento fica sempre à vista */
+.acoes-item{flex:none;display:flex;align-items:center;gap:2px;height:33px;padding-right:4px}
+.sub-item:not(.fazendo) .acoes-item{position:absolute;right:0;top:0;opacity:0;pointer-events:none;border-radius:7px;padding-left:26px;
+  background:linear-gradient(90deg,transparent,var(--fundo-item,var(--surface)) 22px)}
+.sub-item:not(.fazendo):is(:hover,:focus-within) .acoes-item{opacity:1;pointer-events:auto}
+.acoes-item .btn{min-height:25px;padding-block:2px} .acoes-item .btn.icon{padding-inline:5px}
+.arrumando .sub-item{transition:transform .14s ease-out} .arrumando .acoes-item{display:none}
+.arrumando .sub-item.movendo{transition:none;z-index:2;background:var(--elem);box-shadow:0 6px 18px rgba(0,0,0,.28);cursor:grabbing} .movendo .pega{cursor:grabbing}
+.mais-item{display:flex;align-items:center;gap:11px;width:100%;min-height:34px;padding:0 6px 0 2px;border:0;border-radius:7px;background:none;color:var(--muted);font:inherit;font-size:13.5px;font-weight:600;text-align:left}
+button.mais-item{cursor:pointer} button.mais-item:hover{background:color-mix(in srgb,var(--fg) 5%,transparent);color:var(--fg)}
+.mais-item .ic{flex:none;width:15px;height:15px}
+.campo-item{flex:1;min-width:0;height:28px;margin:3px 0;padding:0 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit;font-size:14px;font-weight:400}
+.sub-item .caixa-item+.campo-item{margin-left:4px} .sub-item>.caixa-item{margin-top:8px}
+.deles-itens{margin-inline:-6px} .deles-itens .outra-quadro{width:100%;margin:0;color:var(--fg)}
+.entrega{display:none}
+@media(hover:none) and (pointer:coarse){ .sub-item:not(.fazendo) .acoes-item{position:static;opacity:1;pointer-events:auto;padding-left:0} }
+@container centro (min-width:900px){
+  .quadros[style*="--colunas:1"] .interno .corpo-trabalho,:not(.quadro)>.item-fila>.abre-fila .corpo-trabalho{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:0 24px}
+  .corpo-trabalho .lado-trabalho{margin-top:0}
+}
 @container centro (min-width:760px){
   .interno .det-col:has(>div:first-child:not(:empty)){display:grid;grid-template-columns:minmax(0,1.4fr) minmax(215px,1fr);gap:28px}
 }
