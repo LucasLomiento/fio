@@ -33,7 +33,7 @@ function itemFila(tipo, i){
   const pi=i.pi||prazoInfo(i.prazo), esperando=tipo==='outros';
   const remetente=o?.de && o.de!==T`Você` && !ehEu(o.de)?o.de:'';
   const quem=tipo==='precisa'?(remetente||quemEspera(i).nome):esperando?i.quem:i.para||remetente;
-  const onde=label(i.conv||c?.name||i.x?.label||i.onde||nomeConversa(channel));
+  const onde=[i.projeto,label(i.conv||c?.name||i.x?.label||i.onde||nomeConversa(channel))].filter(Boolean).join(' · ');
   const texto=i.kind==='pessoal'?i.texto:textoPlano(i.texto)||TIPOS[tipo];
   if(i.kind==='pessoal'){
     const meta=[o?T`Tarefa pessoal`:'',onde,remetente,quandoCurto(o?.ts)].filter(Boolean).join(' · ');
@@ -58,7 +58,13 @@ function itemFila(tipo, i){
   let prazo=pi.txt || (i.desde && (i.kind!=='ag'||i.temDesde)?espera(i.desde):T`sem prazo`);
   if(i.ck) prazo=estadoCobranca(i);
   return {...i,tipo,alvo,c,o,quem,onde,meta,assunto,texto,pi,rotulo:prazo,grupo:i.avisado?T`Hora de conferir`:esperando?TIPOS.outros:pi.grupo,
-    notas:[i.bloqueante?T`bloqueante`:'',cobrou(i)]};
+    notas:[i.duvida?T`de qual projeto?`:'',i.bloqueante?T`bloqueante`:'',cobrou(i)]};
+}
+// uma nota sua que serve para mais de um projeto: o Claude não adivinha, você escolhe
+function escolhaProjeto(i){
+  if(!i.duvida?.length) return '';
+  const botao=(nome,valor)=>`<button class="btn sm" data-it="projeto" data-projeto="${esc(valor)}">${esc(nome)}</button>`;
+  return `<span class="de-qual" role="group" aria-label="${T`De qual projeto?`}"><span>${T`De qual projeto?`}</span>${i.duvida.map(p=>botao(p,p)).join('')}${botao(T`Nenhum`,'')}</span>`;
 }
 // A tarefa que saiu do mesmo pedido: pela mensagem de origem; na conversa acompanhada, também pelo texto, porque
 // a pergunta do Claude resume o pedido com outras palavras.
@@ -71,7 +77,7 @@ function tarefaDoMesmoPedido(p,tarefas){
   }
   if(p.c.esperando) return null;   // o Claude ainda não leu este pedido: nenhuma tarefa saiu dele
   const daqui=tarefas.filter(t=>t.chave===p.c.k), palavras=_pal(p.texto);
-  const nota=t=>{ const w=_pal(t.texto); let n=0; for(const x of w) if(palavras.has(x)) n++; return n>1?n/Math.min(w.size,palavras.size):0; };
+  const nota=t=>{ if(outroNumero(p.texto,t.texto)) return 0; const w=_pal(t.texto); let n=0; for(const x of w) if(palavras.has(x)) n++; return n>1?n/Math.min(w.size,palavras.size):0; };
   const ts=p.c.analise?.pergunta_ts, mesma=ts?daqui.filter(t=>t.o?.ts===ts):[];
   if(mesma.length) return mesma.sort((a,b)=>nota(b)-nota(a))[0];
   const [melhor]=daqui.map(t=>[nota(t),t]).sort((a,b)=>b[0]-a[0]);
@@ -229,7 +235,7 @@ function detalheFila(i,inline=false){
   const msg=o?.texto?`<div class="sub-fila">${T`Mensagem de origem`}</div>${mensagemOrigem(i.alvo,eu?T`Você`:de,foto,o.ts,textoPlano(o.texto),'',eu?D.me?.nomeCompleto||de:de)}`:'';
   const relacionadas=filaCompleta.filter(x=>x.key!==i.key && x.alvo.channel===i.alvo.channel &&
     (i.alvo.thread||null)===(x.alvo.thread||null) && x.alvo.msg && x.alvo.msg===i.alvo.msg);
-  const pedido=relacionadas.find(x=>x.tipo==='precisa'), outras=relacionadas.filter(x=>x!==pedido);
+  const pedido=relacionadas.find(x=>x.tipo==='precisa'), outras=relacionadas.filter(x=>x!==pedido && !mesmoCartao(i,x));
   const falta=pedido?`<button class="pedido-vinculado" data-ir-item="${esc(pedido.key)}">${ICON.thread}
     <span>${pedido.quem?T`Falta responder a ${esc(pedido.quem)}`:T`Falta responder`}</span><b>${T`Ver pedido`} ${ICON.avancar}</b></button>`:'';
   const fim=i.kind==='cobrar'?(i.avisado?T`Tirar da lista`:T`Cancelar lembrete`):i.tipo==='outros'?T`Já recebi`:
@@ -250,21 +256,23 @@ function detalheFila(i,inline=false){
     ${inline?'':`<h2>${esc(i.texto)}</h2><div class="info-fila">
       <span class="quando ${pi.cls}">${i.prazo?ICON.cal:ICON.clock}${esc(i.rotulo)}</span>
       <span>${esc(i.meta)}</span></div>`}
-    ${acoes}${falta}
+    ${acoes}${escolhaProjeto(i)}${falta}
     <div class="det-col"><div>${i.passo?`<div class="sub-fila">${T`Próximo passo`}</div><div class="passo-pessoal">${esc(i.passo)}</div>`:''}
     ${msg}
     ${resumo?`<div class="sub-fila">${T`Resumo da conversa`}</div><div>${esc(resumo)}</div>`:''}</div>
     <div class="etapas-fila"><div class="sub-fila">${T`Histórico`}</div>${etapas.join('')}</div></div>
     ${outras.length?`<div class="sub-fila">${T`Da mesma mensagem`}</div>${outras.map(x=>linkFila(x)).join('')}`:''}</div>`;
 }
+let mesmoCartao=()=>false;   // a outra parte do pedido já está logo ao lado (a tela dentro do Slack)
 function filaInterna(){ return !painelVisivel(); }
 // ---------- etapas ----------
 // Quem pediu, o que você está fazendo e a entrega. "Fazendo" é marcado por você: o Fio não adivinha.
 function fazendoDesde(i){ return ['tarefas','prometeu'].includes(i.tipo) ? Number(D.andamento?.[i.key]||0) : 0; }
-function marcarFazendo(i){
+function marcarFazendo(i,quieto){
   const sim=!fazendoDesde(i), a=D.andamento||(D.andamento={});
   if(sim) a[i.key]=agora(); else delete a[i.key];
   send({action:'etapa',key:i.key,fazendo:sim});
+  if(!quieto) guardarVolta(i.texto,()=>marcarFazendo(i,true),()=>!!fazendoDesde(i)===sim);
   render(D);
 }
 function etapasDe(i){
@@ -312,6 +320,7 @@ function linhaFila(i,quadro=false){
     ${quadro?etapasFila(i):''}</div>
     ${interna?`<div class="abre-fila" ${ativa?'':'inert'}><div>${ativa?detalheFila(i,true):''}</div></div>`:''}</div>`;
 }
+function cartaoFila(grupo){ return `<div class="cartao">${grupo.itens.map(i=>linhaFila(i)).join('')}</div>`; }
 let filaCompleta=[], filaVisivel=[], saindo=null;
 function linhaAtual(k){ return $$('.item-fila').find(el=>el.dataset.item===k); }
 function escolherItem(k){
@@ -363,7 +372,8 @@ function concluirItem(k,it){
     saindo=null;
     if(naFila(UI.sel) || !UI.sel){ renderMain(); renderRight(); }
   };
-  const saida=el.getAnimations?.().find(a=>a.animationName==='sair-fila');
+  // Escondida, a página não anima, e a linha ficaria presa.
+  const saida=!document.hidden && el.getAnimations?.().find(a=>a.animationName==='sair-fila');
   if(saida) saida.finished.then(fim,fim);
   else fim();
 }
@@ -376,14 +386,25 @@ function tarefasConcluidas(q){
     combinarBusca(q,[t.texto,t.passo,t.conv,t.origem?.de,t.origem?.texto].join(' ')))
     .sort((a,b)=>D.feitos[b.key]-D.feitos[a.key]);
 }
-function concluidasFila(){
-  const tarefas=tarefasConcluidas(UI.buscaFila);
+// Em Tudo entra o que você fechou de qualquer tipo. De resposta dispensada e promessa entregue, o Fio guarda o título até o fim do dia.
+function fechadasFila(filtro){
+  const tipo=k=>/^(?:ok|pend):/.test(k)?'precisa':k.startsWith('pr:')?'prometeu':'agora';
+  const minhas=filtro==='tarefas'||filtro==='agora'?tarefasConcluidas(UI.buscaFila):[];
+  if(filtro==='tarefas') return minhas;
+  const prometidas=todasTarefas().filter(t=>t.tipo==='prometi' && feito(t.key)), ja=new Set([...minhas,...prometidas].map(t=>t.key));
+  const dia=D.dia?.data && D.dia.data!==diaLocal()?[]:D.dia?.resolvidas||[];
+  const soltas=dia.filter(r=>r.titulo && feito(r.key) && !ja.has(r.key) && (filtro==='agora' || tipo(r.key)===filtro)).map(r=>({key:r.key,texto:r.titulo,conv:''}));
+  return [...minhas,...[...(['agora','prometeu'].includes(filtro)?prometidas:[]),...soltas].filter(t=>combinarBusca(UI.buscaFila,[t.texto,t.conv].join(' ')))]
+    .sort((a,b)=>D.feitos[b.key]-D.feitos[a.key]);
+}
+function concluidasFila(filtro){
+  const tarefas=fechadasFila(filtro);
   if(!tarefas.length) return '';
   const aberta=UI.verConcluidas??!!UI.buscaFila;
   return `<section class="concluidas-fila">
     <button class="btn ghost sm" data-act="concluidas" aria-expanded="${aberta}">${ICON.chev} ${T`Concluídas · ${tarefas.length}`}</button>
     ${aberta?tarefas.map(t=>`<div class="concluida-fila">${ICON.check}<div>${esc(t.texto)}
-      <small class="muted">${esc(t.conv)} · ${esc(quandoCurto(D.feitos[t.key]))}</small></div>
+      <small class="muted">${esc([t.conv,quandoCurto(D.feitos[t.key])].filter(Boolean).join(' · '))}</small></div>
       <button class="btn ghost sm" data-desfazer="${esc(t.key)}">${T`Reabrir`}</button></div>`).join(''):''}
   </section>`;
 }
@@ -433,6 +454,10 @@ function dadosQuadro({k,itens}){
   const pessoa=dm?nome.replace(/^@/,''):nome;
   const outras=exata?(c.analise?.outros||[]).filter(x=>!feito(chaveTar(c.k,x))):[];
   const feitas=!exata?0:(c.analise?.feitas||[]).filter(f=>f.dono==='eu').length+tarefasDe(c).filter(t=>feito(t.key)).length;
+  if(c?.notas){   // as suas notas: o título é o projeto, quando é um só
+    const [projeto,...mais]=new Set(itens.map(i=>i.projeto||'')), um=!mais.length && projeto;
+    return {titulo:um||nome,onde:um?nome:'',um,notas:true,alvo:{channel,thread:null},c,outras,feitas,nome};
+  }
   const r=conversa(channel), av=c?avatarConversa(c):{url:dm?r?.avatar||itens[0].avatar:null,tipo:dm?'dm':r?.tipo||tipoDe(nome)};
   return {titulo:assunto||pessoa,onde:[assunto?pessoa:dm?T`Mensagem direta`:'',thread?'thread':''].filter(Boolean).join(' · '),
     alvo:{channel,thread:thread||null},c,outras,feitas,av,nome};
@@ -447,12 +472,12 @@ function outraNoQuadro(c,x){
 function quadroHTML(q,comOutras){
   const d=dadosQuadro(q), n=q.itens.length;
   const sub=[d.onde,n>1?T`${n} em aberto`:'',d.feitas?d.feitas+(d.feitas===1?T` feita`:T` feitas`):''].filter(Boolean).join(' · ');
-  const cab=`${d.alvo?avatar(d.av.url,d.nome,'',d.av.tipo):`<div class="av">${ICON.tasks}</div>`}
+  const cab=`${d.notas?`<div class="av">${ICON.pen}</div>`:d.alvo?avatar(d.av.url,d.nome,'',d.av.tipo):`<div class="av">${ICON.tasks}</div>`}
     <span><b>${esc(d.titulo)}</b>${sub?`<small>${esc(sub)}</small>`:''}</span>`;
   const lim=UI.todas['quadro:'+q.k]?Infinity:3, outras=comOutras?d.outras:[];
   return `<section class="quadro" aria-label="${esc(d.titulo)}">
     ${d.alvo?`<button class="cab-quadro" ${attrAlvo(d.alvo)} title="${T`Abrir a conversa`}">${cab}</button>`:`<div class="cab-quadro">${cab}</div>`}
-    ${q.itens.map(i=>linhaFila(i,true)).join('')}
+    ${q.itens.map(i=>linhaFila(d.um?{...i,projetoNoTitulo:true}:i,true)).join('')}
     ${outras.length?`<div class="outras-quadro"><small>${T`Com outras pessoas`}</small>${outras.slice(0,lim).map(x=>outraNoQuadro(d.c,x)).join('')}
       ${outras.length>lim?`<button class="btn sm ghost" data-todas="quadro:${esc(q.k)}">${T`Mostrar as outras ${outras.length-lim}`}</button>`:''}</div>`:''}</section>`;
 }
@@ -515,11 +540,11 @@ function renderAgora(M){
     </div>
     <div class="filtros" role="group" aria-label="${T`Tipo de pendência`}">${filtros}</div></header>`;
   if(UI.quadros && grupos.length) h+=quadrosHTML(grupos,filtro==='agora' && !UI.buscaFila);
-  else for(const {nome,itens:linhas} of grupos){
-    const destaque=nome===T`Foco de hoje`?ICON.flag:'';
-    h+=`<section class="grupo-fila"><h3 class="rotulo-fio ${corGrupo(nome)}">${destaque}${esc(nome)} <span>${linhas.length}</span></h3><div class="cartao">${linhas.map(i=>linhaFila(i)).join('')}</div></section>`;
+  else for(const g of grupos){
+    const {nome}=g, destaque=nome===T`Foco de hoje`?ICON.flag:'';
+    h+=`<section class="grupo-fila"><h3 class="rotulo-fio ${corGrupo(nome)}">${destaque}${esc(nome)} <span>${g.n??g.itens.length}</span></h3>${cartaoFila(g)}</section>`;
   }
-  const concluidas=filtro==='tarefas'?concluidasFila():'';
+  const concluidas=concluidasFila(filtro);
   if(!filaVisivel.length && !concluidas) h+=filaVazia(filtro);
   atualizarCentro(M,h+concluidas+'</div>','busca-fila');
 }

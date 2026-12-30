@@ -31,7 +31,7 @@ function carregar(api, semDoc, config) {
   };
   g.window = g;
   const F = new Function(...Object.keys(g), fs.readFileSync(AGENT, "utf8") + "\nreturn window.__FIO;")(...Object.values(g));
-  return { F, doc, ouvintes, chamadas, obs: (n) => obsCb([{ addedNodes: [n] }]) };
+  return { F, g, doc, ouvintes, chamadas, obs: (n) => obsCb([{ addedNodes: [n] }]) };
 }
 // páginas como o Slack: history da mais nova para a mais antiga (só com oldest, começando pelas mais antigas), replies
 // da mais antiga para a mais nova
@@ -506,6 +506,41 @@ const msg = (t, txt, extra) => ({ type: "message", ts: t, user: "U0ANA01", text:
       { type: "rich_text_list", style: "ordered", indent: 0, offset: 1, elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "c" }] }] }] }] };
     r.listaDeApp = (await carregar((m) => (m === "conversations.history" ? { ok: true, messages: [app] } : { ok: true, user: { name: "ana" } }))
       .F.ler("C1", null, ts(-100), 5)).messages[0].text;
+  }
+  // 20) agenda: a tela inicial do app Google Calendar, um dia por vez
+  {
+    const zero = NOW - (NOW % 86400), DIA = 86400, H = { "2026-12-18": zero, "2026-12-19": zero + DIA, "2026-12-20": zero + 2 * DIA };
+    const secao = (texto, id) => ({ type: "section", text: { type: "mrkdwn", text: texto }, accessory: id ? { action_id: id } : undefined });
+    const evs = { "2026-12-18": ["Daily"], "2026-12-19": ["Planejamento"], "2026-12-20": [] };
+    const monta = (op) => {
+      const est = { dia: op.dia || "2026-12-20", n: 1, escolhas: [] };
+      const tela = () => ({ id: "V1", bot_id: "B1", app_installed_team_id: "T1", hash: "1." + est.n, state: { values: {} }, blocks: op.semConta ? [secao("Connect")] : [
+        secao(`*<!date^${H[est.dia]}^{date_long_pretty}|x>*`), { type: "actions", block_id: "b1", elements: [{ type: "datepicker", action_id: "calendar_agenda_datepicker" }] },
+        ...evs[est.dia].flatMap((n) => [secao(n, "calendar_event_overflow:x:RSVP_ACCEPTED"), { type: "actions", elements: [{ action_id: "calendar_event_join:x", url: "https://meet.google.com/abc" }] }])] });
+      const nomes = { U0ANA01: ["Google Calendar", false], U0GC: ["Google Calendar", true] };
+      const c = carregar((m, p) => {
+        if (m === "users.conversations") return { ok: true, channels: [{ id: "D1", is_im: true, user: "U0ANA01" }, ...(op.semApp ? [] : [{ id: "D2", is_im: true, user: "U0GC" }])] };
+        if (m === "users.info") return { ok: true, user: { name: p.user, real_name: nomes[p.user][0], is_bot: nomes[p.user][1] } };
+        if (m === "conversations.info") return op.recusa ? { ok: false, error: "ratelimited" } : { ok: true, channel: {}, home_view: tela() };
+        if (m === "conversations.history") return { ok: true, messages: [{ ts: ts(-9), text: `*Today* | <!date^${H["2026-12-18"]}^{date_long}|x>`, attachments: [{ blocks: [secao("Da manhã"), secao("*Going?* No")] }] }] };
+        if (m === "blocks.actions") { const a = JSON.parse(p.actions)[0]; est.escolhas.push(a.selected_date); if (!op.muda && a.block_id === "b1") { est.dia = a.selected_date; est.n++; } return { ok: true }; }
+        return { ok: false, error: m };
+      });
+      return { ...c, est };
+    };
+    const pede = (dia, clique, canal) => ({ canal: canal || null, dia, de: H[dia], ate: H[dia] + DIA, hoje: "2026-12-18", clique: !!clique });
+    const textos = (x) => (x.itens || []).slice(1).map((i) => i.texto);
+    const a = monta({}), x = await a.F.agenda(pede("2026-12-18"));
+    r.agenda = { hoje: [x.ok, x.canal, textos(x), a.est.escolhas.slice()], sala: x.itens[1].entrar };
+    a.est.escolhas.length = 0;
+    const y = await a.F.agenda(pede("2026-12-19", true));
+    r.agenda.outro = [y.ok, textos(y), a.est.escolhas.slice()];
+    const b = monta({}); b.g.location.pathname = "/client/T1/D2";
+    const z = await b.F.agenda(pede("2026-12-18", false, "D2"));
+    r.agenda.aberta = [z.ocupada, z.itens.map((i) => i.texto), b.est.escolhas];
+    for (const k of ["semApp", "semConta"]) { const c = monta({ [k]: true }), w = await c.F.agenda(pede("2026-12-18")); r.agenda[k] = [w.ok, w.ausente, c.est.escolhas.length]; }
+    const q = await monta({ muda: true }).F.agenda(pede("2026-12-19", true)); r.agenda.muda = [q.ok, q.error];
+    const s = await monta({ recusa: true }).F.agenda(pede("2026-12-18", false, "D2")); r.agenda.recusa = [s.ok, s.error];
   }
   console.log(JSON.stringify(r));
 })().catch((e) => { console.log(JSON.stringify({ erro: String(e && e.stack || e) })); });

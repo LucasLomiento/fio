@@ -32,7 +32,7 @@ _VAZIO = {
     "mencoes": [],    # [{ts,userName,avatar,text,channel,channelName,thread_ts,permalink,visto}]
     "recentes": [],   # [{id,label,tipo,avatar,latest,unread,mentions}]
     "reunioes": [],   # [{titulo,inicio,inicio_iso,url}]
-    "agenda": {},     # estado da leitura e último horário confirmado
+    "agenda": {},     # estado da leitura, último horário confirmado e a direta com o app Google Calendar
     "feitos": {},     # chave -> timestamp (tarefas/pendências dispensadas)
     "pessoais": {},   # chave -> tarefa criada no Fio, independente da conversa acompanhada
     "rotinas": {},    # id -> mensagem que a pessoa manda de tempos em tempos (ver fio/rotinas.py)
@@ -52,7 +52,7 @@ _VAZIO = {
     "cobrar": {},      # "me lembre se ninguém responder": canal:ts -> {channel, ts, thread_ts, ate, texto, onde, avisado}
     "agendadas": {},   # mensagens agendadas no Slack {itens:[{id, channel, post_at, text, thread_ts}], t}
     "equipe": [],      # modo líder: [{id, nome, avatar}]
-    "equipe_dados": {},  # id -> {info, promessas, esperam, espera, ultima, msgs_hoje, resumo, atualizado}
+    "equipe_dados": {},  # id -> {info, promessas, esperam, espera, ultima, msgs_hoje, resumo, entendido, atualizado}
     "equipe_cache": {},  # id -> o que a varredura da pessoa já leu (não vai para a janela)
     "config": {},      # preferências (ver CONFIG_PADRAO)
     "claude_pausa": None,  # {ate, t}: o Claude chegou no limite do plano; leitura automática parada até "ate"
@@ -72,6 +72,7 @@ CONFIG_PADRAO = {
     "avisar_rotina": True,   # chegou a hora de uma rotina sua
     "avisar_cobrar": True,   # você pediu "me lembre se ninguém responder" e ninguém respondeu
     "mostrar_no_slack": True, # quantas mensagens esperam você e o que é para hoje, na barra do topo do Slack
+    "notas": True,           # a sua conversa com você mesmo no Slack vira tarefas (o Claude lê sozinho se claude_auto)
     "claude_auto": True,     # o Haiku lê sozinho as novidades das conversas acompanhadas
     "estilo_auto": False,    # aprender o seu jeito sozinho: desligado (o Claude só por clique, em "Aprender agora")
     "idioma": "pt",          # pt | en | es: os textos do Fio e a língua em que o Claude resume (o que ele escreve segue a conversa)
@@ -356,6 +357,29 @@ class Store:
                                        for campo, marcas in antes.items()})
             self.save()
 
+    def projeto_da_nota(self, k: str, tid, projeto, duvida=None) -> bool:
+        """Você disse de que projeto é uma tarefa das suas notas (vazio: de nenhum). duvida: os nomes, para voltar a perguntar."""
+        with self._lock:
+            c = self.data["seguidas"].get(k) or {}
+            t = next((t for t in (c.get("caderno") or {}).get("tarefas") or [] if t.get("id") == tid), None)
+            if not t:
+                return False
+            t.pop("duvida", None)
+            if isinstance(projeto, str) and projeto.strip():
+                t["projeto"] = projeto.strip()[:60]
+            else:
+                t.pop("projeto", None)
+            if isinstance(duvida, list) and duvida:
+                t["duvida"] = [str(p)[:60] for p in duvida[:3]]
+            for x in (c.get("analise") or {}).get("tarefas") or []:   # a janela mostra a visão, não o caderno
+                if x.get("id") == tid:
+                    x.pop("duvida", None)
+                    x["projeto"] = t.get("projeto")
+                    if t.get("duvida"):
+                        x["duvida"] = t["duvida"]
+            self.save()
+            return True
+
     def voltar_a_acompanhar(self, k: str) -> bool:
         """Desfaz o último "parar": a conversa volta como estava, com as tarefas e o que você já tinha fechado."""
         with self._lock:
@@ -470,7 +494,7 @@ class Store:
             self.save()
             return True
 
-    def set_reunioes(self, reunioes: list[dict], estado="ok"):
+    def set_reunioes(self, reunioes: list[dict], estado="ok", canal=None):
         with self._lock:
             # Uma falha temporária não deve apagar os compromissos já conhecidos.
             atualizada = self.data["agenda"].get("atualizada")
@@ -480,7 +504,8 @@ class Store:
                 reunioes = self.data["reunioes"]
             else:
                 atualizada = None
-            self._gravar({"reunioes": reunioes, "agenda": {"estado": estado, "atualizada": atualizada}})
+            self._gravar({"reunioes": reunioes, "agenda": {"estado": estado, "atualizada": atualizada,
+                                                                    "canal": canal or self.data["agenda"].get("canal")}})
 
     def set_me(self, me: dict):
         with self._lock:
@@ -612,6 +637,20 @@ class Store:
             mudancas["dia"] = {**dia, "resolvidas": resolvidas[-80:]}
             self._gravar(mudancas)
 
+    def promessa_no_caderno(self, k: str, tarefas: list[dict]):
+        """O Claude leu uma promessa que já estava na tela: o que você marcou nela vale para a tarefa do caderno."""
+        with self._lock:
+            feitos, avisados = dict(self.data["feitos"]), dict(self.data.get("avisados") or {})
+            for t in tarefas:
+                antes, nova = f"pr:{k.split(':')[0]}:{(t.get('origem') or {}).get('ts')}", f"tar:{k}:t{t['id']}"
+                if t.get("tipo") != "prometi":
+                    continue
+                if antes in feitos:
+                    feitos.setdefault(nova, feitos[antes])
+                for av in [a for a in avisados if a.startswith(f"prom:{antes}:")]:
+                    avisados.setdefault(av.replace(antes, nova, 1), avisados[av])
+            self._gravar({"feitos": feitos, "avisados": avisados})
+
     def limpar_feitos(self) -> bool:
         with self._lock:
             return self._limpar_feitos(self.data)
@@ -631,7 +670,7 @@ class Store:
                 if chave.startswith(pre):
                     c = seg.get(conversa(chave[len(pre):])) or {}
                     return bool((c.get("analise") or {}).get("pendente_resposta") or c.get("esperando"))
-            if chave.startswith("ok:"):
+            if chave.startswith(("ok:", "eq:")):
                 return not isinstance(quando, (int, float)) or quando > velho
             for pre in ("tar:", "ag:"):
                 if chave.startswith(pre):
@@ -892,8 +931,9 @@ class Store:
             if not any(p["id"] == uid for p in self.data.get("equipe") or []):
                 return
             velho = self.data.setdefault("equipe_dados", {}).get(uid) or {}
-            if "resumo" not in dados and velho.get("resumo"):
-                dados["resumo"] = velho["resumo"]
+            for campo in ("resumo", "entendido"):   # o que o Claude escreveu dela não sai com a varredura
+                if campo not in dados and velho.get(campo):
+                    dados[campo] = velho[campo]
             self.data["equipe_dados"][uid] = dados
             # nome e foto atualizados na lista
             info = dados.get("info") or {}
@@ -903,15 +943,20 @@ class Store:
                     p["avatar"] = info.get("avatar") or p.get("avatar")
 
     def promessas_avulsas(self) -> list[dict]:
-        """Acompanhar uma thread não substitui as promessas de outras no mesmo canal."""
+        """As promessas que o caderno ainda não tem. Acompanhar uma thread não substitui as de outras no mesmo canal, e
+        uma mensagem só sua não chama o Claude: até ele ler, a promessa continua valendo pelo que você escreveu."""
+        def leu(c: dict, ts) -> bool:
+            msgs = c.get("mensagens") or []
+            return bool(c.get("analise")) and ts not in (c.get("pendentes") or []) and (
+                not msgs or float(ts or 0) < float(msgs[0]["ts"]) or any(m["ts"] == ts for m in msgs))
+
         with self._lock:
             seguidas = self.data["seguidas"]
             avulsas = []
             for p in self.data["pendencias"].get("promessas") or []:
                 ch = p.get("channel")
                 raiz = p.get("thread_ts") or p.get("ts")
-                # Até a primeira leitura, ainda não há tarefas do caderno para mostrar.
-                if not any((seguidas.get(k) or {}).get("analise") for k in (ch, f"{ch}:{raiz}")):
+                if not any(leu(seguidas.get(k) or {}, p.get("ts")) for k in (ch, f"{ch}:{raiz}")):
                     avulsas.append(p)
             return avulsas
 

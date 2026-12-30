@@ -270,26 +270,16 @@ function painelDetalhes(ch){
 // ---------- hoje ----------
 function painelHoje(){
   let h=`<div class="rs"><h3>${dataLonga()}</h3></div>`;
-  // agenda: a sua; com o modo líder e agendas da equipe no Thunderbird, filtros Eu · Equipe · pessoa
-  const agenda=reunioesLocais();
-  const deles=liderOn() ? [...new Set(agenda.filter(r=>r.pessoa && naEquipe(r.pessoa)).map(r=>r.pessoa))] : [];
-  let f=deles.length ? (UI.agenda||'eu') : 'eu';
-  if(f!=='eu' && f!=='equipe' && !deles.includes(f)) f='eu';
-  const reun=agenda.filter(r=> f==='eu' ? !r.pessoa : f==='equipe' ? deles.includes(r.pessoa) : r.pessoa===f).sort((a,b)=>a.t-b.t);
+  const reun=reunioesLocais();
   h+=`<div class="rs"><h3>${T`Reuniões`} <span class="n">${reun.length}</span></h3>`;
-  if(deles.length){
-    const chip=(v,t,av)=>`<button class="pchip${av===undefined?' so':''}${f===v?' on':''}" aria-pressed="${f===v}" data-agenda="${esc(v)}">${av!==undefined?avatar(av,t):''}${esc(t)}</button>`;
-    h+=`<div class="pchips">${chip('eu',T`Eu`)}${chip('equipe',T`Equipe`)}${deles.map(uid=>{ const i=infoPessoa(uid); return chip(uid, primeiroNome(i.nome)||i.nome, i.avatar||null); }).join('')}</div>`;
-  }
   const situacao=situacaoAgenda();
   if(situacao!=='ok') h+=`<p class="muted">${esc(avisoAgenda(situacao))}</p>`;
-  else if(!reun.length) h+=`<p class="muted">${f==='eu'?T`Nenhuma reunião sua hoje.`:f==='equipe'?T`Ninguém da equipe tem reunião hoje.`:T`Nenhuma reunião hoje.`}</p>`;
+  else if(!reun.length) h+=`<p class="muted">${T`Nenhuma reunião hoje.`}</p>`;
   for(const r of reun){
     const now=agora(), ja = r.t && now>=r.t && now<fimReuniao(r), passou = r.t && now>=fimReuniao(r);
     const falta = r.t && r.t>now ? (r.t-now<3600?T`em ${Math.max(1,Math.round((r.t-now)/60))} min`:'') : (ja?T`agora`:'');
-    const quem = r.pessoa && f==='equipe' ? primeiroNome(infoPessoa(r.pessoa).nome) : '';
-    h+=`<div class="meet${ja?' now':''}${passou?' past':''}"><span class="h" title="${esc(r.t?compararHora(r.t):'')}">${esc(r.inicio)}</span><span class="tx">${esc(r.titulo)}${quem?`<span class="muted"> · ${esc(quem)}</span>`:''}</span>
-      ${falta?`<span class="tag">${falta}</span>`:''}${r.url&&!passou&&!r.pessoa?`<button class="btn sm ${ja?'primary':'ghost'}" data-url="${esc(r.url)}">${T`Entrar`}</button>`:''}</div>`;
+    h+=`<div class="meet${ja?' now':''}${passou?' past':''}"><span class="h" title="${esc(r.t?compararHora(r.t):'')}">${esc(r.inicio)}</span><span class="tx">${esc(r.titulo)}</span>
+      ${falta?`<span class="tag">${falta}</span>`:''}${r.url&&!passou?`<button class="btn sm ${ja?'primary':'ghost'}" data-url="${esc(r.url)}">${T`Entrar`}</button>`:''}</div>`;
   }
   h+=`</div>`;
   const proms=promessasItens().filter(p=>paraHoje(p.pi.grupo));

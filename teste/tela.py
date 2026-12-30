@@ -12,11 +12,13 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import queue
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import traceback
 import urllib.request
 
 AQUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -26,7 +28,7 @@ BIN_LOG = os.path.join(DIR, "bin-falso.log")
 os.makedirs(os.path.join(DIR, "slack-perfil"))
 os.environ.update({
     "PATH": os.pathsep.join([os.path.join(AQUI, "teste", "bin-falso"), os.path.join(AQUI, "teste", "claude-falso"), os.environ["PATH"]]),
-    "FIO_IDIOMA": "pt", "FIO_SEM_AVISO": "1", "FIO_AGENDA_FALSA": "1", "FIO_ATUALIZACAO": "0", "FIO_SLACK_PORT": PORT,
+    "FIO_IDIOMA": "pt", "FIO_SEM_AVISO": "1", "FIO_ATUALIZACAO": "0", "FIO_SLACK_PORT": PORT,
     "XDG_DATA_HOME": os.path.join(DIR, "data"), "XDG_STATE_HOME": os.path.join(DIR, "state"), "FAKE_BIN_LOG": BIN_LOG,
     "FIO_SLACK_BIN": os.path.join(AQUI, "teste", "bin-falso", "slack"), "FIO_SLACK_PERFIL": os.path.join(DIR, "slack-perfil"),
 })
@@ -55,6 +57,7 @@ def enviadas() -> list[dict]:
 
 
 def rodar():
+    from fio import caderno
     from fio.bridge import Bridge
     from fio.nucleo import Nucleo
     from fio.store import Store
@@ -67,7 +70,18 @@ def rodar():
     rotina = store.rotina_salvar({"nome": "Resumo do dia", "destino": {"channel": "C0SALES", "nome": "#sales-system"}, "tipo": "claude",
                                   "repete": {"cada": "semana", "dias": [dt.date.today().isoweekday()]}, "hora": "00:00", "contexto": "O dia em três linhas.", "modelos": []})
     n = Nucleo.__new__(Nucleo)   # sem a janela: o que iria para ela fica anotado
-    n.store, n.bridge, n._na_ui = store, b, (lambda fn, *a: fn(*a))
+    # como no app: a thread da janela atende um de cada vez, e uma resposta só vem depois de o pedido terminar
+    fila: queue.Queue = queue.Queue()
+
+    def janela():
+        while True:
+            fn, a = fila.get()
+            try:
+                fn(*a)
+            except Exception:
+                traceback.print_exc()
+    threading.Thread(target=janela, daemon=True).start()
+    n.store, n.bridge, n._na_ui = store, b, (lambda fn, *a: fila.put((fn, a)))
     b.pedido_do_slack, b.emit, b.on_change = n._pedido_do_slack, (lambda nome, d: n._js(nome, d)), (lambda: n._push())
 
     def espera(js, seg=10):
@@ -94,7 +108,7 @@ def rodar():
     n._push = lambda *a, **k: n.tela.atualizar()   # a janela na bandeja: só a tela recebe
     n._resultado = lambda r: type(n)._resultado(n, r)
     n.tela = Tela(n)
-    b.mensagem_da_tela = n.tela.mensagem
+    b.mensagem_da_tela = lambda txt: n._na_ui(n.tela.mensagem, txt)
 
     def na_tela(js, seg=10):
         fim = time.time() + seg
@@ -150,13 +164,43 @@ def rodar():
     # ---- o visual: cartões por urgência, com a cor de cada tipo e a foto de quem pediu ----
     ok("Meu dia em duas colunas, com o próximo passo e a agenda", bool(na_tela("document.querySelectorAll('.colunas-dia > div').length === 2 && !!document.querySelector('.colunas-dia .proximo-passo') && !!document.querySelector('.agenda-dia.cartao')")))
     na_tela("(document.querySelector('#faixa [data-sel=\"lista:agora\"]').click(), 1)")
-    ok("Pendências por urgência, um cartão por grupo", bool(na_tela("!UI.quadros && document.querySelectorAll('.grupo-fila > .cartao .item-fila').length > 0"
-       " && [...document.querySelectorAll('.grupo-fila')].every(g => g.querySelectorAll(':scope > .cartao').length === 1) && document.querySelector('.resumo-fila').textContent.includes('com você')")))
+    ok("Pendências por urgência, em cartões", bool(na_tela("!UI.quadros && document.querySelectorAll('.grupo-fila > .cartao .item-fila').length > 0"
+       " && [...document.querySelectorAll('.grupo-fila .item-fila')].every(i => i.closest('.cartao, .quadro')) && document.querySelector('.resumo-fila').textContent.includes('com você')")))
     ok("a foto de quem pediu fica ao lado do nome", bool(na_tela("(ESC.usuarios.forEach(u => u.avatar = 'data:image/gif;base64,R0lGODlhAQABAAAAACw='), render(D), !!document.querySelector('.meta-fila .av img'))")))
     ok("a tarefa é um círculo, e concluir ali risca e deixa desfazer", bool(na_tela("(() => { const b = [...document.querySelectorAll('.item-fila')].find(i => i.textContent.includes('Conferir a <b>nota</b>'))?.querySelector('.marcar-fila'); b?.click(); return !!b; })()"))
        and ate(lambda: any(k.startswith("local:") for k in store.data["feitos"])) and bool(na_tela("!!document.querySelector('#toast button')")), str(store.data["feitos"])[:200])
     na_tela("(document.querySelector('#toast button').click(), 1)")
     ok("desfazer traz ela de volta", ate(lambda: not store.data["feitos"]) and bool(na_tela("[...document.querySelectorAll('.item-fila')].some(i => i.textContent.includes('Conferir a <b>nota</b>'))")), str(store.data["feitos"])[:200])
+    # ---- o mesmo pedido em várias tarefas: um cartão, com as etapas clicáveis em cada parte ----
+    agora, antes = time.time(), store.data["seguidas"].pop("C0GERAL", None)
+    parte = lambda i, texto, dias, ts=1, th=1: {"id": i, "texto": texto, "dono": "eu", "tipo": "pediram", "status": "aberta",
+        "prazo": time.strftime("%Y-%m-%d", time.localtime(agora + dias * 86400)),
+        "origem": {"ts": f"{agora - 9000 + ts:.6f}", "thread_ts": f"{agora - 9000 + th:.6f}" if th else None, "de": "Ana Prado", "texto": "Leva e confere?"}}
+    raiz, ler = f"{agora - 9000 + 1:.6f}", lambda k, nome, *ts: caderno.visao({**caderno.novo(), "tarefas": list(ts)}, k, None, {"titulo": nome})
+    store.data["seguidas"][f"C0GERAL:{raiz}"] = {"channel": "C0GERAL", "thread_ts": raiz, "name": "#geral", "mensagens": [], "titulo": "Guia do Nimbus",
+        "analise": ler(f"C0GERAL:{raiz}", "Guia do Nimbus", parte(1, "Levar o guia", 1), parte(2, "Conferir o guia", 12))}
+    store.data["seguidas"]["C0GERAL"] = {"channel": "C0GERAL", "name": "#geral", "mensagens": [],
+        "analise": ler("C0GERAL", "Geral", parte(1, "Trocar o rodapé", 1, 50, None), parte(2, "Mandar o orçamento", 1, 60, None))}
+    n.tela.atualizar()
+    cartao = "[...document.querySelectorAll('.grupo-fila .quadro')].find(q => q.textContent.includes('Guia do Nimbus'))"
+    ok("o mesmo pedido em duas tarefas é um cartão, onde está a mais urgente", bool(na_tela(f"(q => !!q && q.querySelectorAll('.item-fila').length === 2 && q.closest('.grupo-fila').querySelector('h3 span').textContent"
+       f" !== '' && ![...document.querySelectorAll('.cartao .item-fila')].some(i => /(Levar|Conferir) o guia/.test(i.textContent)))({cartao})")))
+    ok("dois pedidos soltos do mesmo canal continuam separados", bool(na_tela("[...document.querySelectorAll('.grupo-fila > .cartao .item-fila')].filter(i => /Trocar o rodapé|Mandar o orçamento/.test(i.textContent)).length === 2")))
+    ok("cada parte tem a linha do tempo, e os passos parecem botão", bool(na_tela(f"(q => [...q.querySelectorAll('.item-fila')].every(i => i.querySelector('.trilha .quem-fila').textContent.includes('Ana pediu') && i.querySelectorAll('button.etapa').length === 2)"
+       f" && [...q.querySelectorAll('button.etapa')].every(b => getComputedStyle(b).backgroundColor !== 'rgba(0, 0, 0, 0)'))({cartao})")))
+    na_tela(f"({cartao}.querySelectorAll('[data-it=fazendo]')[1].click(), 1)")
+    ok("clicar em Fazendo marca só aquela parte, e fica guardado", ate(lambda: list(store.data.get("andamento") or {})) == [f"tar:C0GERAL:{raiz}:t2"]
+       and bool(na_tela(f"[...{cartao}.querySelectorAll('[data-it=fazendo]')].map(b => b.getAttribute('aria-pressed')).join() === 'false,true'")), str(store.data.get("andamento")))
+    na_tela(f"({cartao}.querySelectorAll('.etapa[data-it=concluir]')[0].click(), 1)")
+    ok("clicar em Feito conclui só aquela, e a outra continua", ate(lambda: list(store.data["feitos"])) == [f"tar:C0GERAL:{raiz}:t1"]
+       and bool(na_tela("(t => t.includes('Conferir o guia') && !t.includes('Levar o guia'))([...document.querySelectorAll('.grupo-fila')].map(g => g.textContent).join())")), str(store.data["feitos"])[:200])
+    na_tela("(document.querySelector('#toast button').click(), 1)")
+    ate(lambda: not store.data["feitos"])
+    for k in ("C0GERAL", f"C0GERAL:{raiz}"):
+        store.data["seguidas"].pop(k)
+    store.data["seguidas"].update({"C0GERAL": antes} if antes else {})
+    store.data.get("andamento", {}).clear()
+    n.tela.atualizar()
     store.set_config({"modo_lider": True})
     n.tela.atualizar()
     na_tela("(document.querySelector('#faixa [data-sel=pessoas]').click(), 1)")
@@ -190,6 +234,12 @@ def rodar():
     ok("Enviar manda no Slack e marca a vez", ate(lambda: any(x.get("text") == "Hoje saiu a revisão" and x.get("channel") == "C0SALES" for x in enviadas()))
        and ate(lambda: any(v["como"] == "enviada" for v in store.data["rotinas"][rotina]["vezes"].values())) and bool(na_tela("document.querySelector('#rot-estado').textContent.includes('Enviada hoje')")))
     ok("e a confirmação fica só nela", not para_janela, str(para_janela)[:200])
+    na_tela("(abrirEditorRotina({nome: 'Aviso de sexta', destino: {channel: 'C0SALES', uid: null, nome: '#sales-system', tipo: 'canal'}}), ER.escolhendo = true, send({action: 'rotina_pastas'}), 1)")
+    ok("no editor, a lista de projetos chega", bool(na_tela("Array.isArray(ER.pastas)")))
+    na_tela("(document.querySelector('#salvar-rotina').click(), 1)")
+    ok("Criar rotina fecha o editor e abre a rotina nova", bool(na_tela("!document.querySelector('#editor-rotina').open && UI.sel.startsWith('rotina:') && D.rotinas[UI.sel.slice(7)]?.nome === 'Aviso de sexta'")))
+    na_tela("(document.querySelector('[data-x=\"rotina-editar\"]').click(), document.querySelector('#excluir-rotina').click(), document.querySelector('#excluir-rotina').click(), 1)")
+    ok("Excluir também", bool(na_tela("!document.querySelector('#editor-rotina').open && UI.sel === 'lista:rotinas'")) and not para_janela, str(para_janela)[:200])
 
     # ---- pedir ao Claude e voltar para o Slack antes da resposta ----
     na_tela("(document.querySelector('#faixa .perguntar-claude').click(), enviarConsulta('Crie uma rotina em #sales-system'), 1)")
@@ -239,6 +289,94 @@ def rodar():
     n.tela.atualizar()
     ok("outro idioma monta a página de novo", bool(na_tela("!window.marca && document.querySelector('#faixa [aria-current]')?.textContent === 'My day'")))
     store.set_config({"idioma": "pt"})
+    # o voltar e o avançar do Slack passam pela tela do Fio, sem gravar nada no histórico dele
+    fechada, no = f"!{aberta}", lambda c: f"location.pathname.endsWith('{c}')"
+    # o Slack troca de conversa sem recarregar: o endereço muda e a página é redesenhada
+    b._call("window.vai = c => { history.pushState({}, '', '/client/T1/' + c); document.body.append(document.createElement('i')); };"
+            " addEventListener('popstate', () => document.body.append(document.createElement('i')));"
+            " window.passo = d => document.querySelector(`[data-qa=history_${d}_button]`).click(); vai('C0ANTES'); 1")
+    ok("trocar de conversa tira a tela", espera(fechada))
+    b._call(trilho + ".click(); 1")
+    espera(aberta)
+    pontos = b._call("navigation.entries().length")
+    b._call("vai('C0DEPOIS'); vai('C0DEPOIS/thread'); 1")
+    ok("a conversa aberta pelo Fio cobre a tela", espera(fechada) and b._call("navigation.entries().length") == pontos + 2)
+    b._call("passo('back'); 1")
+    ok("voltar da conversa volta para a tela do Fio", espera(aberta) and b._call(no("thread")))
+    b._call("passo('back'); 1")
+    ok("voltar de novo vai para a conversa de antes do Fio", espera(f"{fechada} && {no('C0ANTES')}"),
+       str(b._call("[location.pathname, navigation.currentEntry.index, navigation.entries().map(e => e.url).join(' ')]")))
+    b._call("passo('forward'); 1")
+    ok("avançar passa pelo Fio", espera(aberta) and b._call(no("C0ANTES")))
+    b._call("passo('back'); 1")
+    ok("e voltar dali mostra a conversa de antes", espera(fechada) and b._call(no("C0ANTES")))
+    b._call("passo('forward'); 1")
+    espera(aberta)
+    b._call("passo('forward'); 1")
+    ok("avançar duas vezes chega na conversa seguinte", espera(f"{fechada} && {no('thread')}"))
+    b._call("vai('C0OUTRA'); 1")
+    b._call("passo('back'); 1")
+    ok("onde o Fio não ficou, o Slack volta sozinho", espera(no("thread")) and b._call(fechada))
+    # a conversa que o Fio abriu era a que já estava por baixo: nada muda no histórico, e voltar ainda volta para ele
+    b._call(trilho + ".click(); 1")
+    espera(aberta)
+    b._call("document.querySelector('[data-qa=tab_rail_home_button]').click(); 1")
+    b._call("document.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowLeft', altKey: true, bubbles: true, cancelable: true})); 1")
+    ok("com o teclado também, e na conversa que já estava aberta", espera(aberta) and b._call(no("thread")))
+    # dentro da tela, cada aba, rotina, pessoa e seção dos Ajustes é um passo; só depois deles a seta sai para o Slack
+    b._call("vai('C0PASSOS'); 1")
+    espera(fechada)
+    b._call(trilho + ".click(); 1")
+    espera(aberta)
+    onde = "UI.sel + (UI.sel === 'ajustes' ? ':' + UI.ajSecao : '')"
+    na_tela(f"(selecionar(null), selecionar('lista:rotinas'), selecionar('rotina:{rotina}'), selecionar('ajustes'), abrirSecaoAjustes('avisos'), selecionar('pessoas'), 1)")
+    volta = []
+    for _ in range(5):
+        b._call("passo('back'); 1")
+        volta.append(na_tela(onde))
+    ok("voltar passa por cada lugar da tela, do último ao primeiro", volta[:4] == ["ajustes:avisos", "ajustes:geral", "rotina:" + rotina, "lista:rotinas"] and b._call(aberta), str(volta))
+    b._call("passo('forward'); 1")
+    ok("avançar também", na_tela(onde) in ("lista:rotinas", "rotina:" + rotina) and b._call(aberta), str(na_tela(onde)))
+    for _ in range(4):
+        if b._call(aberta):
+            b._call("passo('back'); 1")
+            time.sleep(.5)
+    ok("acabaram os passos: a seta volta para o Slack", espera(fechada) and b._call(no("C0PASSOS")))
+    b._call("passo('forward'); 1")
+    ok("e avançar traz a tela de novo", espera(aberta) and b._call(no("C0PASSOS")))
+    na_tela("(selecionar('pessoas'), selecionar('lista:agora'), 1)")
+    b._call("vai('C0LONGE'); 1")
+    espera(fechada)
+    b._call("passo('back'); 1")
+    espera(aberta)
+    b._call("passo('back'); 1")
+    ok("voltando da conversa, a tela lembra o caminho dela", na_tela("UI.sel") == "pessoas" and b._call(aberta), str(na_tela("UI.sel")))
+    b._call("vai('C0ITEM'); 1")
+    espera(fechada)
+    b._call(f"window.__FIO.tela('abrir', 'rotina:{rotina}'); 1")
+    ok("aberta já numa rotina", espera(aberta) and ate(lambda: na_tela("UI.sel") == "rotina:" + rotina))
+    b._call("passo('back'); 1")
+    ok("voltar dela vai direto para o Slack", espera(f"{fechada} && {no('C0ITEM')}"))
+    # a seta apagada do Slack não dá clique, mas a tela ainda tem para onde voltar
+    b._call(trilho + ".click(); 1")
+    espera(aberta)
+    na_tela("(selecionar('pessoas'), selecionar('lista:rotinas'), 1)")
+    x, y = b._call("(b => { b.disabled = true; const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })(document.querySelector('[data-qa=history_back_button]'))")
+    for t in ("mouseMoved", "mousePressed", "mouseReleased"):
+        b.cdp.call("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": "left", "clickCount": 1})
+    ok("a seta apagada ainda volta dentro da tela, um passo só", na_tela("UI.sel") == "pessoas", str(na_tela("UI.sel")))
+    b._call("document.querySelector('[data-qa=history_back_button]').disabled = false; 1")
+    # Ctrl+Z: a tarefa marcada como feita volta, com o foco na tela ou fora dela
+    ctrlz = "new KeyboardEvent('keydown', {key: 'z', ctrlKey: true, bubbles: true, cancelable: true})"
+    na_tela("(selecionar('lista:agora'), 1)")
+    alvo = na_tela("(i => { registrar('tarefa', i); fecharItem(i.key, ITENS[i.key]); return i.key; })(filaAgora().find(i => i.tipo === 'tarefas'))")
+    feito = f"!!D.feitos[{json.dumps(alvo)}]"
+    ok("feita: aparece em Concluídas, no pé de Tudo", na_tela(feito) and bool(na_tela("(renderMain(true), document.querySelector('.concluidas-fila'))  ? 1 : 0")))
+    na_tela(f"(document.body.dispatchEvent({ctrlz}), 1)")
+    ok("Ctrl+Z devolve a tarefa", ate(lambda: not na_tela(feito)) and na_tela("$('#toast').textContent.startsWith(T`Desfeito: ${''}`.trim())"), str(na_tela("$('#toast').textContent")))
+    na_tela(f"(fecharItem({json.dumps(alvo)}, ITENS[{json.dumps(alvo)}]), 1)")
+    ok("com o foco no Slack também", na_tela(feito) and b._call(f"!document.body.dispatchEvent({ctrlz})") and ate(lambda: not na_tela(feito)))
+    ok("num campo de texto do Slack, o Ctrl+Z é dele", b._call(f"(c => {{ document.body.append(c); const r = c.dispatchEvent({ctrlz}); c.remove(); return r; }})(document.createElement('textarea'))"))
     b.cdp.call("Page.reload")
     ok("some quando o Slack recarrega, e o botão volta", espera(f"window.__FIO && !!{trilho} && !{aberta} && !document.getElementById('fio-tela')"))
     b._call(trilho + ".click(); 1")

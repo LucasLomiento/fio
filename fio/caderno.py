@@ -25,6 +25,8 @@ import re
 import time
 from typing import Callable, Optional
 
+from . import segredos
+
 MAX_DECISOES = 15
 MAX_FEITAS = 40
 MAX_TEXTO = 1000     # caracteres por mensagem no que vai para o Claude
@@ -170,6 +172,8 @@ def texto(cad: dict, k: str, feitos: dict, me_nome: str, zero: bool = False, sem
                 extra.append("prazo " + t["prazo"])
             if t.get("bloqueante"):
                 extra.append("bloqueante")
+            if t.get("projeto"):
+                extra.append("projeto " + t["projeto"])
             extra.append("desde " + _data(t.get("criada")))
             if t.get("nao_por"):   # o Desfazer: o Claude sabe que aquela prova não valeu
                 extra.append("reaberta por ele: só conta mensagem depois de " + _data(max(float(x) for x in t["nao_por"])))
@@ -195,7 +199,8 @@ def numerar(contexto: list[dict], novas: list[dict]) -> tuple[str, str, dict]:
     n, folga = 1, MAX_FOLGA
     for i, grupo in enumerate((contexto, novas)):
         for m in grupo:
-            t = (m.get("text") or "").strip()
+            # antes do corte: metade de uma chave já não pareceria chave
+            t = segredos.esconder((m.get("text") or "").strip())
             if i and len(t) > MAX_TEXTO:
                 # nova e longa (resumo de reunião, plano): até MAX_NOVA enquanto houver folga; o que passa fica
                 # com o começo e o fim, onde costumam estar os próximos passos
@@ -358,6 +363,13 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
         t = {"id": cad.get("prox", 1), "texto": txt[:200], "dono": dono, "dono_id": dono_id, "tipo": tipo,
              "prazo": _prazo(x.get("prazo")), "bloqueante": bool(x.get("bloqueante")), "para": x.get("para"),
              "status": "aberta", "criada": float(m["ts"]) if m else agora, "visto": agora, "origem": _origem(m)}
+        # das suas notas: de que projeto é, ou os que podem ser (você escolhe na lista)
+        nomes_pr = [p.strip()[:60] for p in [x.get("projeto"), *(x["opcoes"] if isinstance(x.get("opcoes"), list) else [])]
+                    if isinstance(p, str) and p.strip()]
+        if isinstance(x.get("projeto"), str) and x["projeto"].strip():
+            t["projeto"] = nomes_pr[0]
+        elif len(set(nomes_pr)) > 1:
+            t["duvida"] = list(dict.fromkeys(nomes_pr))[:3]
         cad["prox"] = t["id"] + 1
         tarefas.append(t)
         recentes.append(t)
@@ -383,7 +395,7 @@ def visao(cad: dict, k: str, me_id: Optional[str], base: dict) -> dict:
     meus = [t for t in cad.get("tarefas", []) if t.get("dono") == "eu" or (me_id and t.get("dono_id") == me_id)]
     tarefas = [{"id": t["id"], "texto": t["texto"], "prazo": t.get("prazo"), "bloqueante": t.get("bloqueante", False),
                 "tipo": t.get("tipo") if t.get("tipo") in TIPOS_MEUS else "minha", "para": t.get("para"),
-                "origem": t.get("origem")}
+                "origem": t.get("origem"), **{x: t[x] for x in ("projeto", "duvida") if t.get(x)}}
                for t in meus if t.get("status") == "aberta"]
     aguardando = [{"id": t["id"], "quem": t.get("dono") or "?", "quem_id": t.get("dono_id"), "o_que": t["texto"],
                    "desde": t.get("criada"), "prazo": t.get("prazo"), "origem": t.get("origem")}

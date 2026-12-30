@@ -85,10 +85,24 @@
 .meta-fila{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:5px;font-size:13px;line-height:20px;color:var(--muted);overflow-wrap:anywhere}
 .meta-fila b{font-weight:600;color:var(--fg)}
 .quem-fila{display:inline-flex;align-items:center;gap:6px}
+.trilha{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px 6px}
+.trilha .ln{width:22px;border-top:2px dotted color-mix(in srgb,var(--fg) 32%,transparent)}
+.etapa{display:inline-flex;align-items:center;gap:6px;padding:0 9px;min-height:24px;border:1px solid transparent;border-radius:7px;background:none;
+  color:var(--tom,var(--fg));font:inherit;font-size:12.5px;line-height:20px;font-weight:600;white-space:nowrap}
+.etapa .dot{width:8px;height:8px;border-radius:50%;background:none;border:1.5px solid currentColor;opacity:.75}
+.etapa .dot.cheio{background:currentColor;opacity:1}
+.etapa.agora{--tom:var(--tarefas)} .etapa.warn{--tom:var(--precisa)}
+.etapa:is(.agora,.warn){background:color-mix(in srgb,var(--tom) 16%,transparent)}
+.etapa:has(.av){--tom:var(--fg);padding-left:0;background:color-mix(in srgb,var(--fg) 9%,transparent)}
+button.etapa{cursor:pointer;border-color:color-mix(in srgb,var(--tom,var(--fg)) 28%,transparent);background:color-mix(in srgb,var(--tom,var(--fg)) 7%,transparent)}
+button.etapa:is(.agora,.warn){background:color-mix(in srgb,var(--tom) 18%,transparent)}
+button.etapa:hover{background:color-mix(in srgb,var(--tom,var(--fg)) 26%,transparent)}
 .dentro .av.xs{width:20px;height:20px;border-radius:5px;font-size:8.5px}
 .selo{display:inline-block;padding:0 7px;border-radius:5px;font-size:12px;line-height:20px;font-weight:600;white-space:nowrap;
   color:var(--tom,var(--fg));background:color-mix(in srgb,var(--tom,var(--fg)) 14%,transparent)}
 .selo.warn{--tom:var(--warn)}
+.trabalhando{--tom:var(--tarefas)} .trabalhando b{font-size:15px;font-weight:700} .trabalhando small{font-size:13px}
+.meta-fila .de-qual{flex-basis:100%;margin-top:2px}
 .selo:has(.av){display:inline-flex;align-items:center;gap:6px;padding-left:0}
 .dentro .prazo-fila{align-items:center;max-width:none;padding-top:0}
 .dentro :is(.prazo-fila,.linha-rotina) .quando{font-size:12.5px;line-height:22px;font-weight:600;white-space:nowrap}
@@ -109,18 +123,28 @@
 .dentro .filtros button[data-sel]:not([data-sel="lista:agora"])::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--tom)}
 .filtros [data-sel="lista:precisa"]{--tom:var(--precisa)} .filtros [data-sel="lista:tarefas"]{--tom:var(--tarefas)}
 .filtros [data-sel="lista:prometeu"]{--tom:var(--prometeu)} .filtros [data-sel="lista:outros"]{--tom:var(--outros)}
-.dentro .btn-fazendo[aria-pressed=true]{color:var(--tarefas);background:color-mix(in srgb,var(--tarefas) 14%,transparent)}
-.btn-fazendo[aria-pressed=true] .dot{background:currentColor}
 .dentro :is(.origem-fila,.pedido-contato,.evento-pessoa,.perfil-pessoa)>.av{border-radius:6px}
 .dentro .interno{padding:2px var(--recuo-cartao) 18px calc(var(--recuo-cartao) + 38px)}
 /* por conversa: cada uma é um cartão, com a foto no alto */
 .dentro .quadros{gap:0 16px;margin-top:16px}
 .dentro .quadro{padding:0;margin-bottom:16px;background:var(--fundo-cartao);border:1px solid var(--borda-cartao);border-radius:12px;overflow:hidden}
-.dentro .cab-quadro{width:100%;margin:0;padding:12px var(--recuo-cartao);border-radius:0;border-bottom:1px solid var(--borda-cartao)}
-.dentro .quadro .item-fila::before{display:none}
-.dentro .quadro .linha-fila{padding-block:12px}
+.dentro .cab-quadro{width:100%;margin:0;padding:12px var(--recuo-cartao) 7px;border-radius:0;grid-template-columns:28px minmax(0,1fr);gap:11px}
+.dentro .cab-quadro .av{width:28px;height:28px}
+/* as partes penduradas no título: a linha desce do ícone e passa por cada círculo */
+.dentro .quadro .item-fila+.item-fila{border-top:0}
+.dentro .quadro .item-fila::before{left:calc(var(--recuo-cartao) + 13.5px);top:-7px;background:color-mix(in srgb,var(--fg) 22%,var(--bg))}
+.dentro .quadro .item-fila:is(:last-child,:has(+.outras-quadro))::before{height:22px}
+.dentro .quadro .linha-fila{padding-block:10px}
+.dentro .quadro .item-fila:last-child .linha-fila{padding-bottom:15px}
+.dentro .quadro .linha-fila .texto-fila{font-size:14.5px;font-weight:500}
+.dentro .quadro .marcar-fila::before{background:var(--fundo-cartao)}
+.dentro .quadro .peca{position:relative;z-index:1;background:color-mix(in srgb,var(--tom,var(--muted)) 17%,var(--bg))}
+.dentro .grupo-fila>.quadro{margin-bottom:0}
+.dentro .grupo-fila>*+:is(.quadro,.cartao):not(h3+*){margin-top:12px}
 .dentro .quadro .linha-fila>.forma{background:none}
-.dentro .quadro .marcar-fila::before{background:none}
+/* a página de alguém da equipe: um cartão por assunto, com as entregas dele separadas por uma linha */
+.dentro .pessoa .frente{margin:0 0 14px;padding:12px var(--recuo-cartao) 16px;background:var(--fundo-cartao);border:1px solid var(--borda-cartao);border-radius:12px}
+.dentro .pessoa .frente .ent+.ent{margin-top:12px;padding-top:12px;border-top:1px solid var(--borda-cartao)}
 .dentro .outras-quadro{padding:10px var(--recuo-cartao) 12px;border-top:1px solid var(--borda-cartao)}
 
 /* ---------- Meu dia ---------- */

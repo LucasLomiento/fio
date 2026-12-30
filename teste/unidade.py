@@ -18,6 +18,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -752,17 +753,6 @@ def lembrete_pessoal_sem_slack_respeita_conclusao_adiamento_e_edicao():
 
 
 @teste
-def agenda_no_pacote_windows_funciona_sem_arquivo_py():
-    import os
-    from fio import calendario
-    from unittest.mock import patch
-    with patch.dict(os.environ, {"FIO_AGENDA_FALSA": "0"}), patch.object(calendario.sys, "platform", "win32"), \
-            patch.object(calendario.os.path, "exists", return_value=False), \
-            patch.object(calendario, "_tem_thunderbird", return_value=True):
-        certo(calendario.disponivel(), "pacote tem o leitor embutido")
-
-
-@teste
 def promessas_de_outras_threads_continuam_visiveis_e_avisam_uma_vez():
     from fio.store import Store
     from fio.bridge import Bridge
@@ -784,58 +774,6 @@ def promessas_de_outras_threads_continuam_visiveis_e_avisam_uma_vez():
         b._lembretes()
         igual(b._notificar.call_count, 2)
         igual({a.args[1].split(" · ")[0] for a in b._notificar.call_args_list}, {raiz["texto"], outra["texto"]})
-
-
-@teste
-def calendario_indisponivel_nao_significa_agenda_vazia():
-    from fio import calendario
-    from fio.store import Store
-    from unittest.mock import patch
-    with _estado_local(), patch.object(calendario, "disponivel") as disponibilidade, patch.object(calendario, "_ler") as ler:
-        disponibilidade.return_value = False
-        igual(calendario.consultar_hoje(), ("ausente", []))
-        ler.assert_not_called()
-        disponibilidade.return_value = True
-        ler.side_effect = [TimeoutError(), {"ok": False}, {"ok": True}, {"ok": True, "events": []}]
-        for _ in range(3):
-            igual(calendario.consultar_hoje(), ("erro", []))
-        igual(calendario.consultar_hoje(), ("ok", []))
-        ler.side_effect = [{"ok": True, "calendars": [{"offline": False}], "events": []},
-                           {"ok": True, "calendars": [{"offline": True}], "events": []}]
-        igual(calendario.consultar_hoje(), ("ausente", []))
-        igual(calendario.consultar_hoje(), ("ok", []))
-        s = Store()
-        s.set_reunioes([{"titulo": "Revisão"}])
-        confirmada = s.data["agenda"]["atualizada"]
-        s.set_reunioes([], "erro")
-        igual(s.data["agenda"], {"estado": "erro", "atualizada": confirmada})
-        igual(s.data["reunioes"], [{"titulo": "Revisão"}])
-        s.set_reunioes([], "ausente")
-        igual(s.data["reunioes"], [])
-        igual(s.data["agenda"]["atualizada"], None)
-
-
-@teste
-def calendario_respeita_intersecao_com_o_dia_local():
-    from fio import calendario
-    from unittest.mock import patch
-    hoje = dt.date.today()
-    inicio = dt.datetime.combine(hoje, dt.time())
-    fim = inicio + dt.timedelta(days=1)
-    ms = lambda d: int(d.timestamp() * 1000)
-    eventos = [
-        {"title": "virada", "start": ms(inicio)-600000, "end": ms(inicio)+900000},
-        {"title": "acabou", "start": ms(inicio)-600000, "end": ms(inicio)},
-        {"title": "amanhã", "start": ms(fim), "end": ms(fim)+600000},
-        {"title": "sai amanhã", "start": ms(fim)-600000, "end": ms(fim)+600000},
-        {"title": "viagem", "allDay": True, "startDate": str(hoje-dt.timedelta(days=1)), "endDate": str(fim.date())},
-        {"title": "passou", "allDay": True, "startDate": str(hoje-dt.timedelta(days=1)), "endDate": str(hoje)},
-    ]
-    with patch.object(calendario, "disponivel", return_value=True), patch.object(calendario, "_ler", return_value={"ok": True, "events": eventos}):
-        lista = calendario.reunioes_hoje()
-    igual([r["titulo"] for r in lista], ["viagem", "virada", "sai amanhã"])
-    igual(ms(dt.datetime.fromisoformat(lista[1]["inicio_iso"])), eventos[0]["start"])
-    certo(dt.datetime.fromisoformat(lista[1]["inicio_iso"]).tzinfo is not None, "preserva deslocamento do fuso")
 
 
 @teste
@@ -1094,31 +1032,6 @@ def retorno_no_mesmo_instante_do_aviso_de_prazo_nao_repete():
 
 
 @teste
-def agenda_vira_a_meia_noite_mesmo_sem_slack():
-    from fio.bridge import Bridge
-    from fio.store import Store
-    from unittest.mock import Mock, patch
-    with _estado_local(), patch("fio.bridge.calendario.consultar_hoje") as ler, patch("fio.bridge.time.time") as relogio:
-        b = Bridge.__new__(Bridge)
-        b.store = Store()
-        b._garantir_agente = Mock(return_value=False)
-        b.on_change = Mock()
-        ler.side_effect = [("ok", [{"titulo": "Primeiro dia"}]), ("ok", [{"titulo": "Segundo dia"}])]
-        meia_noite = dt.datetime(2026, 7, 8).timestamp()
-        relogio.return_value = meia_noite - 40
-        b._ciclo()
-        relogio.return_value = meia_noite - 10
-        b._ciclo()
-        igual(ler.call_count, 1)
-        igual(b.store.data["reunioes"][0]["titulo"], "Primeiro dia")
-        relogio.return_value = meia_noite + 5
-        b._ciclo()
-        igual(ler.call_count, 2)
-        igual(b.store.data["reunioes"][0]["titulo"], "Segundo dia")
-        igual(b.store.data["slack_ok"], False)
-
-
-@teste
 def lembrete_no_sino_so_confirma_horario_futuro_aceito():
     from unittest.mock import patch
     from fio.nucleo import Nucleo
@@ -1247,6 +1160,121 @@ def promessa_nao_confunde():
     for txt in ("Could you check it by Friday?", "we'll carry out 3 tests", "a gente fecha 24/7 isso",
                 "Can you send it by Dec 18?", "o build 1.12 saiu"):
         igual(_prom(txt), [], txt)
+
+
+@teste
+def promessa_com_os_verbos_do_trabalho():
+    for txt in ("vou atualizar o login até sexta", "Coloco no ar amanhã", "vou colocar o filtro novo na página amanhã", "Crio o repositório hoje",
+                "consigo implementar isso até quinta", "atualizo a planilha amanhã 10h", "we can create it by Friday"):
+        certo(_prom(txt), txt)
+    for txt in ("Não vou atualizar hoje", "não coloco no ar hoje", "Consegue atualizar o login até sexta?", "o cliente vai criar a conta amanhã",
+                "Quem vai atualizar a página amanhã?", "Ontem eu fui criar a conta às 15h", "a reunião para montar o plano é amanhã"):
+        igual(_prom(txt), [], txt)
+
+
+@teste
+def suas_notas_viram_tarefas_sem_verbo_nem_prazo():
+    from fio import nucleo
+    from unittest.mock import Mock, patch
+    with _estado_local():
+        b = _ponte_sem_slack()
+        s = b.store
+        b._nome, b._me, b._notificar, b._buscado, b._usuarios = lambda: "Lara Souza", {"userId": "U0EU"}, Mock(), {}, []
+        s.set_recentes([{"id": "C1", "label": "#site-novo", "tipo": "canal"}, {"id": "C2", "label": "#loja", "tipo": "canal"},
+                        {"id": "D1", "label": "@Ana Prado", "tipo": "dm", "user": "U0ANA"}])
+        igual(b._ver_notas(), False, "sem conversa com você mesmo não há o que ler")
+        s.set_recentes(s.data["recentes"] + [{"id": "D9", "label": "@você (notas)", "tipo": "dm", "user": "U0EU", "eu": True}])
+        igual((b._ver_notas(), b._ver_notas()), (True, False), "entra sozinha, uma vez")
+        c = s.data["seguidas"]["D9"]
+        igual((c["name"], c["notas"]), ("Suas notas", True))
+        # só a última semana, e sem reler tudo a cada ciclo
+        b._call = Mock(return_value={"ok": True, "messages": []})
+        b._coletar("D9")
+        desde = float(json.loads("[" + b._call.call_args.args[0].split("(", 1)[1].rsplit(")", 1)[0] + "]")[1])
+        certo(abs(desde - (c["adicionado"] - 7 * 86400)) < 2, desde)
+        # o ritmo: aqui a sua mensagem conta, um minuto depois; arquivo ou link sem comentário não chama o Claude
+        T0 = c["adicionado"]
+        eu = lambda t, texto, **x: {"ts": f"{t:.6f}", "text": texto, "eu": True, "userName": "Lara Souza", "user": "U0EU", **x}
+        nota = eu(T0 + 10, "Sit novo:\n1. trocar o menu e deixar um rodape so\n2. cores\n3. ver com algum projeto")
+        c.update(mensagens=[nota], pendentes=[nota["ts"]])
+        igual([b._ritmo(c, T0 + 10 + n)["ler"] for n in (30, 61)], [False, True], "espera você parar de escrever")
+        guardado = eu(T0 + 20, "https://exemplo.com/pagina\n📎 foto.png")
+        igual(b._ritmo({**c, "mensagens": [guardado], "pendentes": [guardado["ts"]]}, T0 + 100)["n"], 0, "link e arquivo sozinhos")
+        igual(b._ritmo({**c, "notas": False}, T0 + 100)["n"], 0, "numa conversa comum, a sua mensagem segue sem contar")
+        # a leitura
+        nova = lambda texto, **x: {"texto": texto, "prazo": None, "projeto": None, "opcoes": [], "msg": 1, **x}
+        volta = {"resumo": "Site novo.", "assunto": "Site novo", "tarefas_alteradas": [], "tarefas_conferidas": [],
+                 "decisoes_novas": [{"texto": "Azul fica como cor principal", "msg": 1}],
+                 "tarefas_novas": [nova("Atualizar o menu e deixar um rodapé só nas duas páginas", projeto="site-novo"), nova("Escolher as cores"),
+                                   nova("Conferir o rodapé", opcoes=["site-novo", "loja", "site-novo"])]}
+        with patch("fio.claude._run", return_value=volta) as run:
+            certo(b._ler("D9"), "devia valer")
+            system, pedido = run.call_args.args[:2]
+            certo("BLOCO DE NOTAS" in system and "PROJETOS: site-novo; loja" in pedido and "Ana" not in pedido, pedido)
+            certo("1. trocar o menu" in pedido and run.call_args.kwargs["modelo"] == __import__("fio.claude", fromlist=["x"]).MODELO_CHAT, "o Sonnet")
+        a = c["analise"]
+        igual([(t["texto"][:9], t["tipo"], t["prazo"], t.get("projeto"), t.get("duvida")) for t in a["tarefas"]],
+              [("Atualizar", "minha", None, "site-novo", None), ("Escolher ", "minha", None, None, None),
+               ("Conferir ", "minha", None, None, ["site-novo", "loja"])], "tarefa sem prazo entra; na dúvida, os nomes possíveis")
+        igual((a["decisoes"][0]["texto"], a["pendente_resposta"], c["pendentes"]), ("Azul fica como cor principal", False, []))
+        certo(not b._notificar.called, "o que você mesmo anotou não vira aviso")
+        # você escolhe
+        igual((s.projeto_da_nota("D9", 3, "loja"), s.projeto_da_nota("D9", 99, "loja"), s.projeto_da_nota("X", 1, "a")), (True, False, False))
+        t = c["analise"]["tarefas"][2]
+        certo(t["projeto"] == "loja" and "duvida" not in t and c["caderno"]["tarefas"][2]["projeto"] == "loja", "devia valer")
+        b._recalcular_visao("D9")
+        igual(c["analise"]["tarefas"][2].get("projeto"), "loja", "a escolha fica no caderno")
+        certo("loja" in b._projetos_das_notas(c) and not any(p.startswith(("@", "#")) for p in b._projetos_das_notas(c)), "devia valer")
+        # parar de acompanhar desliga a leitura; desfazer liga de novo, com as tarefas
+        n = nucleo.Nucleo.__new__(nucleo.Nucleo)
+        n.store, n.bridge, n._push, n.bandeja = s, Mock(), Mock(), None
+        n._mensagem(json.dumps({"action": "parar", "channel": "D9"}))
+        igual((s.config()["notas"], b._ver_notas(), "D9" in s.data["seguidas"]), (False, False, False), "não volta sozinha")
+        n._mensagem(json.dumps({"action": "voltar_a_acompanhar", "chave": "D9"}))
+        igual((s.config()["notas"], len(s.data["seguidas"]["D9"]["caderno"]["tarefas"])), (True, 3))
+        n._mensagem(json.dumps({"action": "projeto_da_nota", "chave": "D9", "id": 3, "duvida": ["site-novo", "loja"]}))
+        t = s.data["seguidas"]["D9"]["caderno"]["tarefas"][2]
+        igual((t.get("projeto"), t["duvida"]), (None, ["site-novo", "loja"]), "Ctrl+Z: volta a perguntar")
+        n._mensagem(json.dumps({"action": "projeto_da_nota", "chave": "D9", "id": 1, "projeto": ""}))
+        certo("projeto" not in s.data["seguidas"]["D9"]["caderno"]["tarefas"][0], "nenhum")
+        n._mensagem(json.dumps({"action": "config", "mudancas": {"notas": False}}))
+        certo(n.bridge.acordar.called and b._ver_notas() and "D9" not in s.data["seguidas"], "desligada em Ajustes")
+
+
+@teste
+def promessa_so_do_que_voce_assume():
+    for txt in ("Please review the guide by Friday", "Não vou publicar hoje", "I won't ship it today", "Obrigado por enviar hoje",
+                "A reunião pra revisar o guia é amanhã", "Acho que não vou conseguir entregar amanhã", "📎 review today.pdf",
+                "O cliente vai mandar o logo até sexta", "The client will send it to us by Friday", "Não vou revisar. Hoje."):
+        igual(_prom(txt), [], txt)
+    for txt in ("Hoje não consigo, mando amanhã", "Não vou conseguir hoje mas amanhã eu mando", "I can't today but I'll send it tomorrow",
+                "I’ll send it by 5pm", "Não vou esquecer de mandar amanhã", "Mando amanhã, por favor confere", "Tenho que enviar isso amanhã"):
+        igual(len(_prom(txt)), 1, txt)
+    igual(_prom("Hoje não consigo, mando amanhã")[0]["prazo"], (dt.datetime.fromtimestamp(QUI) + dt.timedelta(days=1)).date().isoformat(), "o dia do que você assumiu")
+    longe = {"key": "pr:C1:1", "texto": "Entrego dia 31", "prazo": "2027-01-31", "ts": str(dt.datetime(2027, 1, 4, 9).timestamp())}
+    igual(PD.juntar_promessas([longe], [], dt.datetime(2027, 1, 28, 9).timestamp()), [longe], "o que vale é o prazo, não a idade")
+
+
+@teste
+def promessa_nova_em_conversa_acompanhada_fica_ate_o_claude_ler():
+    from fio.store import Store
+    with _estado_local():
+        s = Store()
+        p = {"key": "pr:C1:20.0", "channel": "C1", "ts": "20.0", "texto": "Te mando o guia até 16h", "prazo": "2026-12-30T16:00"}
+        s.set_pendencias({"promessas": [p]})
+        s.seguir("C1", "#nimbus")
+        c = s.data["seguidas"]["C1"]
+        c.update(analise={"tarefas": []}, mensagens=[{"ts": "10.0"}, {"ts": "20.0", "eu": True}], pendentes=["20.0"])
+        igual(s.promessas_avulsas(), [p], "ninguém respondeu: o Claude ainda não leu")
+        c["pendentes"] = []
+        igual(s.promessas_avulsas(), [], "lida: vale o caderno")
+        c["mensagens"].pop()
+        igual(s.promessas_avulsas(), [p], "a mensagem nem chegou ao caderno")
+        s.dispensar(p["key"])
+        s.data["avisados"] = {"prom:pr:C1:20.0:2026-12-30T16:00": 5}
+        s.promessa_no_caderno("C1", [{"id": 4, "tipo": "prometi", "origem": {"ts": "20.0"}}, {"id": 5, "tipo": "minha", "origem": {"ts": "20.0"}}])
+        certo("tar:C1:t4" in s.data["feitos"] and "tar:C1:t5" not in s.data["feitos"], "entregue antes da leitura continua entregue")
+        certo("prom:tar:C1:t4:2026-12-30T16:00" in s.data["avisados"], "e não avisa duas vezes")
 
 
 @teste
@@ -1637,7 +1665,7 @@ def ciclo_segue_quando_um_passo_falha():
     from fio import bridge, store
     from unittest.mock import Mock, patch
     bridge._LOGADO.clear()
-    with _estado_local(), patch("fio.bridge.calendario.consultar_hoje", return_value=("ok", [])):
+    with _estado_local(), patch("fio.bridge.Bridge._ver_agenda"):
         b = _ponte_sem_slack()
         b._atualizar_mencoes = Mock(side_effect=ValueError("minute must be in 0..59, not 60"))
         b._atualizar_pendencias = Mock(side_effect=ValueError("minute must be in 0..59, not 60"))
@@ -1945,6 +1973,8 @@ def tela_dentro_do_slack_monta_uma_vez_e_responde_a_quem_pediu():
     igual(dentro + [t.resultado({"acao": "tarefa_salvar"})], [True, False], "a resposta é de quem pediu")
     t.mensagem('{"action":"lembrar"}')
     igual([t.resultado({"acao": "lembrar"}) for _ in range(2)], [True, False], "também a que chega depois")
+    t.mensagem('{"action":"rotina_salvar"}')
+    igual([t.resultado({"acao": "rotina_salvar", "pedido": None}) for _ in range(2)], [True, False], "qualquer uma sem número")
     t.mensagem('{"action":"enviar_chat","pedido":"p1"}')
     t.mensagem('{"action":"lembrar"}')
     t.pediu({"action": "lembrar"})   # a janela pediu depois
@@ -2196,108 +2226,127 @@ def limite_do_plano_diz_o_dia_quando_nao_volta_hoje():
               "O Claude chegou no limite do plano; o Fio volta a ler sozinho " + claude._DIAS[tres.weekday()] + " às 09:00")
 
 
-# ---- agenda: convite recusado, Snap/Flatpak, evento sem duração, agenda de quem ----------------------------------
-def _cache_agenda(caminho, eventos, convidados):
-    """Um cache.sqlite de mentira com as tabelas que o leitor usa. eventos: (id, título, início, fim em segundos)."""
-    import sqlite3
-    db = sqlite3.connect(caminho)
-    db.executescript(
-        "CREATE TABLE cal_properties (cal_id, item_id, key, value, recurrence_id);"
-        "CREATE TABLE cal_alarms (cal_id, item_id, recurrence_id, icalString);"
-        "CREATE TABLE cal_recurrence (cal_id, item_id, icalString);"
-        "CREATE TABLE cal_attendees (cal_id, item_id, recurrence_id, icalString);"
-        "CREATE TABLE cal_events (cal_id, id, title, flags, ical_status, event_start, event_end, event_start_tz,"
-        " event_end_tz, recurrence_id, recurrence_id_tz);")
-    for eid, titulo, ini, fim in eventos:
-        db.execute("INSERT INTO cal_events VALUES ('c1', ?, ?, 0, NULL, ?, ?, 'UTC', 'UTC', NULL, NULL)",
-                   (eid, titulo, ini * 1_000_000, None if fim is None else fim * 1_000_000))
-    for eid, ical in convidados:
-        db.execute("INSERT INTO cal_attendees VALUES ('c1', ?, NULL, ?)", (eid, ical))
-    db.commit()
-    return db
+# ---- agenda: o app Google Calendar do Slack -----------------------------------------------------------------------
+def _item_agenda(ini, fim, titulo, vai="Yes", ligado=True, entrar=None, resposta=None):
+    """O texto de um evento como o app escreve na tela inicial dele."""
+    nome = f"<https://www.google.com/calendar/event?eid=x|{titulo}>" if ligado else titulo
+    horas = "" if ini is None else f"\n<!date^{int(ini.timestamp())}^{{time}}|x>" + (
+        f"–<!date^{int(fim.timestamp())}^{{time}}|x>" if fim else "")
+    return {"texto": f" *{nome}* (ana@exemplo.com){horas}" + (f"\n*Going?* {vai}" if vai else ""), "entrar": entrar, "resposta": resposta}
 
 
 @teste
-def convite_recusado_por_outra_pessoa_com_email_parecido_continua():
-    import tempfile
-    import time
-    from fio import agenda_thunderbird as A
-    agora = int(time.time())
-    cal = {"c1": {"id": "c1", "name": "ana@empresa.com", "color": "#888888", "account": "ana@empresa.com",
-                  "offline": True}}
-    with tempfile.TemporaryDirectory(prefix="fio-agenda-") as d:
-        db = _cache_agenda(os.path.join(d, "cache.sqlite"),
-                           [("e1", "Planejamento", agora, agora + 1800), ("e2", "Recusada", agora, agora + 1800),
-                            ("e3", "Marco", agora, None)],
-                           [("e1", "ATTENDEE;PARTSTAT=DECLINED;CN=Mariana:mailto:mariana@empresa.com"),
-                            ("e1", "ATTENDEE;PARTSTAT=ACCEPTED;CN=Ana:mailto:ana@empresa.com"),
-                            ("e2", "ATTENDEE;RSVP=TRUE;CN=Ana Prado;PARTSTAT=DECLINED;ROLE=REQ-PARTICIPANT:mailto:an\r\n"
-                                   " a@empresa.com")])
-        try:
-            eventos = A.collect(db, cal)["events"]
-        finally:
-            db.close()
-    igual(sorted(e["title"] for e in eventos), ["Marco", "Planejamento"], "só a recusada pela própria conta sai")
-    marco = next(e for e in eventos if e["title"] == "Marco")
-    igual(marco["end"], marco["start"], "sem fim: o leitor manda o fim igual ao início")
-
-
-@teste
-def agenda_do_thunderbird_do_snap_sem_copia_offline_e_ausente():
-    import tempfile
-    from unittest.mock import patch
-    from fio import agenda_thunderbird as A, calendario
-    igual(calendario.SCRIPT, calendario.PROPRIO, "a cópia do Fio, com as correções, vem antes do plugin do relógio")
-    with tempfile.TemporaryDirectory(prefix="fio-casa-") as casa, patch.dict(os.environ, {"HOME": casa}):
-        base = os.path.join(casa, "snap", "thunderbird", "common", ".thunderbird")
-        os.makedirs(os.path.join(base, "abc.default"))
-        with open(os.path.join(base, "profiles.ini"), "w", encoding="utf-8") as f:
-            f.write("[Profile0]\nName=default\nIsRelative=1\nPath=abc.default\nDefault=1\n")
-        with open(os.path.join(base, "abc.default", "prefs.js"), "w", encoding="utf-8") as f:
-            f.write('user_pref("calendar.registry.c1.name", "Trabalho");\n'
-                    'user_pref("calendar.registry.c1.type", "caldav");\n')
-        certo(calendario._tem_thunderbird(), "o perfil do Snap conta")
-        lido = A.ler()
-        igual((lido["ok"], lido["events"], [c["offline"] for c in lido["calendars"]]), (True, [], [False]),
-              "Thunderbird sem a cópia offline: agenda vazia, não erro")
-        with patch.object(calendario, "disponivel", return_value=True), patch.object(calendario, "_ler", return_value=lido):
-            igual(calendario.consultar_hoje(), ("ausente", []))
-
-
-@teste
-def reuniao_sem_duracao_e_sem_titulo_aparece_em_meu_dia():
-    from unittest.mock import patch
+def agenda_do_slack_vira_reunioes_do_dia():
     from fio import calendario
-    ini = int(dt.datetime.combine(dt.date.today(), dt.time(17, 0)).timestamp() * 1000)
-    dados = {"ok": True, "calendars": [{"id": "c1", "account": "ana@empresa.com", "offline": True}],
-             "events": [{"title": "Entrega do relatório", "start": ini, "end": ini, "calendar": "c1"},
-                        {"title": "(no title)", "start": ini, "end": ini + 600000, "calendar": "c1"},
-                        {"title": "Outra", "start": ini, "end": ini + 600000, "calendar": "c9"}]}
-    with patch.object(calendario, "disponivel", return_value=True), patch.object(calendario, "_ler", return_value=dados):
-        lista = calendario.reunioes_hoje()
-    igual([(r["titulo"], r["conta"]) for r in lista],
-          [("Entrega do relatório", "ana@empresa.com"), ("(sem título)", "ana@empresa.com"), ("Outra", None)])
-    duracao = dt.datetime.fromisoformat(lista[0]["fim_iso"]) - dt.datetime.fromisoformat(lista[0]["inicio_iso"])
-    igual(duracao, dt.timedelta(minutes=30), "sem duração: meia hora, como na janela")
+    hoje = dt.date.today()
+    zero = dt.datetime.combine(hoje, dt.time())
+    h = lambda horas, mais=0: zero + dt.timedelta(hours=horas, minutes=mais)
+    sala = "https://meet.google.com/abc-defg-hij"
+    itens = [{"texto": f"*<!date^{int(zero.timestamp())}^{{date_long_pretty}}|x>*"},
+             _item_agenda(h(14), h(15), "Guia &amp; exemplos &lt;v2&gt; | parte *1*", entrar=sala),
+             _item_agenda(h(9), h(9, 30), "Já passou *mesmo*", vai="", ligado=False),
+             _item_agenda(h(11), h(12), "Recusada", vai="No"),
+             _item_agenda(h(11), h(12), "Recusada pela etiqueta", vai="", resposta="DECLINED"),
+             _item_agenda(h(16), h(16), "Marco"), _item_agenda(h(17), None, "Sem fim", vai="Maybe"),
+             _item_agenda(None, None, "Viagem"), _item_agenda(h(14), h(15), "Guia &amp; exemplos &lt;v2&gt; | parte *1*"),
+             _item_agenda(h(-1), h(0, 15), "Virada"), _item_agenda(h(-1), h(0), "Acabou ontem"),
+             _item_agenda(h(24), h(25), "Amanhã"), _item_agenda(h(18), h(19), ""),
+             {"texto": "Your schedule for *Sunday, January 3* is clear"}, {"texto": None}, "lixo",
+             {"texto": f"<!date^{int(h(20).timestamp())}^{{time}}|x>–<!date^{int(h(21).timestamp())}^{{time}}|x> "
+                       "*<https://www.google.com/calendar/event?eid=y|Da mensagem>*\n<https://empresa.zoom.us/j/1?a=1&amp;b=2|Zoom>\n*Going?* Yes"}]
+    lista = calendario.ler(itens, hoje)
+    igual([(r["titulo"], r["inicio"], r["url"]) for r in lista],
+          [("Viagem", "dia inteiro", None), ("Virada", h(-1).strftime("%H:%M"), None), ("Já passou *mesmo*", "09:00", None),
+           ("Guia & exemplos <v2> | parte *1*", "14:00", sala), ("Marco", "16:00", None), ("Sem fim", "17:00", None),
+           ("(sem título)", "18:00", None), ("Da mensagem", "20:00", "https://empresa.zoom.us/j/1?a=1&b=2")])
+    por = {r["titulo"]: r for r in lista}
+    for nome in ("Marco", "Sem fim"):
+        dura = dt.datetime.fromisoformat(por[nome]["fim_iso"]) - dt.datetime.fromisoformat(por[nome]["inicio_iso"])
+        igual(dura, dt.timedelta(minutes=30), "sem duração: meia hora, como na janela")
+    certo(dt.datetime.fromisoformat(por["Virada"]["inicio_iso"]).tzinfo is not None, "guarda o deslocamento do fuso")
+    igual(calendario.ler([_item_agenda(h(9), h(10), "X", entrar="javascript:alert(1)")], hoje)[0]["url"], None, "só endereço https")
+    igual(calendario.ler(None, hoje), [])
 
 
 @teste
-def reuniao_so_e_de_alguem_da_equipe_com_o_email_inteiro_ou_o_nome_igual():
-    from unittest.mock import Mock
+def agenda_que_falha_nao_apaga_as_reunioes_e_tenta_logo():
+    import time
     from fio.bridge import Bridge
-    b = Bridge.__new__(Bridge)
-    b.store = Mock()
-    b.store.equipe.return_value = [{"id": "U0ANA01", "nome": "Ana"}, {"id": "U0CAI01", "nome": "Caio"}]
-    b.store.data = {"equipe_dados": {"U0ANA01": {"info": {"email": "ana@empresa.com", "nome": "Ana Prado"}},
-                                     "U0CAI01": {"info": {"nome": "Caio"}}}}
-    reunioes = [{"agenda": "mariana@empresa.com", "conta": "mariana@empresa.com"},
-                {"agenda": "Caio Moreira Lima (pessoal)", "conta": "caio.lima@empresa.com"},
-                {"agenda": "ana@empresa.com", "conta": "mariana@empresa.com"},
-                {"agenda": "Ana  Prado", "conta": "mariana@empresa.com"},
-                {"agenda": "caio", "conta": "mariana@empresa.com"},
-                {"agenda": "Ana@empresa.com", "conta": "ana@empresa.com"},     # a agenda da própria conta é sua
-                {"agenda": "", "conta": None}]
-    igual([r["pessoa"] for r in b._donos_agenda(reunioes)], [None, None, "U0ANA01", "U0ANA01", "U0CAI01", None, None])
+    from fio.store import Store
+    from unittest.mock import Mock, patch
+    hoje = dt.date.today()
+    meio = dt.datetime.combine(hoje, dt.time(12))
+    evento = lambda nome: [_item_agenda(meio, meio + dt.timedelta(hours=1), nome)]
+    with _estado_local(), patch("fio.bridge._log"):
+        b = Bridge.__new__(Bridge)
+        b.store, b.on_change, b._call = Store(), Mock(), Mock()
+        nomes = lambda: [r["titulo"] for r in b.store.data["reunioes"]]
+
+        def le(resposta):
+            b._proxima_agenda, b._agenda_rodando = time.time() + 600, True
+            b._call.side_effect = [resposta]
+            b._atualizar_agenda(hoje)
+            igual(b._agenda_rodando, False)
+            return b.store.data["agenda"]["estado"], nomes(), b._proxima_agenda - time.time() < 61
+        igual(le({"ok": True, "canal": "D9", "ausente": True}), ("ausente", [], False))
+        igual(le({"ok": True, "canal": "D9", "ocupada": True, "itens": None}), ("erro", [], True), "outro dia na tela e sem mensagem")
+        igual(le({"ok": True, "canal": "D9", "ocupada": True, "itens": evento("Da manhã")}), ("ok", ["Da manhã"], False))
+        igual(le({"ok": True, "canal": "D9", "itens": evento("Revisão")}), ("ok", ["Revisão"], False))
+        certo('"canal": "D9"' in b._call.call_args.args[0] and '"clique": false' in b._call.call_args.args[0], "guarda onde está o app")
+        lida = b.store.data["agenda"]["atualizada"]
+        igual(le({"ok": True, "canal": "D9", "ocupada": True, "itens": evento("Da manhã")}), ("ok", ["Revisão"], True),
+              "a mensagem da manhã não troca uma leitura mais nova")
+        for ruim in (TimeoutError(), {"ok": False, "error": "ratelimited"}, None):
+            igual(le(ruim), ("erro", ["Revisão"], True), "a falha não apaga o que já se sabia")
+        igual(le({"ok": True, "canal": "D9", "ocupada": True, "itens": evento("Da manhã")})[1:], (["Revisão"], True), "nem depois de uma falha")
+        igual((b.store.data["agenda"]["atualizada"], b.store.data["agenda"]["canal"]), (lida, "D9"))
+        # outro dia: só com o clique, e nada disso mexe nas reuniões de hoje
+        b._call.side_effect = [{"ok": True, "itens": evento("Revisão")}, {"ok": False}, {"ok": True, "ausente": True}, TimeoutError()]
+        igual([r["titulo"] for r in b.agenda_dia(hoje.isoformat())["eventos"]], ["Revisão"])
+        certo('"clique": true' in b._call.call_args.args[0], "o dia escolhido é um clique")
+        igual([b.agenda_dia("2027-01-04") for _ in range(3)] + [b.agenda_dia("amanhã")], [{"ok": False}] * 4)
+        igual(nomes(), ["Revisão"])
+
+
+@teste
+def agenda_so_le_de_novo_em_dez_minutos_ou_na_virada_do_dia():
+    from fio.bridge import Bridge
+    from unittest.mock import Mock, patch
+    with patch("fio.bridge.threading.Thread") as linha:
+        b = Bridge.__new__(Bridge)
+        b._atualizar_agenda = Mock()
+        meia_noite = dt.datetime(2026, 7, 8).timestamp()
+
+        def ve(t, termina=True):
+            antes = linha.call_count
+            b._ver_agenda(t, dt.datetime.fromtimestamp(t).astimezone())
+            if termina:
+                b._agenda_rodando = False
+            return linha.call_count - antes
+        igual([ve(meia_noite - 700), ve(meia_noite - 690), ve(meia_noite - 99), ve(meia_noite - 90), ve(meia_noite + 5)], [1, 0, 1, 0, 1])
+        igual(linha.call_args.kwargs["args"], (dt.date(2026, 7, 8),))
+        igual([ve(meia_noite + 700, False), ve(meia_noite + 1400)], [1, 0], "uma leitura por vez")
+
+
+@teste
+def agenda_no_node_acha_o_app_escolhe_o_dia_e_volta_para_hoje():
+    import json
+    import shutil
+    import subprocess
+    if not shutil.which("node"):
+        print("        (sem node: pulado)")
+        return
+    r = subprocess.run(["node", os.path.join(os.path.dirname(os.path.abspath(__file__)), "agente.js")],
+                       capture_output=True, text=True, timeout=60)
+    v = json.loads(r.stdout)["agenda"]
+    igual(v["hoje"], [True, "D2", ["Daily"], ["2026-12-18"]], "acha o app nas diretas e escolhe hoje")
+    igual(v["sala"], "https://meet.google.com/abc", "o botão de entrar é do evento de cima")
+    igual(v["outro"], [True, ["Planejamento"], ["2026-12-19", "2026-12-18"]], "vê o dia do clique e deixa a tela em hoje")
+    igual(v["aberta"], [True, ["Da manhã\n*Going?* No"], []], "com a tela do app aberta em outro dia, não troca: usa a mensagem")
+    igual(v["semApp"], [True, True, 0])
+    igual(v["semConta"], [True, True, 0], "sem a conta do Google ligada")
+    igual(v["muda"], [False, "sem_resposta"])
+    igual(v["recusa"], [False, "ratelimited"])
 
 
 # ---- tema do Zed: o modo, o tema certo e o settings.json com "**/*" -----------------------------------------------
@@ -2411,6 +2460,168 @@ def agente_no_node_threads_nomes_menu_e_inicio():
 def _varrer(cache, recentes=(), mencoes=(), minhas=(), ler=None, agora=AGORA):
     return PD.Varredura(ME, ler or (lambda *a: None), cache, agora=agora).rodar(
         list(recentes), list(mencoes), list(minhas), set())
+
+
+@teste
+def agradecimento_nao_vira_pendencia_nem_titulo():
+    for txt in ("Valeu demais!", "thanks so much!", "thanks a lot", "obrigada, viu", "Obrigado Lucas", "gracias!", "perfecto", "show de bola",
+                "boa, obrigado pela força", "Thanks so much for the update!", "obrigada por avisar", "Obrigada, @Rui Campos!"):
+        certo(PD._fechamento(txt), txt)
+    for txt in ("obrigado por enviar, falta o guia", "Obrigado Lucas, falta o guia", "valeu, preciso de mais um", "Thanks! Can you also check this",
+                "bom dia!", "show, publica amanhã", "thanks for the update, please also fix the table"):
+        certo(not PD._fechamento(txt), txt)
+    antes = dt.datetime.now()
+    PD._fechamento("k" * 58 + " x")
+    certo((dt.datetime.now() - antes).total_seconds() < 1, "uma risada comprida não trava a varredura")
+    a, b = f"{AGORA - 7200:.6f}", f"{AGORA - 7100:.6f}"
+    lido = [{"ts": a, "user": "U0ANA01", "userName": "Ana Prado", "text": "Pode revisar o guia?"},
+            {"ts": b, "user": "U0ANA01", "userName": "Ana Prado", "text": "Muito obrigada!"}]
+    x, = _varrer({}, [{"id": "D1", "tipo": "dm", "latest": b, "label": "@Ana Prado"}], ler=lambda *_: [dict(m) for m in lido])["voce"]
+    igual((x["texto"], x["ultima_ts"], x["n"]), ("Pode revisar o guia?", a, 1), "o título é o pedido")
+
+
+@teste
+def dispensado_nao_volta_com_o_pedido_antigo():
+    ts = [f"{AGORA - s:.6f}" for s in (7200, 7100, 6000, 600)]
+    conversa = lambda n: [{"id": "D1", "tipo": "dm", "latest": ts[n], "label": "@Ana Prado"}]
+    falas = ["Pode revisar o guia?", "segue o link do doc https://exemplo.com/guia", "e o da Aurora, consegue ver?", "subi a versão nova"]
+    msgs = [{"ts": t, "user": "U0ANA01", "userName": "Ana Prado", "text": f} for t, f in zip(ts, falas)]
+
+    def ver(n, feitos, quais=None):
+        p = PD.Varredura(ME, lambda *_: [dict(m) for m in quais or msgs[:n + 1]], {}, agora=AGORA, vistos=PD.vistos(feitos)).rodar(conversa(n), [], [], set())
+        return [(x["texto"], x["ultima_ts"], x["n"]) for x in p["voce"] if f"ok:{x['key']}:{x['ultima_ts']}" not in feitos]
+    feito = {f"ok:aw:D1:{ts[0]}": 1}
+    igual(ver(1, feito), [], "o link logo em seguida ainda é o que você dispensou")
+    igual(ver(1, {}), [(falas[1], ts[1], 1)], "desfazer traz de volta")
+    igual(ver(2, feito), [(falas[2], ts[2], 1)], "outra pergunta volta sozinha, sem o pedido antigo")
+    igual(ver(3, {f"ok:aw:D1:{ts[1]}": 1}, [msgs[1], msgs[3]]), [(falas[3], ts[3], 1)], "bem depois, é assunto novo")
+    igual(ver(1, {f"ok:aw:D1:{ts[1]}": 1}, msgs[:1]), [], "apagar a última mensagem não reabre")
+    # na conversa acompanhada, antes de o Claude ler
+    c = {"channel": "D1", "mensagens": msgs[:2], "pendentes": ts[:2]}
+    igual(PD.esperando(c, AGORA, ts[0])["ultima_ts"], ts[0], "continua dispensada")
+    c.update(mensagens=msgs[:3], pendentes=ts[:3])
+    e = PD.esperando(c, AGORA, ts[0])
+    igual((e["texto"], e["desde"]), (falas[2], ts[1]), "só o que veio depois")
+    igual(PD.vistos({"ok:aw:C1:5.0:9.0": 1, "ok:aw:C1:5.0:7.0": 2, "ok:pend:D1:3.0": 1, "tar:C1:t1": 1}), {"aw:C1:5.0": "9.0", "pend:D1": "3.0"}, "vale a última")
+
+
+@teste
+def no_grupo_a_pergunta_para_outra_pessoa_nao_e_sua():
+    t = f"{AGORA - 7200:.6f}"
+    def grupo(raw, **x):
+        m = {"ts": t, "user": "U0ANA01", "userName": "Ana Prado", "text": raw, "raw": raw, **x}
+        return len(_varrer({}, [{"id": "G1", "tipo": "grupo", "latest": t, "label": "Ana, Bia"}], ler=lambda *_: [dict(m)])["voce"])
+    igual([grupo("<@U0BIA02> revisa o guia?"), grupo("<!here> alguém viu o doc?")], [0, 0], "para a Bia, ou para todo mundo")
+    igual([grupo("alguém viu o doc?"), grupo(f"<@U0BIA02> <@{ME}> revisam o guia?", mencionaMe=True)], [1, 1], "sem nome, ou com o seu")
+
+
+@teste
+def primeiro_nome_e_de_quem_esta_por_perto():
+    from fio import caderno as C
+    from fio.bridge import Bridge
+    from fio.store import Store
+    with _estado_local():
+        b = Bridge.__new__(Bridge)
+        b.store = Store()
+        b._usuarios = [{"id": "U0BIA01", "nome": "Bia Nunes"}, {"id": "U0BIA02", "nome": "Bia Rocha"}]
+        dono = lambda msgs: C.resolver_dono("Bia", b._nomes(msgs), "U0LARA01", "Lara Souza")
+        igual(dono([]), ("Bia", None), "duas no espaço: não adivinha")
+        igual(dono([{"user": "U0BIA02", "userName": "Bia Rocha"}]), ("Bia Rocha", "U0BIA02"), "a que fala na conversa")
+        b.store.equipe_add("U0BIA01", "Bia Nunes")
+        igual(dono([]), ("Bia Nunes", "U0BIA01"), "a da equipe")
+        igual(dono([{"user": "U0BIA02", "userName": "Bia Rocha"}]), ("Bia", None), "as duas por perto")
+
+
+@teste
+def resumo_da_pessoa_respeita_o_que_voce_marcou():
+    from fio.bridge import Bridge
+    from fio.store import Store
+    from unittest.mock import Mock, patch
+    with _estado_local():
+        b = Bridge.__new__(Bridge)
+        b.store, b.on_change, b.ocupado, b._nome = Store(), Mock(), {}, lambda: "Lara Souza"
+        b._preparar, b._marcar = (lambda m: m), Mock()
+        b.store.equipe_add("U0BIA01", "Bia Nunes")
+        agora = dt.datetime.now().timestamp()
+        t = lambda i, texto, **x: {"id": i, "texto": texto, "dono": "Bia Nunes", "dono_id": "U0BIA01", "tipo": "outros", "status": "aberta", **x}
+        b.store.seguir("C1", "#nimbus")
+        b.store.data["seguidas"]["C1"]["caderno"] = {"tarefas": [
+            t(1, "Guia novo"), t(2, "Guia marcado"), t(3, "Guia antigo", status="feita", prova={"ts": str(agora - 20 * 86400)})]}
+        espera = lambda n: {"key": f"aw:C1:{n}.0", "ultima_ts": f"{n}.0", "de": "Ana Prado", "texto": f"Pergunta {n}", "label": "#nimbus"}
+        b.store.data["equipe_dados"] = {"U0BIA01": {"esperam": [espera(1), espera(2)], "promessas": [{"key": "pr:C1:9.0", "texto": "Mando sexta", "prazo": "2026-12-31"}]}}
+        for k in ("tar:C1:t2", "eq:U0BIA01:aw:C1:1.0:1.0", "ok:aw:C1:2.0:2.0", "pr:C1:9.0"):
+            b.store.dispensar(k)
+        with patch("fio.claude.resumo_pessoa") as claude:
+            claude.return_value = {"texto": "**Entregou:**"}
+            b._call = lambda *_, **__: {"ok": True, "mensagens": []}
+            b.resumo_pessoa("U0BIA01")
+            lista = claude.call_args.args[3]
+            certo("Guia novo (#nimbus; aberta)" in lista and "Guia marcado (#nimbus; feita)" in lista and "Guia antigo" not in lista, lista)
+            certo("Pergunta 1" not in lista and "Pergunta 2" in lista, "resolvido na página dela sai; o seu Responder não conta")
+            certo("; entregue)" in lista, lista)
+            b._call = lambda *_, **__: {"ok": False}
+            b.resumo_pessoa("U0BIA01")
+            r = b.store.data["equipe_dados"]["U0BIA01"]["resumo"]
+            certo(claude.call_count == 1 and r["erro"] and r["texto"] == "**Entregou:**", "sem o Slack não gasta Claude, e o anterior fica")
+        igual(PD.vistos(b.store.data["feitos"], "eq:U0BIA01:"), {"aw:C1:1.0": "1.0"}, "a varredura dela sabe o que você resolveu")
+
+
+@teste
+def pagina_da_equipe_o_claude_junta_por_assunto_uma_vez():
+    from fio.bridge import Bridge
+    from fio.store import Store
+    from unittest.mock import Mock, patch
+    with _estado_local():
+        b = Bridge.__new__(Bridge)
+        b.store, b.on_change, b.ocupado, b._nome, b._fila_lock = Store(), Mock(), {}, lambda: "Lara Souza", threading.Lock()
+        b.store.equipe_add("U0CAIO1", "Caio Prado")
+        lidas = []
+
+        def ler(ch, th, desde, limite):
+            lidas.append((ch, th, desde))
+            return [{"ts": "1766000000.0", "userName": "Ana Lima", "text": "Dá para receber antes?"}]
+        b._ler_como = lambda uid: ler
+        pr = lambda ts, texto, ch="C1", **x: {"key": f"pr:{ch}:{ts}", "ts": ts, "texto": texto, "mensagem": texto, "prazo": "2026-12-30", "channel": ch, "label": "#aurora", **x}
+        a, d = "1766000100.000000", "1766000200.000000"
+        ficha = {"promessas": [pr(a, "we can deliver at the start of the week"), pr(d, "falei que entregamos amanhã", "D1", label="@Caio Prado")],
+                 "esperam": [], "espera": [{"key": "ao:C1:" + a, "ts": a, "channel": "C1", "texto": "Which branch?", "quem": "Ana Lima", "label": "#aurora"}]}
+        b.store.set_equipe_dados("U0CAIO1", dict(ficha))
+        resposta = {"assuntos": [{"titulo": "Documentação da Aurora", "resumo": "Sai na segunda.", "outros": [3, 9],
+                                  "entregas": [{"texto": "Entregar a documentação", "prazo": "2027-01-04", "itens": [1, 2, 2]}, {"texto": "Repetida", "prazo": None, "itens": [1]}]},
+                                 {"titulo": "", "resumo": "", "entregas": [], "outros": []}]}
+        dados = lambda: b.store.data["equipe_dados"]["U0CAIO1"]
+        with patch("fio.claude._run", return_value=resposta) as run:
+            b.entender_pessoa("U0CAIO1")
+            pedido = run.call_args.args[1]
+            certo("I1 · disse que faria · #aurora" in pedido and "I3 · espera resposta de alguém (Ana Lima)" in pedido and "Dá para receber antes?" in pedido, pedido)
+            igual(sorted((x[0], x[1]) for x in lidas), [("C1", None), ("D1", None)], "uma leitura por conversa")
+            igual(dados()["entendido"]["assuntos"], [{"titulo": "Documentação da Aurora", "resumo": "Sai na segunda.",
+                  "entregas": [{"texto": "Entregar a documentação", "prazo": "2027-01-04", "keys": ["pr:C1:" + a, "pr:D1:" + d]}],
+                  "outros": [f"eq:U0CAIO1:ao:C1:{a}:{a}"]}], "cada item uma vez, número que não existe e assunto vazio fora")
+            igual(b.ocupado, {})
+            b.entender_pessoa("U0CAIO1")
+            igual(run.call_count, 1, "abrir de novo sem novidade não chama o Claude")
+            b.store.set_equipe_dados("U0CAIO1", dict(ficha))
+            certo(dados()["entendido"]["assuntos"], "a varredura do Slack não apaga o que ele entendeu")
+            novo = {**ficha, "promessas": ficha["promessas"] + [pr("1766000300.000000", "mando o logo sexta")]}
+            b.store.set_equipe_dados("U0CAIO1", dict(novo))
+            b.store.set_config({"claude_auto": False})
+            b.entender_pessoa("U0CAIO1")
+            igual(run.call_count, 1, "leitura automática desligada: só no clique")
+            b.entender_pessoa("U0CAIO1", True)
+            igual(run.call_count, 2)
+            b.store.set_config({"claude_auto": True})
+            b.store.dispensar("pr:C1:1766000300.000000")
+            b.store.set_equipe_dados("U0CAIO1", {**novo, "promessas": novo["promessas"] + [pr("1766000400.000000", "mando o rodapé sexta")]})
+            run.return_value = {"_erro": "API Error: 529"}
+            b.entender_pessoa("U0CAIO1")
+            certo(dados()["entendido"]["erro"] and dados()["entendido"]["assuntos"], "falhou: diz por quê e guarda o anterior")
+            certo("logo" not in run.call_args.args[1], "o que já foi entregue não vai")
+            b.entender_pessoa("U0CAIO1")
+            igual(run.call_count, 3, "e espera 5 min para tentar sozinho")
+            b._ler_como = lambda uid: (lambda *a_: None)
+            b.entender_pessoa("U0CAIO1", True)
+            certo(run.call_count == 3 and "Slack" in dados()["entendido"]["erro"], "sem o Slack não gasta Claude")
 
 
 @teste
@@ -2767,7 +2978,7 @@ def recentes_pedem_favoritas_e_secoes_do_slack():
 def acompanhar_pelo_fio_acorda_a_ponte_e_le_no_mesmo_ciclo():
     import threading
     from unittest.mock import Mock, patch
-    with _estado_local(), patch("fio.bridge.calendario.consultar_hoje", return_value=("ok", [])):
+    with _estado_local(), patch("fio.bridge.Bridge._ver_agenda"):
         b = _ponte_sem_slack()
         del b._acompanhar
         b._acordar, b._buscado, b._latest_visto = threading.Event(), {}, {}
@@ -3334,6 +3545,110 @@ def porta_do_slack_nao_passa_pelo_proxy():
 
 
 @teste
+def senhas_e_chaves_nao_saem_do_computador():
+    """Valores inventados. (texto, o que não pode sobrar, o que tem de sobrar)"""
+    from fio import segredos as G
+    E=[
+        ("DATABASE_URL=postgres://ana:Fic7icia99@db.exemplo.com/x",["Fic7","ana:"],["DATABASE_URL="]),
+        ("PAGAMENTO_SECRET_KEY=chave-ficticia-de-teste",["fict"],["PAGAMENTO_SECRET_KEY="]),
+        ("SENHA_BANCO=batata-roxa-42 precisa trocar até sexta",["batata"],["precisa trocar até sexta"]),
+        ("NODE_ENV=production",["production"],["NODE_ENV"]),
+        ("export API_KEY='abc def 123'",["abc","def"],["API_KEY"]),
+        ("A=1\nSMTP_PASS=abcd efgh ijkl mnop",["abcd","mnop"],["SMTP_PASS"]),
+        ("```\nDB_USER=ana\nDB_PASS=batata roxa 42\nPORT=3000```",["ana","roxa","3000"],["DB_USER","DB_PASS","PORT","```"]),
+        ("#3 [seg 29/12/2026 10:00] Ana Prado: DB_USER=ana ⏎ DB_PASS=batata roxa 42 ⏎ depois testa",["batata","roxa","=ana"],["Ana Prado","depois testa","DB_PASS"]),
+        ("a senha é batata-roxa-42",["batata"],["a senha é"]),
+        ("A senha do banco é batata42, troca até sexta.",["batata"],["troca até sexta"]),
+        ("senha: 1234",["1234"],["senha:"]),
+        ("*Senha:* batata",["batata"],["Senha"]),
+        ("Senha:\nbatata",["batata"],["Senha"]),
+        ("senha nova do wifi: `Batata 42 x`",["Batata","42"],["wifi"]),
+        ("a senha é a batata42",["batata"],["senha"]),
+        ("a senha é essa: batata",["batata"],["senha"]),
+        ("the password is hunter2!",["hunter2"],["password is"]),
+        ("Password for staging: Xk29fjq",["Xk29"],["staging"]),
+        ("pwd = foo99",["foo99"],[]),
+        ("la contraseña es patata99",["patata"],["contraseña es"]),
+        ("contraseña: patata",["patata"],[]),
+        ("usuário e senha: ana / batata42",["batata","ana"],["usuário e senha"]),
+        ("login/senha: ana batata",["batata"],[]),
+        ("JWT_SECRET: 9f8e7d6c5b4a39281706f5e4d3c2b1a0",["9f8e"],["JWT_SECRET"]),
+        ('{"password": "abc 123", "user": "ana"}',["abc 123"],["password","ana"]),
+        ("client_secret=abcdef",["abcdef"],["client_secret"]),
+        ("apiKey: 'a1b2c3d4e5'",["a1b2"],["apiKey"]),
+        ("token: a1b2c3d4e5f6",["a1b2"],["token"]),
+        ("a chave da API é a1b2c3d4e5f6",["a1b2"],["chave da API"]),
+        ("curl -H 'Authorization: Bearer abc123def456ghi'",["abc123"],["Authorization"]),
+        ("https://api.exemplo.com/x?api_key=abc123&page=2",["abc123"],["page=2","api.exemplo.com"]),
+        ("https://hooks.slack.com/services/T000/B000/abcdEFGH",["abcdEFGH"],["hooks.slack.com"]),
+        ("mysql --password=foo -h x",["foo"],["-h x"]),
+        ("ghp_FICTICIA0000000000000000000",["FICT"],[]),
+        ("olha AKIAFICTICIA00000000 aí",["AKIA"],["olha"]),
+        ("eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJSM",["eyJ"],[]),
+        ("-----BEGIN RSA PRIVATE KEY-----\nMIIfake+/=abc\nzzz\n-----END RSA PRIVATE KEY-----\nfim",["MII","zzz"],["fim"]),
+        ("-----BEGIN PRIVATE KEY----- ⏎ MIIfakefakefakefake1234 ⏎ depois",["MII"],["depois"]),
+        ("Batata#42x",["Batata"],[]),
+        ("a senha do banco é batata",["batata"],["do banco é"]),
+        ("segue a senha: batata do wifi",["batata"],["wifi"]),
+        ('"senha": "batata"',["batata"],["senha"]),
+        ("troquei a senha do wifi, agora é batata42",[],[]),
+        ("troquei a senha do wifi: batata",["batata"],[]),
+        ("a senha do admin ficou Xk29fj",["Xk29"],["admin"]),
+        ("[seg 29/12/2026 10:00] Ana Prado: Batata#42x",["Batata"],["Ana Prado"]),
+        ("#2 ↳ [seg 29/12/2026 10:00] Ana Prado: xK92mfQpL",["xK92"],["Ana Prado"]),
+    ]
+    # nada disto é senha: o texto passa igual
+    N=["Site-novo:\n1. trocar o menu e deixar um rodapé só nas 2 páginas","a senha é obrigatória no cadastro","trocar a senha do cliente: falar com a Ana","a senha é a mesma",
+         "The password is wrong","la contraseña es incorrecta","esqueci a senha","o token expirou, gerar outro","a chave é revisar com calma","the key is to work together","a chave do problema é a revisão",
+         "trocar a DATABASE_URL até sexta","o PR é 1 = 2 commits","if (a == b)","PROJ-1234","v0.6.1-beta2","relatorio2026.pdf","https://exemplo.com/a1B2","ana@exemplo.com","10h30-11h45","Resetar password do Rui amanhã",
+         "QA: rodar às 15h","TODO: revisar","PRAZO: sexta","redefinir senha: tela nova","token é válido por 1 hora","preciso da senha do banco","obrigado!!!","[seg 29/12/2026 10:00] Ana Prado: Pronto2","tela de login: senha, e-mail e botão",
+         "a senha é gerada pelo sistema","Bearer token na documentação","docs/guia-v2","2026-12-30T17:00","#aurora-2027","a task is blocked","password reset is broken","tela de senha: botão novo","a senha ficou com a Bia","the password page is slow"]
+    for t, nao, sim in E:
+        r, guarda = G.esconder(t), []
+        certo(not [x for x in nao if x in r] and not [x for x in sim if x not in r] and "[escondido]" in r, f"{t!r} virou {r!r}")
+        igual(G.esconder(r), r, "passar de novo não muda nada")
+        igual(G.devolver(G.esconder(t, guarda), guarda), t, "o que é da própria pessoa volta igual")
+    for t in N:
+        igual(G.esconder(t), t)
+    from fio import idioma
+    try:
+        idioma.usar("en")
+        igual(G.esconder("the password is hunter2"), "the password is [hidden]")
+        igual(G.esconder("a senha é [escondido]"), "a senha é [escondido]", "escondida noutro idioma continua escondida")
+    finally:
+        idioma.usar("pt")
+
+
+@teste
+def nenhum_caminho_leva_senha_ao_claude():
+    """O ponto único de saída (claude._run) esconde, com qualquer função em cima; e a senha do seu rascunho volta."""
+    from fio import caderno, claude as CL
+    from unittest.mock import patch
+    saiu = []
+
+    def programa(cmd, **k):
+        saiu.append(" ".join(cmd) + (k.get("input") or ""))
+        return Mock(returncode=0, stdout=json.dumps({"result": resposta[0]}), stderr="")
+    resposta = ["ok"]
+    m = {"ts": "1766000000.000100", "userName": "Ana Prado", "user": "U1", "text": "DB_PASS=batata42\nDB_HOST=casa\na senha é uva77"}
+    longa = {**m, "text": "x " * 1500 + "-----BEGIN PRIVATE KEY-----\n" + "MIIfalsa" * 900 + "\n-----END PRIVATE KEY-----"}
+    with patch.object(CL.subprocess, "run", side_effect=programa), patch.object(CL.sistema, "claude_cmd", return_value=["claude"]):
+        CL.rascunhar("Caio", "#nimbus", [m], "a senha é uva77?")
+        CL.perguntar("Caio", "#nimbus", [m], None, [], "qual é a DB_PASS=batata42 ?")
+        _, novas, _ = caderno.numerar([m], [m, longa])
+        CL.ler_conversa("Caio", "#nimbus", "", "", novas, [])
+        CL.definir_estilo({"guia": "- curto", "exemplos": [{"contexto": "senha: batata42", "resposta": "a senha é uva77", "de": "Ana"}]})
+        CL.rascunhar("Caio", "#nimbus", [m], None)
+        CL.definir_estilo(None)
+        certo(len(saiu) == 4 and all("DB_PASS=[escondido]" in s for s in saiu), "o nome da variável continua")
+        certo(not [x for s in saiu for x in ("batata42", "uva77", "MIIfalsa") if x in s], "nenhum valor saiu")
+        resposta[0] = "Oi! A senha nova é [escondido 1]."
+        r = CL.reescrever("Caio", "#nimbus", [m], "a senha nova é kiwi88", "mais simpático")
+        certo("kiwi88" not in saiu[-1] and "[escondido 1]" in saiu[-1], "o rascunho vai sem a senha")
+        igual(r["texto"], "Oi! A senha nova é kiwi88.")
+
+
+@teste
 def claude_erros_viram_frase_simples_e_ambiente_mantem_o_git_bash():
     from fio import claude as CL
     from unittest.mock import patch
@@ -3795,18 +4110,6 @@ def mensagem_editada_depois_de_lida_volta_para_o_claude_com_o_texto_novo():
 
 
 @teste
-def agenda_roda_com_o_python_do_fio():
-    import sys
-    from unittest.mock import Mock, patch
-    from fio import calendario
-    rodar = Mock(return_value=Mock(stdout='{"ok": true, "events": []}'))
-    with patch.dict(os.environ, {"FIO_AGENDA_FALSA": "0"}), patch.object(calendario, "_leitor_interno", return_value=False), \
-            patch.object(calendario.subprocess, "run", rodar):
-        igual(calendario._ler(), {"ok": True, "events": []})
-    igual(rodar.call_args.args[0], [sys.executable, calendario.SCRIPT], "não o python3 do PATH (conda, pyenv)")
-
-
-@teste
 def fechar_o_slack_no_windows_poupa_o_do_fio_e_no_teste_o_de_verdade():
     from unittest.mock import Mock, patch
     from fio import sistema as S
@@ -3834,7 +4137,7 @@ def slack_recem_conectado_nao_mostra_sem_resposta():
     import time
     from fio.store import Store
     from unittest.mock import Mock, patch
-    with _estado_local(), patch("fio.bridge.calendario.consultar_hoje", return_value=("ok", [])):
+    with _estado_local(), patch("fio.bridge.Bridge._ver_agenda"):
         s = Store()
         s.data["slack_ok"], s.data["ultimo_ciclo"] = True, time.time() - 600
         s.save()
@@ -3945,7 +4248,7 @@ def pergunta_sem_resposta_entra_em_aguardando_depois_de_meia_hora():
 def mensagem_direta_e_marcacao_entram_em_responder_no_ciclo_seguinte():
     import time
     from unittest.mock import Mock, patch
-    with _estado_local(), patch("fio.bridge.calendario.consultar_hoje", return_value=("ok", [])):
+    with _estado_local(), patch("fio.bridge.Bridge._ver_agenda"):
         b = _ponte_sem_slack()
         b._lembretes, b._preparar = Mock(return_value=False), lambda ms: ms
         agora = time.time()
@@ -4044,7 +4347,7 @@ def marcacao_em_thread_da_conversa_acompanhada_vem_na_hora():
 @teste
 def ciclo_grava_a_atividade_nova():
     from unittest.mock import Mock, patch
-    with _estado_local(), patch("fio.bridge.calendario.consultar_hoje", return_value=("ok", [])):
+    with _estado_local(), patch("fio.bridge.Bridge._ver_agenda"):
         b = _ponte_sem_slack()
         b._lembretes = Mock(return_value=False)
         b._atualizar_mencoes, b._atualizar_pendencias = Mock(return_value=False), Mock(return_value=False)
@@ -4712,11 +5015,20 @@ def projeto_le_o_que_foi_feito_desde_o_ultimo_envio():
         texto = P.para_claude(r)
         certo("Publicado." in texto and "1234" not in texto and "ajudante" not in texto and texto.index("tabelas") < texto.index("rodapé"),
               "leva como terminou, sem o que as ferramentas devolveram")
-        certo("[segredo]" in P.para_claude(r, fundo=True) and "ghp_" not in P.para_claude(r, fundo=True), "senha não vai para o Claude")
+        certo("[escondido]" in P.para_claude(r, fundo=True) and "ghp_" not in P.para_claude(r, fundo=True), "senha não vai para o Claude")
         certo("rodapé" not in P.para_claude(r, [r["itens"][0]["id"]]), "o que a pessoa desmarcou fica fora")
         with open(os.path.join(nimbus, "README.md"), "w") as f:
             f.write("Site de ajuda do Nimbus")
-        fundo = P.feito([nimbus], agora - 3 * 86400, True)["sobre"]
+        lido = P.feito([nimbus, aurora], agora - 3 * 86400, True)
+        fundo = P.sobre(lido)
+        igual(P.sobre(lido, ["nimbus"]), [], "projeto desmarcado: o LEIAME dele também fica de fora")
+        igual(P.sobre(lido, [i["id"] for i in lido["itens"] if i["projeto"] == "nimbus"]), [], "ou com todos os itens desmarcados")
+        igual(P.sobre(lido, ["aurora", lido["itens"][0]["id"]]), fundo, "com algo marcado, vai")
+        igual(P._Nomes(os.sep, []).de(os.path.join(base, "nada")) is not None, True, "a raiz do disco não trava a leitura")
+        junta = {"itens": [{"id": "1", "raiz": "/obras", "projeto": "nimbus"}, {"id": "2", "raiz": "/obras", "projeto": "aurora"}],
+                 "sobre": [("/obras", False, "LEIAME"), ("/obras", True, "Resumo de trabalho")]}
+        igual([P.sobre(junta), P.sobre(junta, ["nimbus"]), P.sobre(junta, ["nimbus", "2"])], [["LEIAME", "Resumo de trabalho"], ["LEIAME"], []],
+              "a pasta que junta projetos: o resumo, que mistura todos, sai quando um é desmarcado")
         certo(len(fundo) == 2 and "Site de ajuda" in fundo[0] and "site de ajuda da Ana" in fundo[1], "a fundo, leva o que apresenta o projeto")
         igual([x["pasta"] for x in P.conhecidas()], sorted([nimbus, os.path.join(base, "obras")], key=lambda x: x != os.path.join(base, "obras")),
               "as pastas onde o Claude Code já foi usado")

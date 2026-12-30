@@ -3,7 +3,7 @@
 Entra na frente no PATH (teste/fotos.sh e teste/rodar.sh); o Fio de verdade usa o `claude` real.
 
 FAKE_CLAUDE_LOG=/arquivo.jsonl   uma linha JSON por chamada: {t, modelo, tipo, conversa}
-                                 (tipo: caderno | consulta | estilo | analise | pessoa | texto)
+                                 (tipo: caderno | notas | consulta | estilo | entender | analise | pessoa | texto)
 FAKE_CLAUDE_ESPERA=0.2           segundos "pensando" antes de responder (padrão 1.2)
 FAKE_CLAUDE_LIMITE=1             responde como o plano no limite ("usage limit reached|<epoch>")
 """
@@ -35,10 +35,14 @@ prompt = entrada if entrada.strip() else (a[-1] if a else "")   # prompt grande 
 props = (schema or {}).get("properties", {})
 if schema and "guia" in props:
     tipo = "estilo"
+elif schema and "tarefas_novas" in props and "titulo" not in props:
+    tipo = "notas"
 elif schema and "tarefas_novas" in props:
     tipo = "caderno"
 elif schema and "buscas" in props:
     tipo = "consulta"
+elif schema and "assuntos" in props:
+    tipo = "entender"
 elif schema:
     tipo = "analise"
 elif prompt.lstrip().startswith("Pessoa:"):
@@ -70,6 +74,35 @@ def quando(d, h):
 def responder(out):
     print(json.dumps({"type": "result", "result": "", "structured_output": out}, ensure_ascii=False))
     sys.exit(0)
+
+
+if tipo == "notas":
+    # "Projeto: 1. isto 2. aquilo" vira uma tarefa por item; o projeto só quando está em PROJETOS. "feito: x" fecha a que
+    # tem as mesmas palavras; nota com "algum projeto" fica na dúvida entre os dois primeiros
+    projetos = [x.strip() for x in (re.search(r"^PROJETOS: (.*)$", prompt, re.M) or [0, ""])[1].split(";")]
+    abertas = [(int(n), t) for n, t in re.findall(r"^T(\d+) · [^·]+ · (.*)$", prompt.split("Tarefas abertas:")[-1].split("Notas NOVAS:")[0], re.M)]
+    so_letras = lambda t: re.sub(r"\W", "", t.lower())
+    novas, feitas = [], {}
+    for n, texto in re.findall(r"^#(\d+) \[[^\]]*\] [^:]+: (.*)$", prompt.split("Notas NOVAS:")[-1], re.M):
+        if texto.lower().startswith("feito:"):
+            feitas.update({i: int(n) for i, t in abertas if so_letras(texto[6:]) in so_letras(t)})
+            continue
+        cab, _, resto = texto.partition(":")
+        projeto = next((p for p in projetos if so_letras(p) == so_letras(cab)), None)
+        for item in re.split(r"\s*(?:⏎\s*)?\d+\.\s+", resto if resto and len(cab) < 30 else texto):
+            if item.strip():
+                novas.append({"texto": item.strip()[:150], "prazo": None, "projeto": projeto, "msg": int(n),
+                              "opcoes": projetos[:2] if "algum projeto" in item else []})
+    responder({"resumo": "Notas do trabalho.", "assunto": "Notas", "tarefas_novas": novas, "tarefas_alteradas": [], "decisoes_novas": [],
+               "tarefas_conferidas": [{"id": i, "situacao": "feita" if i in feitas else "aberta", "msg": feitas.get(i)} for i, _ in abertas]})
+
+if tipo == "entender":
+    # tudo num assunto só: as promessas e tarefas numa entrega, as perguntas em "outros"
+    itens = re.findall(r"^I(\d+) · ([^·(]+)", prompt, re.M)
+    faz = [int(n) for n, q in itens if q.strip() in ("disse que faria", "tarefa já anotada")]
+    responder({"assuntos": [{"titulo": "Guia da Aurora", "resumo": "Falta a revisão final antes de publicar.",
+                             "entregas": [{"texto": "Entregar o guia da Aurora revisado", "prazo": quando(2, 17), "itens": faz}] if faz else [],
+                             "outros": [int(n) for n, _ in itens if int(n) not in faz]}]})
 
 
 def conferir(out, r):

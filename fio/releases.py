@@ -1,4 +1,7 @@
-"""Versões estáveis do Fio no GitHub. Consultar a versão nunca baixa um pacote."""
+"""Versões estáveis do Fio no GitHub. Consultar a versão nunca baixa um pacote.
+
+A API sem login aceita 60 consultas por hora de cada rede, somando os outros programas e as outras pessoas dela.
+Quando ela recusa, a versão sai das páginas públicas do site, que não têm essa cota. O pacote vem sempre do site."""
 from __future__ import annotations
 
 import hashlib
@@ -19,6 +22,7 @@ from .idioma import T
 
 REPO = "LucasLomiento/fio"
 API = f"https://api.github.com/repos/{REPO}/releases"
+SITE = f"https://github.com/{REPO}/releases"
 LIMITE = 256 * 1024 * 1024
 
 
@@ -26,10 +30,14 @@ class Erro(RuntimeError):
     """Mensagem que pode ser exibida na interface."""
 
 
+class Limite(Erro):
+    """O GitHub recusou a consulta (403 ou 429)."""
+
+
 @dataclass(frozen=True)
 class Pacote:
     nome: str
-    id: int
+    tag: str
     tamanho: int
     sha256: str
 
@@ -46,9 +54,9 @@ class _Redirecionamento(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _abrir(caminho: str, arquivo=False):
-    req = urllib.request.Request(API + caminho, headers={
-        "Accept": "application/octet-stream" if arquivo else "application/vnd.github+json",
+def _abrir(url: str, arquivo=False, metodo="GET"):
+    req = urllib.request.Request(url, method=metodo, headers={
+        "Accept": "application/vnd.github+json" if url.startswith(API) else "*/*",
         "User-Agent": f"Fio/{__version__}",
     })
     try:
@@ -60,7 +68,7 @@ def _abrir(caminho: str, arquivo=False):
                 raise Erro(T("O pacote saiu do GitHub. Verifique as atualizações de novo.")) from e
             raise Erro(T("Nenhuma versão publicada no GitHub por enquanto.")) from e
         if e.code in (403, 429):
-            raise Erro(T("O GitHub limitou as consultas. Tente de novo mais tarde.")) from e
+            raise Limite(T("O GitHub limitou as consultas. Tente de novo mais tarde.")) from e
         raise Erro(T("O GitHub não respondeu como esperado (HTTP {code}). Tente de novo mais tarde.", code=e.code)) from e
     except (OSError, http.client.HTTPException) as e:
         raise Erro(T("Não consegui acessar o GitHub. Confira a conexão e tente de novo.")) from e
@@ -68,7 +76,52 @@ def _abrir(caminho: str, arquivo=False):
 
 def procurar() -> dict:
     try:
-        with _abrir("/latest") as resposta:
+        return _procurar_na_api()
+    except Limite:
+        return _procurar_no_site()
+
+
+def _em_dia(versao: str) -> dict | None:
+    if atualizacao.versao(versao) > atualizacao.atual():
+        return None
+    return {"estado": "em_dia", "texto": T("O Fio está atualizado ({versao}).", versao=atualizacao.texto_versao(atualizacao.atual()))}
+
+
+def _nome_do_pacote(versao: str) -> str:
+    return f"Fio-{versao}-setup.exe" if sistema.WINDOWS else f"fio-{versao}-linux.tar.gz"
+
+
+def _nova(versao: str, pacote: Pacote) -> dict:
+    return {"estado": "nova", "versao": versao, "tamanho": pacote.tamanho, "_pacote": pacote,
+            "link": f"{SITE}/tag/{pacote.tag}"}
+
+
+def _procurar_no_site() -> dict:
+    """/latest leva à página da versão, o .sha256 publicado traz o hash, e o cabeçalho do pacote, o tamanho."""
+    with _abrir(SITE + "/latest", metodo="HEAD") as resposta:
+        m = re.fullmatch(re.escape(SITE) + r"/tag/(v?([0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}))", resposta.geturl())
+    if not m:
+        raise Erro(T("Não encontrei uma versão estável do Fio no GitHub."))
+    tag, versao = m[1], m[2]
+    em_dia = _em_dia(versao)
+    if em_dia:
+        return em_dia
+    nome = _nome_do_pacote(versao)
+    try:
+        with _abrir(f"{SITE}/download/{tag}/{nome}.sha256", arquivo=True) as resposta:
+            sha256 = atualizacao.ler_sha256(resposta.read(4096).decode("utf-8-sig"))
+        with _abrir(f"{SITE}/download/{tag}/{nome}", arquivo=True, metodo="HEAD") as resposta:
+            tamanho = int(resposta.headers.get("Content-Length") or 0)
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        raise Erro(T("Não consegui ler a versão no GitHub. Tente de novo mais tarde.")) from e
+    if not sha256 or not 0 < tamanho <= LIMITE:
+        raise Erro(T("O pacote publicado tem dados inválidos."))
+    return _nova(versao, Pacote(nome, tag, tamanho, sha256))
+
+
+def _procurar_na_api() -> dict:
+    try:
+        with _abrir(API + "/latest") as resposta:
             release = json.loads(resposta.read(2 * 1024 * 1024))
     except (OSError, http.client.HTTPException, ValueError, RecursionError) as e:
         raise Erro(T("Não consegui ler a versão no GitHub. Tente de novo mais tarde.")) from e
@@ -79,10 +132,10 @@ def procurar() -> dict:
             or not re.fullmatch(r"v?[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}", tag)):
         raise Erro(T("Não encontrei uma versão estável do Fio no GitHub."))
     versao = tag.removeprefix("v")
-    if atualizacao.versao(versao) <= atualizacao.atual():
-        return {"estado": "em_dia", "texto": T("O Fio está atualizado ({versao}).", versao=atualizacao.texto_versao(atualizacao.atual()))}
-
-    nome = f"Fio-{versao}-setup.exe" if sistema.WINDOWS else f"fio-{versao}-linux.tar.gz"
+    em_dia = _em_dia(versao)
+    if em_dia:
+        return em_dia
+    nome = _nome_do_pacote(versao)
     ativos = release.get("assets")
     if not isinstance(ativos, list):
         raise Erro(T("Não consegui ler a lista de arquivos desta versão."))
@@ -90,16 +143,13 @@ def procurar() -> dict:
                   and a.get("state") == "uploaded"), None)
     if not ativo:
         raise Erro(T("A versão {versao} ainda não tem pacote para este sistema.", versao=versao))
-    tamanho, identificador = ativo.get("size"), ativo.get("id")
-    if (type(tamanho) is not int or not 0 < tamanho <= LIMITE
-            or type(identificador) is not int or identificador <= 0):
+    tamanho = ativo.get("size")
+    if type(tamanho) is not int or not 0 < tamanho <= LIMITE:
         raise Erro(T("O pacote publicado tem dados inválidos."))
     digest = re.fullmatch(r"sha256:([a-fA-F0-9]{64})", str(ativo.get("digest")))
     if not digest:
         raise Erro(T("O GitHub ainda não informou o SHA-256 do pacote {versao}.", versao=versao))
-    pacote = Pacote(nome, identificador, tamanho, digest[1].lower())
-    return {"estado": "nova", "versao": versao, "tamanho": tamanho, "_pacote": pacote,
-            "link": f"https://github.com/{REPO}/releases/tag/{tag}"}
+    return _nova(versao, Pacote(nome, tag, tamanho, digest[1].lower()))
 
 
 def baixar(pacote: Pacote, destino: Path, progresso) -> None:
@@ -107,7 +157,7 @@ def baixar(pacote: Pacote, destino: Path, progresso) -> None:
     h = hashlib.sha256()
     recebidos = 0
     ultimo = 0.0
-    with _abrir(f"/assets/{pacote.id}", arquivo=True) as origem, destino.open("xb") as saida:
+    with _abrir(f"{SITE}/download/{pacote.tag}/{pacote.nome}", arquivo=True) as origem, destino.open("xb") as saida:
         while True:
             try:
                 bloco = origem.read(128 * 1024)

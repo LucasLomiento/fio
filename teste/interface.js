@@ -23,11 +23,11 @@
     {id:2,tipo:'minha',texto:'Conferir orçamento',prazo:hora('14:00')},
     {id:3,tipo:'prometi',texto:'Responder ao Rui',prazo:hora('14:00'),para:'Rui Campos'},
     {id:4,tipo:'minha',texto:'Mandar o arquivo',prazo:null}];
-  const reunir=(inicio,fim,pessoa)=>({inicio_iso:hora(inicio),fim_iso:hora(fim),titulo:'Revisão',inicio,pessoa});
+  const reunir=(inicio,fim,url)=>({inicio_iso:hora(inicio),fim_iso:hora(fim),titulo:'Revisão',inicio,url});
   const d={slack_ok:true,agenda:{estado:'ok',atualizada:agora()},me:{userId:'U0',nomeCompleto:'Lucas'},config:{boas_vindas:true,expediente:[9,18]},
     seguidas:{C1:{name:'#aurora',channel:'C1',mensagens:[{ts:origem.ts,userName:origem.de,text:origem.texto}],
       analise:{titulo:'Portal',resumo:'Resumo da migração',tarefas,aguardando_de:[{id:5,quem:'Ana Prado',quem_id:'U1',o_que:'Aprovar a revisão'}]}}},
-    reunioes:[reunir('13:00','14:30'),reunir('14:00','15:00'),reunir('11:00','17:00','U1')],
+    reunioes:[reunir('13:00','14:30'),reunir('14:00','15:00')],
     recentes:[{id:'D1',tipo:'dm',user:'U1',label:'@Ana Prado',latest:origem.ts,unread:true}],
     pendencias:{voce:[{key:'aw:D1',tipo:'dm',channel:'D1',label:'@Ana Prado',de:'Ana Prado',de_id:'U1',texto:'Terminou?',desde:origem.ts,ultima_ts:origem.ts}]}};
   Object.assign(UI,{sel:null,passosEscondidos:false,painel:true,fechadas:{},agendaLista:true});
@@ -160,7 +160,7 @@
   ok(!riscoAdiamento(proximo,pintarRetorno()),'o horário sugerido para adiamento cabe antes da entrega');
   dialogoRetorno.close();
   ok(prazoInfo('2026-07-08').cls==='today','prazo sem hora vale até o fim do dia');
-  ok(agendaDoDia().livres.reduce((n,[a,b])=>n+b-a,0)===4.5*3600,'reuniões sobrepostas e agenda da equipe');
+  ok(agendaDoDia().livres.reduce((n,[a,b])=>n+b-a,0)===4.5*3600,'reuniões sobrepostas contam uma vez');
   ok(!$('.hora-dia').textContent.includes('00:00') && $$('.prazo-dia').length===3,'recolhe somente o começo vazio do dia');
   clicar('[data-act="dia-completo"]');
   ok($$('.hora-dia').length===25 && $('.hora-dia').textContent.startsWith('00:00'),'expande as 24 horas');
@@ -174,6 +174,34 @@
   ok($$('.linha-agenda[data-ir-item]').length===3 && $('.linha-agenda .err'),'a lista mantém prazos vencidos à vista');
   clicar('[data-act="mais-cedo"]');
   ok($$('.linha-agenda').length===7 && $('[data-act="mais-cedo"]').getAttribute('aria-expanded')==='true','expande as reuniões passadas na lista');
+  const comSala=reunir('13:20','13:40','https://meet.google.com/abc');
+  D.reunioes.push(comSala,reunir('08:00','08:30','https://meet.google.com/def')); render(D);
+  ok($$('.lista-dia [data-url]').length===1 && $('.lista-dia [data-url]').tagName==='BUTTON' && $('.lista-dia [data-url]').textContent==='Entrar',
+    'o botão de entrar aparece só na reunião que ainda não acabou');
+  D.reunioes.splice(-2,2); render(D);
+  // outro dia: só com o clique, sem mexer no de hoje
+  const pediuDia=()=>mensagens.filter(m=>m.action==='agenda_dia').map(m=>m.dia), noDiaSeguinte=h=>'2026-07-09T'+h;
+  ok(!pediuDia().length && $('.dias-agenda [aria-pressed=true]').textContent==='Hoje','abre em hoje e não pede outro dia sozinho');
+  clicar('.dias-agenda button:nth-child(2)');
+  ok(pediuDia().join()==='2026-07-09' && $('.agenda-dia .spin') && !$('.agenda-dia .frase-dia'),'Amanhã busca o dia no Slack');
+  render(D); clicar('.dias-agenda button:nth-child(2)');
+  ok(pediuDia().length===1,'não repete o pedido enquanto espera');
+  window.__resultado({acao:'agenda_dia',dia:'2026-07-09',ok:true,eventos:[{titulo:'Oficina <b>',dia:'2026-07-09',inicio_iso:null},
+    {titulo:'Planejamento',inicio_iso:noDiaSeguinte('15:00'),fim_iso:noDiaSeguinte('16:00'),url:'https://meet.google.com/ghi'},
+    {titulo:'Entrevista',inicio_iso:noDiaSeguinte('09:00'),fim_iso:noDiaSeguinte('10:00')}]});
+  ok($$('.agenda-dia .reuniao-dia').map(e=>e.textContent.match(/Entrevista|Planejamento/)[0]).join()==='Entrevista,Planejamento' &&
+    $('.agenda-dia').textContent.includes('Dia inteiro · Oficina <b>') && !$('.agenda-dia .spin'),'mostra as reuniões de amanhã em ordem');
+  ok($$('.agenda-dia [data-url]').length===1 && !$('.agenda-dia [data-act="ver-linha"]') && reunioesLocais().length===4,'as de hoje continuam as mesmas');
+  const campoDia=$('#dia-agenda'); campoDia.value='2026-07-13'; campoDia.dispatchEvent(new Event('change',{bubbles:true}));
+  ok(pediuDia().at(-1)==='2026-07-13' && $('.campo-data').classList.contains('on') && /13/.test($('.campo-data').textContent),'outra data vem do seletor');
+  window.__resultado({acao:'agenda_dia',dia:'2026-07-13',ok:false});
+  ok($('.agenda-dia').textContent.includes('não respondeu'),'diz quando o app não responde');
+  clicar('.agenda-dia .btn[data-act="agenda-dia"]');
+  ok(pediuDia().length===3,'tentar de novo pede outra vez');
+  window.__resultado({acao:'agenda_dia',dia:'2026-07-13',ok:true,eventos:[]});
+  ok($('.lista-dia').textContent.includes('Nenhuma reunião neste dia'),'dia vazio');
+  clicar('.dias-agenda button');
+  ok($('.agenda-dia .frase-dia') && !diaEscolhido(),'Hoje volta para o dia');
   clicar('[data-act="ver-linha"]');
   D.reunioes.splice(-2,2);
   D.agenda={estado:'erro',atualizada:agora()-300};
@@ -554,7 +582,7 @@
   const cons=mensagens.at(-1);
   ok(cons.action==='consultar' && cons.q==='Quando é a entrega?' && !cons.historico.length && $('#consulta-enviar').textContent.includes('Parar'),'perguntar só por clique');
   window.__consulta({id:cons.id,fase:'buscando',q:'from:<@U1> entrega after:2026-07-01'});
-  ok($('#consulta .busy-line').textContent.includes('Procurando') && $('#consulta .procurou').textContent==='“entrega”, de Ana Prado, desde 01/07','mostra o que está procurando');
+  ok($('#consulta .trabalhando').textContent.includes('Procurando') && $('#consulta .procurou').textContent==='“entrega”, de Ana Prado, desde 01/07','mostra o que está procurando');
   dialogoConsulta.close();
   window.__consulta({id:cons.id,ok:true,texto:'Ficou para **sexta** [1].\n- <img src=x onerror=alert(1)> [2] [9]',buscas:['entrega'],
     fontes:[{n:1,channel:'C1',ts:origem.ts,label:'#aurora',userName:'Ana Prado',texto:'entrega na sexta'},{n:2,channel:'C5',ts:raizN+'1',thread_ts:raizN,label:'#nimbus',userName:'Lara Souza',texto:'ok'}]});
@@ -1477,6 +1505,54 @@
     ok($('#status .dot.ok') && $('#status').textContent.includes('Slack lido'),'leitura recente: tudo verde');
     CHK=chkAntes; Object.assign(D,antes); renderStatus(); renderTop();
   }
+  // as suas notas: o projeto aparece junto da tarefa e, na dúvida, você escolhe
+  {
+    const antes={seguidas:D.seguidas,feitos:D.feitos,adiados:D.adiados}, envio=send, idas=[], n=(id,texto,x)=>({id,texto,tipo:'minha',prazo:null,origem:{ts:(agora()-60).toFixed(6),de:'Você',texto:'nota'},...x});
+    send=m=>idas.push(m); D.feitos={}; D.adiados={};
+    D.seguidas={D0EU:{channel:'D0EU',name:'Suas notas',notas:true,mensagens:[],analise:{titulo:'Suas notas',tarefas:[n(1,'Atualizar o login',{projeto:'site-novo'}),n(2,'Conferir o rodapé',{duvida:['site-novo','loja']})]}}};
+    const daNota=id=>tarefasAbertas().map(t=>itemFila('tarefas',t)).find(t=>t.id===id), [a,b]=[1,2].map(daNota);
+    ok(a.onde==='site-novo · Suas notas' && !detalheFila(a).includes('data-it="projeto"'),'a nota diz o projeto: '+a.onde);
+    ok(b.onde==='Suas notas' && b.notas.includes('de qual projeto?'),'na dúvida, a linha pergunta');
+    const caixa=document.createElement('div'); caixa.innerHTML=detalheFila(b);
+    const bt=[...caixa.querySelectorAll('[data-it="projeto"]')];
+    ok(bt.map(x=>x.textContent).join()==='site-novo,loja,Nenhum','um botão por projeto possível e Nenhum');
+    registrar('tarefa',b); acaoItem(b.key,'projeto',bt[1]);
+    ok(idas.some(m=>m.action==='projeto_da_nota'&&m.chave==='D0EU'&&m.id===2&&m.projeto==='loja') && daNota(2).onde==='loja · Suas notas' && !daNota(2).duvida,'escolher grava e a pergunta some');
+    const cab=l=>{ caixa.innerHTML=quadroHTML({k:'D0EU:1.0',itens:l},false); return $('.cab-quadro',caixa).textContent.replace(/\s+/g,' ').trim(); };
+    ok(cab([daNota(1)])==='site-novoSuas notas' && cab([daNota(1),daNota(2)]).startsWith('Suas notas') && !cab([daNota(1)]).includes('thread'),'o cartão da nota tem o projeto no título: '+cab([daNota(1)]));
+    send=envio; Object.assign(D,antes); render(D);
+  }
+  // Ctrl+Z, o lugar das concluídas e o aviso de que o Claude está trabalhando
+  {
+    const antes={seguidas:D.seguidas,feitos:D.feitos,adiados:D.adiados,dia:D.dia,config:D.config,equipe:D.equipe,equipe_dados:D.equipe_dados,ocupado:D.ocupado,sel:UI.sel,busca:UI.buscaFila}, envio=send, idas=[];
+    const z=alvo=>{ const e=new KeyboardEvent('keydown',{key:'z',ctrlKey:true,bubbles:true,cancelable:true}); alvo.dispatchEvent(e); return e.defaultPrevented; };
+    send=m=>idas.push(m); VOLTAS.length=0; D.feitos={}; D.adiados={}; D.dia={data:diaLocal()};
+    D.seguidas={C1:{channel:'C1',name:'#aurora',mensagens:[],analise:{titulo:'Portal',tarefas:[1,2].map(id=>({id,texto:'Tarefa '+id,tipo:'minha',prazo:null,origem:null}))}}};
+    ok(z(document.body) && $('#toast').textContent.includes('Nada para desfazer'),'sem nada feito, o Ctrl+Z avisa');
+    const lista=()=>tarefasAbertas().map(t=>t.texto).join();
+    selecionar('lista:agora',{buscaFila:''});
+    for(const t of tarefasAbertas()) resolver(t.key,t.texto,'Tarefa concluída');
+    ok(lista()==='' && $('#toast').textContent.includes('Ver concluídas') && fechadasFila('agora').filter(x=>x.key.startsWith('tar:')).length>=2 && !!$('.concluidas-fila'),'as concluídas aparecem no pé de Tudo');
+    z(document.body); ok(lista()==='Tarefa 2' && $('#toast').textContent.includes('Desfeito: Tarefa 2'),'Ctrl+Z desfaz a última: '+lista());
+    desfazer(todasTarefas()[0].key); D.feitos={};
+    ok(z(document.body) && $('#toast').textContent.includes('Nada para desfazer'),'o que já foi reaberto por outro caminho não conta');
+    const i=itemFila('tarefas',tarefasAbertas()[0]);
+    marcarFazendo(i); ok(fazendoDesde(i)>0,'marcada como fazendo'); z(document.body); ok(!fazendoDesde(i),'Ctrl+Z desmarca');
+    const campo=document.createElement('input'); document.body.append(campo); marcarFazendo(i);
+    ok(!z(campo) && fazendoDesde(i)>0,'num campo de texto, o Ctrl+Z é do campo'); campo.remove(); z(document.body);
+    D.dia={data:diaLocal(),resolvidas:[{key:'ok:aw:C1:9',titulo:'Ana em #aurora',t:agora()}]}; D.feitos={'ok:aw:C1:9':agora()};
+    ok(fechadasFila('agora').some(x=>x.texto==='Ana em #aurora') && fechadasFila('precisa').length===1 && !fechadasFila('tarefas').length && !fechadasFila('prometeu').length,'a resposta dispensada hoje também dá para reabrir');
+    // a página de alguém enquanto o Claude lê
+    const bia='U0BIA01';
+    D.config={...D.config,modo_lider:true}; D.equipe=[{id:bia,nome:'Bia Nunes'}]; D.ocupado={['pe:'+bia]:'entendendo'};
+    D.equipe_dados={[bia]:{atualizado:agora(),info:{nome:'Bia Nunes'},promessas:[{key:'pr:C9:1.0',channel:'C9',ts:(agora()-600).toFixed(6),texto:'Mando amanhã',mensagem:'Mando amanhã',prazo:diaLocal(),label:'#lumen'}],esperam:[],espera:[]}};
+    selecionar('p:'+bia);
+    const aviso=$('#main .trabalhando');
+    ok(aviso && aviso.offsetHeight>50 && aviso.offsetWidth>300 && aviso.textContent.includes('O Claude está lendo'),'o aviso é um cartão que se vê');
+    D.ocupado={}; renderMain();
+    ok(!$('#main .trabalhando') && $('#toast').textContent.includes('Pronto'),'e avisa quando termina');
+    send=envio; VOLTAS.length=0; const {sel,busca,...d}=antes; Object.assign(D,d); selecionar(sel,{buscaFila:busca||''}); UI.buscaFila=busca||'';
+  }
   // Ajustes sem bandeja: no Windows o fechar é explicado sem falar de bandeja indisponível
   {
     const antes={bandeja:D.bandeja,sistema:D.sistema};
@@ -1502,7 +1578,77 @@
     const fg=frentesDe(uid)[0];
     ok(fg && fg.entregas.length===2 && fg.espera.length===1 && fg.entregas.every(e=>e.etapa.txt==='Em andamento') && fg.peso===3,
       'duas entregas e uma espera: etapas próprias, a espera em "Também nesta conversa" e o peso de travada');
-    D.seguidas=antesS;
+    // ---- o que o líder marca na página de alguém ----
+    const antesL={equipe:D.equipe,equipe_dados:D.equipe_dados,feitos:D.feitos,config:D.config,dia:D.dia,me:D.me,sel:UI.sel}, eu='U0LARA01', envio=send;
+    D.me={...D.me,userId:eu,id:eu};
+    send=m=>mensagens.push(m);
+    const h=n=>(agora()-n*3600).toFixed(6), dataEm=n=>{ const x=new Date(); x.setDate(x.getDate()+n); return diaLocal(x); };
+    const [p1,p2,p3,p4,p5]=[30,29,28,27,26].map(h), bia='U0BIA01', rui='U0RUI01';
+    const pr=(ts,texto,thread_ts,prazo=dataEm(2))=>({key:'pr:C9:'+ts,channel:'C9',thread_ts,ts,texto,mensagem:texto,prazo,label:'#lumen'});
+    const aw=(ts,de,de_id)=>({key:'aw:C9:'+ts,tipo:'mencao',channel:'C9',thread_ts:null,root:ts,ultima_ts:ts,desde:ts,n:1,de,de_id,texto:'Alguém confere o rodapé?',label:'#lumen',pessoas:[de]});
+    const ficha=(dados,tarefas=[],feitos={})=>{ D.equipe=[{id:bia,nome:'Bia Nunes'},{id:rui,nome:'Rui Campos'}]; D.config={...D.config,modo_lider:true}; D.feitos=feitos; D.dia={};
+      D.equipe_dados={[bia]:{atualizado:agora(),info:{nome:'Bia Nunes'},...dados},[rui]:{atualizado:agora(),info:{nome:'Rui Campos'},...dados}};
+      D.seguidas=tarefas.length?{C9:{channel:'C9',name:'#lumen',mensagens:[],caderno:{tarefas}}}:{}; return frentesDe(bia); };
+    const dela=()=>frentesDe(bia).flatMap(g=>g.entregas), tb=(id,texto,ts,x)=>({id,texto,dono:'Bia Nunes',dono_id:bia,tipo:'outros',status:'aberta',prazo:null,origem:{ts,de:'Ana Prado',texto},...x});
+    ficha({esperam:[aw(p1,'Ana Prado','U0ANA01')]},[],{['ok:aw:C9:'+p1+':'+p1]:agora()});
+    ok(frentesDe(bia)[0]?.esperam.length===1 && frentesDe(rui)[0]?.esperam.length===1,'resolver a sua menção não diz que a equipe respondeu');
+    selecionar('p:'+bia);
+    ok($('#main .linha-espera .btn')?.textContent.trim()==='Já respondeu','quem espera resposta dela tem botão');
+    clicar('#main .linha-espera .btn');
+    ok(!frentesDe(bia).length && frentesDe(rui).length===1 && $('#toast').textContent.includes('Marcado como respondido'),'marcar na página dela vale só para ela');
+    clicar('#toast [data-ti]');
+    ok(frentesDe(bia).length===1,'e dá para desfazer');
+    ficha({esperam:[aw(p1,'Lara Souza',eu)]},[],{['ok:ao:C9:'+p1+':'+p1]:agora()});
+    ok(!frentesDe(bia).length,'a sua pergunta que você já deu por respondida sai da página dela');
+    ficha({espera:[{key:'ao:C9:'+p2,channel:'C9',thread_ts:p1,ts:p2,texto:'Cadê o logo?',quem:'Ana Prado',label:'#lumen'}]});
+    renderMain(); clicar('#main .linha-espera .btn');
+    ok(!frentesDe(bia).length && mensagens.at(-1).key==='eq:'+bia+':ao:C9:'+p2+':'+p2,'o que ela esperava: Já recebeu');
+    // cada entrega é uma: nem o dia nem um número parecido juntam duas
+    ficha({promessas:[pr(p2,'Mando o guia da Aurora sexta'),pr(p3,'Mando o guia da Nimbus sexta')]});
+    ok(dela().length===2,'duas promessas para o mesmo dia são duas entregas');
+    ficha({promessas:[pr(p3,'Mando o guia 14 sexta')]},[tb(1,'Entregar o guia 12',p1,{prazo:dataEm(2)})]);
+    ok(dela().length===2,'guia 12 e guia 14 são dois');
+    ficha({promessas:[pr(p3,'Mando o guia da Aurora sexta')]},[tb(1,'Entregar o guia da Aurora',p1)]);
+    ok(dela().length===1 && dela()[0].keys.length===2,'a tarefa e a promessa da mesma coisa são uma, com as duas chaves');
+    ficha({promessas:[pr(p3,'Mando até sexta',p1)],esperam:[{...aw(p1,'Ana Prado','U0ANA01'),thread_ts:p1}]},[tb(1,'Revisar o rodapé',p1)]);
+    ok(frentesDe(bia).length===1 && dela().length===1 && dela()[0].prom && dela()[0].semResposta,'o pedido no canal e a promessa na thread dele são uma entrega');
+    renderMain(); clicar('#main .ent [data-it="resolver"]');
+    ok(dela().length===1 && dela()[0].feita && !frentesDe(bia)[0].esperam.length,'marcada como entregue, o pedido não reaparece');
+    clicar('#main .ent [data-it="desfazer"]');
+    ok(dela().length===1 && !dela()[0].feita && !Object.keys(D.feitos).length,'desfazer devolve a tarefa e a promessa');
+    ficha({promessas:[pr(p4,'Mando a planilha hoje',undefined,dataEm(0))]},[tb(1,'Entregar a planilha',p1,{status:'feita',feita_em:Number(p2),prova:{ts:p2,de:'Bia Nunes',texto:'pronto'}})]);
+    ok(dela().filter(e=>!e.feita).length===1,'o que já estava entregue não esconde uma promessa nova');
+    ficha({promessas:[pr(p5,'Mando a planilha sexta')]}); renderMain(); clicar('#main .ent [data-it="resolver"]');
+    ok(dela()[0]?.feita && $('#main .ent [data-it="desfazer"]'),'a promessa entregue fica na página, com Desfazer');
+    ficha({promessas:[pr(p5,'Mando a planilha',undefined,dataEm(-1))]});
+    ok(statusPessoa(bia).cls==='err' && diretorioPessoas().lista[0].id===bia,'promessa vencida também conta como atraso');
+    // o Claude leu a página: conversas diferentes do mesmo trabalho num cartão só, sem repetir a frase
+    { const d1='D0BIA01', no=mensagens.length, cru={promessas:[pr(p2,'If so, we deliver it on the start of the week'),{...pr(p3,'Falei que entregamos amanhã'),key:'pr:'+d1+':'+p3,channel:d1,label:'@Bia Nunes'}],
+        espera:[{key:'ao:C9:'+p4,channel:'C9',ts:p4,texto:'Qual branch?',quem:'Ana Prado',label:'#lumen'}]};
+      ficha(cru); UI.entendeu=null; renderMain(); renderMain();
+      ok(mensagens.slice(no).filter(m=>m.action==='entender_pessoa'&&m.id===bia).length===1,'abrir a página pede a leitura uma vez');
+      ok($$('#main .frente').length===2 && !$('#main').textContent.includes('assumiu:'),'enquanto ele não leu, a frase do título não se repete embaixo');
+      const ks=cru.promessas.map(p=>p.key), assuntos=[{titulo:'Guia da Lumen',resumo:'Sai na segunda.',entregas:[{texto:'Entregar o guia revisado',prazo:dataEm(5),keys:ks}],outros:['eq:'+bia+':ao:C9:'+p4+':'+p4]}];
+      ficha({...cru,entendido:{t:agora(),lidos:[...ks,...assuntos[0].outros],assuntos}}); renderMain();
+      const f=$$('#main .frente'), tx=f[0]?.textContent||'';
+      ok(f.length===1 && $('.fh b',f[0]).textContent==='Guia da Lumen' && tx.includes('Sai na segunda.') && tx.includes('mensagem direta') && tx.includes('#lumen'),'um cartão por assunto, com resumo e de onde veio');
+      ok($$('.ent',f[0]).length===1 && $('.et .a',f[0]).textContent==='Entregar o guia revisado' && dela()[0].prazo===dataEm(5) && tx.includes('Esperando a Ana'),'uma entrega clara, com o prazo certo');
+      ok($$('.evento-pessoa .cita',f[0]).length===3,'as mensagens de verdade ficam em O que aconteceu');
+      clicar('#main .ent .acts [data-it="resolver"]');
+      ok(ks.every(k=>D.feitos[k]) && dela().length===1 && dela()[0].feita,'entregue marca as duas promessas');
+      ficha({...cru,promessas:[...cru.promessas,pr(p5,'Mando o logo sexta')],entendido:{t:agora(),lidos:ks,assuntos}},[],{[ks[0]]:agora()});
+      ok(dela().filter(e=>!e.feita).length===2 && dela().filter(e=>e.feita).length===1,'a que já saiu não esconde a que falta, e a nova aparece como está');
+      ficha({...cru,entendido:{lidos:[],erro:'sem conexão',erro_t:agora()}}); renderMain();
+      ok($('#main [data-entender]')?.textContent.includes('Tentar de novo'),'se falhou, dá para tentar de novo');
+    }
+    // o resumo é de um dia: fica à parte, com a data
+    ficha({resumo:{texto:'**Entregou:**\n- 08/12: guia',t:agora()-18*86400}},[tb(1,'Entregar a planilha',p1,{status:'feita',feita_em:Number(p2),prova:{ts:p2,de:'Bia Nunes',texto:'pronto'}})]);
+    { const el=document.createElement('div'); el.innerHTML=painelPessoa(bia);
+      const r=$('.resumo-pessoa',el);
+      ok(r && !r.open && r.textContent.includes('Resumo de '+diaMes(new Date((agora()-18*86400)*1000))) && r.textContent.includes('não aparece aqui'),'resumo antigo: fechado, com a data');
+      ok(!painelVisivel() || el.textContent.includes('Entregar a planilha'),'e não toma o lugar das entregas da semana'); }
+    Object.assign(D,{equipe:antesL.equipe,equipe_dados:antesL.equipe_dados,feitos:antesL.feitos,config:antesL.config,dia:antesL.dia,me:antesL.me}); send=envio;
+    D.seguidas=antesS; selecionar(antesL.sel??null);
   }
   // rotinas: o Fio lembra; escrever e enviar só por clique
   {

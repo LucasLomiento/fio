@@ -79,10 +79,6 @@ pacotes() {   # o comando que instala o que falta, na distro de quem roda
     apt:not)    echo "sudo apt install libnotify-bin" ;;
     dnf:not)    echo "sudo dnf install libnotify" ;;
     *:not)      echo "instale o libnotify (comando notify-send)" ;;
-    pacman:cal) echo "sudo pacman -S --needed python-dateutil" ;;
-    apt:cal)    echo "sudo apt install python3-dateutil" ;;
-    dnf:cal)    echo "sudo dnf install python3-dateutil" ;;
-    *:cal)      echo "instale o python-dateutil" ;;
   esac
 }
 # o Python com o GTK 4 e o WebKit 6: o python3 do PATH pode ser o do conda, do pyenv ou de um venv, sem eles
@@ -116,8 +112,6 @@ CLAUDE="$(PATH="$PATH:$HOME/.local/bin:$HOME/.claude/local" command -v claude ||
 if [ -n "$CLAUDE" ]; then ok "Claude Code ($CLAUDE)"
 else aviso "falta o Claude Code: curl -fsSL https://claude.ai/install.sh | bash   (e depois rode \`claude\` uma vez para entrar)"; fi
 tem notify-send && ok "avisos na área de trabalho" || aviso "(opcional) para os avisos de tarefas: $(pacotes not)"
-"$PY" -c "import dateutil" 2>/dev/null \
-  || aviso "(opcional) para ver as suas reuniões (vêm do Thunderbird, com a agenda em modo offline): $(pacotes cal)"
 
 # --- onde o Fio fica ----------------------------------------------------------------------------
 if [ -e "$AQUI/.git" ]; then

@@ -535,11 +535,15 @@
   // Suas conversas, da mais recente para a mais antiga, com não lidas e
   // menções (client.counts é o que a própria barra lateral do Slack usa).
   let convCache = null, convAt = 0;
+  const procuradas = new Set();
   const infoCache = {}; // favorita ou conversa de seção que não veio na sua lista: id -> { c, at }
   async function recentes(limite, extras) {
     const cc = await api("client.counts", { thread_count_by_channel: "true" });
     if (!cc.ok) return { ok: false, error: cc.error };
-    if (!convCache || Date.now() - convAt > 10 * 60 * 1000) {
+    // conversa direta que acabou de nascer: sem buscar a lista de novo, ficaria sem nome por até 10 min
+    const novas = (cc.ims || []).filter((x) => convCache && !convCache[x.id] && !procuradas.has(x.id));
+    if (!convCache || novas.length || Date.now() - convAt > 10 * 60 * 1000) {
+      for (const x of novas) procuradas.add(x.id);   // se a lista não a trouxer, não insiste
       const mapa = {};
       let cursor = "", completa = true;
       for (let i = 0; i < 5; i++) {
@@ -740,7 +744,7 @@
     return { ok: true, ultimas: out, diretas, marcas };
   }
 
-  // Quem é a pessoa agora: status do Slack ("Em reunião"), se está online, e-mail (para achar a agenda dela).
+  // Quem é a pessoa agora: status do Slack ("Em reunião"), se está online, e-mail.
   // A DM com alguém (a mesma que o Slack abre ao clicar na pessoa): só devolve o id, não escreve nada
   async function dmCom(uid) {
     const r = await api("conversations.open", { users: uid, return_im: true });
@@ -1016,7 +1020,7 @@
   let lastRight = { channel: null, ts: null, at: 0 };
   function onClick(ev) {
     if (window.__FIO !== API) return;
-    if (cliqueNoPlacar(ev) || cliqueNoTrilho(ev)) return;
+    if (cliqueNoPlacar(ev) || cliqueNoTrilho(ev) || cliqueNoHistorico(ev)) return;
     const t = ev.target && ev.target.closest && ev.target.closest("." + BTN + ", .fio-menu-item");
     if (!t) return;
     ev.stopImmediatePropagation();
@@ -1088,6 +1092,11 @@
     document.addEventListener("click", onClick, true);
     document.addEventListener("contextmenu", onContext, true);
     document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("keydown", teclaNoHistorico, true);
+    document.addEventListener("keydown", teclaDesfazer, true);
+    document.addEventListener("pointerup", setaApagada, true);
+    document.addEventListener("mouseup", mouseNoHistorico, true);
+    if (typeof navigation !== "undefined") navigation.addEventListener("currententrychange", mudouHistorico);
     window.addEventListener("resize", mudouTamanho);
     API.iniciado = true;
   }
@@ -1099,6 +1108,11 @@
       document.removeEventListener("click", onClick, true);
       document.removeEventListener("contextmenu", onContext, true);
       document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("keydown", teclaNoHistorico, true);
+      document.removeEventListener("keydown", teclaDesfazer, true);
+      document.removeEventListener("pointerup", setaApagada, true);
+      document.removeEventListener("mouseup", mouseNoHistorico, true);
+      if (typeof navigation !== "undefined") navigation.removeEventListener("currententrychange", mudouHistorico);
       window.removeEventListener("resize", mudouTamanho);
     } catch (e) {}
     try { placar(null); } catch (e) {}
@@ -1114,7 +1128,7 @@
   // O ✓ de uma linha: ela sai daqui na hora, e o Fio confirma ao mandar a conta nova. Sem confirmação (o Fio não
   // conseguiu guardar), ela volta. "assunto|item" -> até quando esperar; o último pode ser desfeito
   const FEITO_ESPERA = 12 * 1000, DESFAZER_VALE = 9 * 1000;
-  let marcados = {}, desfazivel = null, desfazTempo = null, marcouEm = 0;
+  let marcados = {}, desfazivel = null, ultimaLinha = null, desfazTempo = null, marcouEm = 0;   // ultimaLinha: o Ctrl+Z vale enquanto a lista está aberta
   const idDaLinha = (tipo, k) => tipo + "|" + k;
   function semMarcados() {
     const quantos = {}, listas = placarDados.listas.map((x) => {
@@ -1133,17 +1147,17 @@
     if (Date.now() - marcouEm < 400) return;
     marcouEm = Date.now();
     marcados[idDaLinha(tipo, k)] = Date.now() + FEITO_ESPERA;
-    desfazivel = { tipo, k, pronto };
+    desfazivel = ultimaLinha = { tipo, k, pronto };
     clearTimeout(desfazTempo);
     desfazTempo = setTimeout(() => { desfazivel = null; try { if (placarDados) pintarPlacar(); } catch (e) {} }, DESFAZER_VALE);
     pedirAoFio({ acao: "feito", tipo, k });
     pintarPlacar();
   }
   function desfazerLinha() {
-    const { tipo, k } = desfazivel || {};
+    const { tipo, k } = desfazivel || ultimaLinha || {};
     if (!k) return;
     clearTimeout(desfazTempo);
-    desfazivel = null;
+    desfazivel = ultimaLinha = null;
     delete marcados[idDaLinha(tipo, k)];
     pedirAoFio({ acao: "desfazer", tipo, k });
     pintarPlacar();
@@ -1342,7 +1356,7 @@
     listaDoPlacar.remove();
     listaDoPlacar = null;
     clearTimeout(desfazTempo);
-    desfazivel = null;
+    desfazivel = ultimaLinha = null;
     document.removeEventListener("keydown", teclaNoPlacar, true);
     if (!botaoDoPlacar) return;
     marcarAberto();
@@ -1421,10 +1435,16 @@
     return true;
   }
   // k: a pendência que a tela mostra; sem ela, a tela abre onde estava
-  function abrirTela(k) {
+  // marca e passo: quem abriu foi o voltar ou o avançar, para onde ela já tinha estado
+  function abrirTela(k, marca, passo) {
     fecharPlacar();
     clearTimeout(telaTempo);
     telaItem = k || "";
+    if (!telaAberta) { // já aberta: vale por onde entrou
+      telaVinda = { chave: chaveDoHistorico(), marca: marca || null, visita: marca ? marca.visita : String(Date.now()) };
+      telaSaida = null;
+      telaEntrada = { fioVisita: telaVinda.visita, fioPasso: String(passo || 0), fioItem: telaItem ? "1" : "" };
+    }
     telaAberta = true;
     telaPronta = false;
     telaOnde = location.href;
@@ -1443,13 +1463,14 @@
     }
     medirTela();
     pintarTrilho();
-    if (!nova) avisarTela();
+    if (!nova) { contarVisita(); avisarTela(); }
     quadro.focus({ preventScroll: true });
   }
   function fecharTela() {
     if (!telaAberta) return;
     clearTimeout(telaTempo);
     telaAberta = false;
+    saiuDaTela();
     document.documentElement.removeAttribute("data-fio-tela");
     if (telaObs) telaObs.disconnect();
     telaObs = telaArea = null;
@@ -1457,6 +1478,92 @@
     if (botaoDoTrilho) pintarTrilho();
     pedirAoFio({ acao: "tela", aberta: false });
   }
+  // ---- o voltar e o avançar do Slack passam pela tela do Fio ----
+  // A tela não é uma página do Slack, e o histórico dele não sabe dela (nada é gravado lá). O Fio lembra entre quais
+  // dois pontos ela ficou, pela chave de cada um: {antes, depois}. Voltando de `depois`, ou avançando de `antes`, ela
+  // abre; dali, voltar vai para `antes` e avançar para `depois`. Sem marca neste ponto, o clique é todo do Slack.
+  // Dentro da tela, cada aba ou página é um passo dela (ui/js/dentro.js): as setas perguntam lá antes de sair. Cada vez
+  // que ela abre é uma visita, e a marca guarda qual foi, para a volta cair no lugar certo.
+  let telaVinda = null, telaSaida = null, telaMarcas = [], telaEntrada = {};
+  function naPagina(nome) {
+    const doc = quadro && quadro.contentDocument;
+    return !!doc && !doc.dispatchEvent(new Event(nome, { cancelable: true }));
+  }
+  function contarVisita() { Object.assign(quadro.contentDocument.documentElement.dataset, telaEntrada); naPagina("fio-visita"); }
+  const SAIDA_VALE = 3000;
+  function pontosDoHistorico() { return typeof navigation === "undefined" ? [] : navigation.entries().map((e) => e.key); }
+  function chaveDoHistorico() { return typeof navigation === "undefined" || !navigation.currentEntry ? null : navigation.currentEntry.key; }
+  // a tela saiu: o ponto em que o Slack está agora, ou o que ele abrir logo depois, é o `depois` dela
+  function saiuDaTela() {
+    const v = telaVinda;
+    telaVinda = null;
+    if (!v || !v.chave || v.semMarca) return;
+    const agora = chaveDoHistorico(), m = { antes: v.chave === agora ? null : v.chave, depois: agora, visita: v.visita };
+    telaSaida = { m, de: v.chave, ate: Date.now() + SAIDA_VALE };
+    telaMarcas = telaMarcas.filter((x) => x.depois && x.depois !== agora).concat([m]).slice(-40);
+  }
+  // o Slack às vezes abre a conversa em dois passos (o canal, depois a thread): vale o último
+  function mudouHistorico(ev) {
+    if (window.__FIO !== API) return;
+    if (ev.navigationType === "push") telaMarcas = telaMarcas.filter((x) => x.depois);   // outro caminho: não há mais o que avançar
+    if (!telaSaida) return;
+    if (Date.now() > telaSaida.ate || ev.navigationType === "traverse") { telaSaida = null; return; }
+    const agora = chaveDoHistorico();
+    if (agora !== telaSaida.de) Object.assign(telaSaida.m, { antes: telaSaida.de, depois: agora });
+  }
+  // passo: -1 volta, 1 avança. true: o Fio cuidou; false: o Slack segue como sempre
+  function passoNoHistorico(passo) {
+    if (telaAberta && naPagina(passo < 0 ? "fio-voltar" : "fio-avancar")) return true;
+    const aqui = chaveDoHistorico(), pontos = pontosDoHistorico();
+    if (!aqui || !placarDados) return false;
+    telaSaida = null;
+    if (!telaAberta) {
+      const m = telaMarcas.filter((x) => (passo < 0 ? x.depois === aqui : x.antes === aqui && (!x.depois || pontos.includes(x.depois)))).pop();
+      if (!m) return false;
+      abrirTela("", m, passo);
+      return true;
+    }
+    const v = telaVinda || {}, alvo = v.marca ? (passo < 0 ? v.marca.antes : v.marca.depois) : passo < 0 ? aqui : null;
+    if (passo > 0 && !alvo && !pontos[pontos.indexOf(aqui) + 1]) return true;   // não há nada adiante: fica onde está
+    // saiu voltando: o avançar daqui traz a tela de novo
+    if (passo < 0 && !v.marca && v.visita) telaMarcas = telaMarcas.filter((x) => x.depois).concat([{ antes: aqui, depois: null, visita: v.visita }]);
+    v.semMarca = true;
+    const salto = alvo ? pontos.indexOf(alvo) - pontos.indexOf(aqui) : passo;
+    if (!salto || (alvo && !pontos.includes(alvo)) || !pontos[pontos.indexOf(aqui) + salto]) { fecharTela(); return true; }
+    // o Slack troca a página por baixo e a tela sai quando ela chega (telaNoLugar); com o mesmo endereço, logo depois
+    clearTimeout(telaTempo);
+    telaTempo = setTimeout(() => { try { fecharTela(); } catch (e) {} }, 350);
+    if (salto === passo) return false;
+    window.history.go(salto);   // aqui `history` é o do Fio (as mensagens de uma conversa)
+    return true;
+  }
+  function tratarPasso(ev, passo) {
+    if (window.__FIO !== API || !passoNoHistorico(passo)) return false;
+    ev.stopImmediatePropagation();
+    ev.preventDefault();
+    return true;
+  }
+  function cliqueNoHistorico(ev) {
+    const b = ev.target && ev.target.closest && ev.target.closest("[data-qa='history_back_button'],[data-qa='history_forward_button']");
+    return !!b && tratarPasso(ev, b.getAttribute("data-qa") === "history_back_button" ? -1 : 1);
+  }
+  // Alt+← e Alt+→ (⌘[ e ⌘] no Mac) e os botões do lado do mouse fazem o mesmo que os do topo
+  function teclaNoHistorico(ev) {
+    if (ev.shiftKey || ev.ctrlKey) return;
+    const mac = /^Mac/.test(navigator.platform), tecla = mac ? { "[": -1, "]": 1 } : { ArrowLeft: -1, ArrowRight: 1 };
+    if ((mac ? ev.metaKey && !ev.altKey : ev.altKey && !ev.metaKey) && tecla[ev.key]) tratarPasso(ev, tecla[ev.key]);
+  }
+  // a seta apagada (o Slack não tem para onde voltar) não dá clique, mas a tela pode ter
+  function setaApagada(ev) { const b = ev.target && ev.target.closest && ev.target.closest("[data-qa^='history_']"); if (b && b.disabled) cliqueNoHistorico(ev); }
+  // Ctrl+Z, fora de um campo de texto: com a lista do topo aberta, o último ✓ dela; senão, a última ação da tela
+  function teclaDesfazer(ev) {
+    if (window.__FIO !== API || !/^z$/i.test(ev.key) || !(ev.ctrlKey || ev.metaKey) || ev.shiftKey || ev.altKey) return;
+    if (listaDoPlacar && ultimaLinha) desfazerLinha();
+    else if (!telaAberta || (ev.target.closest && ev.target.closest("input,textarea,[contenteditable]")) || !naPagina("fio-desfazer")) return;
+    ev.stopImmediatePropagation();
+    ev.preventDefault();
+  }
+  function mouseNoHistorico(ev) { if (ev.button === 3 || ev.button === 4) tratarPasso(ev, ev.button === 3 ? -1 : 1); }
   function tirarTela() {
     const b = botaoDoTrilho;
     botaoDoTrilho = null;
@@ -1482,6 +1589,9 @@
     doc.body.appendChild(aviso);
     // com o foco na tela, o clique fecha a lista do topo e os atalhos do Slack (Ctrl+K) continuam valendo
     doc.addEventListener("pointerdown", () => { if (window.__FIO === API) fecharPlacar(); }, true);
+    doc.addEventListener("mouseup", mouseNoHistorico, true);
+    doc.addEventListener("keydown", (ev) => { if (listaDoPlacar && ultimaLinha) teclaDesfazer(ev); }, true);
+    contarVisita();
     doc.addEventListener("keydown", (ev) => {
       const campo = ev.target && ev.target.matches && ev.target.matches("input,textarea,select,[contenteditable]");
       if (window.__FIO !== API || ev.defaultPrevented || !(ev.ctrlKey || ev.metaKey || ev.altKey) || /^(Control|Meta|Alt|Shift)$/.test(ev.key)
@@ -1879,6 +1989,104 @@
     usersCache = out; usersAt = Date.now();
     return { ok: true, usuarios: out };
   }
+  // ---- agenda: o app Google Calendar do Slack ----
+  // A tela inicial dele mostra um dia por vez, com o seletor de data em cima. Para ver um dia, o Fio escolhe a data ali,
+  // como a pessoa faria: não escreve em conversa nenhuma nem mexe em evento.
+  const DATA_AGENDA = "calendar_agenda_datepicker";
+  let canalAgenda = null, vezAgenda = Promise.resolve();
+  const barraAgenda = (v) => ((v && v.blocks) || []).find((b) => (b.elements || []).some((e) => e.action_id === DATA_AGENDA));
+  // o dia do cabeçalho é a meia-noite no fuso da agenda: 12 h depois ainda é o mesmo dia no fuso do computador
+  const diaAgenda = (blocos) => +((JSON.stringify(blocos || []).match(/<!date\^(\d+)\^\{date/) || [])[1] || 0) + 43200;
+  async function telaAgenda(canal) {
+    const r = await api("conversations.info", { channel: canal, return_app_home: true });
+    return r.ok ? { ok: true, v: r.home_view || null } : { ok: false, error: r.error };
+  }
+  // a direta com o app, entre as suas
+  async function acharAgenda() {
+    const diretas = [];
+    let cursor = "";
+    for (let i = 0; i < 5; i++) {
+      const r = await api("users.conversations", { types: "im", limit: 200, exclude_archived: "true", cursor: cursor || null });
+      if (!r.ok) return { ok: false, error: r.error };
+      diretas.push(...(r.channels || []).filter((c) => c.is_im && c.user));
+      cursor = r.response_metadata && r.response_metadata.next_cursor;
+      if (!cursor) break;
+    }
+    if (diretas.filter((c) => !userCache[c.user]).length > 8) { try { await usuarios(); } catch (e) {} }
+    const nomes = await resolveUsers(diretas.map((c) => c.user));
+    const c = diretas.find((x, i) => ehApp[x.user] && /^google (calendar|agenda)$/i.test(String(nomes[i]).trim()));
+    return { ok: true, canal: c ? c.id : null };
+  }
+  async function escolherDiaAgenda(canal, v, dia, mostra) {
+    const barra = barraAgenda(v), agora = Date.now();
+    const r = await api("blocks.actions", {
+      service_id: v.bot_id, service_team_id: v.app_installed_team_id, client_token: "web-" + agora,
+      actions: JSON.stringify([{ type: "datepicker", action_id: DATA_AGENDA, block_id: barra.block_id, selected_date: dia,
+                                 action_ts: (agora / 1000).toFixed(6) }]),
+      container: JSON.stringify({ type: "view", view_id: v.id }), state: JSON.stringify(v.state || { values: {} }),
+    });
+    if (!r.ok) return null;
+    for (let i = 0; i < 12; i++) {   // o app responde em menos de um segundo; no máximo, uns 6
+      await new Promise((ok) => setTimeout(ok, 400));
+      const t = await telaAgenda(canal);
+      if (t.ok && barraAgenda(t.v) && t.v.hash !== v.hash && mostra(t.v.blocks)) return t.v;
+    }
+    return null;
+  }
+  const textoBloco = (b) => (b.text ? (typeof b.text === "string" ? b.text : b.text.text) || "" : "");
+  function itensAgenda(blocos) {
+    const out = [];
+    for (const b of blocos || []) {
+      if (b.type === "section" && out.length && /^\*Going\?\*/.test(textoBloco(b))) {   // na mensagem, a sua resposta vem à parte
+        out[out.length - 1].texto += "\n" + textoBloco(b);
+      } else if (b.type === "section" && textoBloco(b)) {
+        const resposta = /RSVP_([A-Z_]+)$/.exec((b.accessory || {}).action_id || "");
+        out.push({ texto: textoBloco(b).slice(0, 2000), resposta: resposta ? resposta[1] : null, entrar: null });
+      } else if (b.type === "actions" && out.length) {   // "Join Google Meet" vem no bloco de baixo
+        const sala = (b.elements || []).find((e) => e.url && /_join\b/.test(String(e.action_id || "").split(":")[0]));
+        if (sala) out[out.length - 1].entrar = sala.url;
+      }
+    }
+    return out;
+  }
+  // a mensagem "Today" que o app manda de manhã: serve enquanto a tela dele não pode mostrar hoje
+  async function mensagemAgenda(canal, de, mostra) {
+    const r = await api("conversations.history", { channel: canal, oldest: de, limit: 20 });
+    const m = (r.ok ? r.messages || [] : []).find((x) => (x.attachments || []).length && mostra([x.text, x.blocks]));
+    return m ? m.attachments.flatMap((a) => (a.blocks ? itensAgenda(a.blocks) : [{ texto: String(a.text || ""), resposta: null, entrar: null }])) : null;
+  }
+  // de/ate: os limites do dia em segundos. clique: a pessoa pediu este dia; sozinho, o Fio só cuida de hoje
+  async function agenda_({ canal, dia, de, ate, hoje, clique }) {
+    canal = canalAgenda || canal || null;
+    let t = canal ? await telaAgenda(canal) : null;
+    if (t && !t.ok && t.error !== "channel_not_found") return t;
+    if (!t || !t.ok || !barraAgenda(t.v)) {
+      const achado = await acharAgenda();
+      if (!achado.ok) return achado;
+      if (achado.canal && achado.canal !== canal) t = await telaAgenda(achado.canal);
+      canal = achado.canal;
+      if (canal && !t.ok) return t;
+      // sem o app nas suas diretas, ou sem a sua conta do Google ligada a ele
+      if (!canal || !barraAgenda(t.v)) { canalAgenda = null; return { ok: true, ausente: true, canal }; }
+    }
+    canalAgenda = canal;
+    const mostra = (blocos) => { const d = diaAgenda(blocos); return d >= de && d < ate; };
+    // a tela do app aberta no Slack: sozinho, o Fio não troca o dia que a pessoa escolheu ali
+    const aberta = !document.hidden && new RegExp("/client/[^/]+/" + canal + "\\b").test(location.pathname);
+    let v = t.v, nova = null;
+    if (clique || !aberta) nova = await escolherDiaAgenda(canal, v, dia, mostra);
+    if (nova && dia !== hoje) escolherDiaAgenda(canal, nova, hoje, () => true).catch(() => {});   // e deixa a tela dele em hoje
+    v = nova || v;
+    if (mostra(v.blocks) && (nova || aberta || !clique)) return { ok: true, canal, itens: itensAgenda(v.blocks) };
+    if (clique) return { ok: false, error: "sem_resposta" };
+    return { ok: true, canal, ocupada: true, itens: await mensagemAgenda(canal, de, mostra) };
+  }
+  function agenda(o) {   // uma por vez: a tela do app é uma só
+    const p = vezAgenda.then(() => agenda_(o || {}));
+    vezAgenda = p.catch(() => {});
+    return p;
+  }
+
   // emojis próprios do espaço: nome -> endereço da imagem (ou "alias:outro")
   async function emojis() {
     const r = await api("emoji.list", {});
@@ -1898,7 +2106,7 @@
     recentes, post, pessoas, meusTextos, textosDe, anterior, ler, ultimas, pessoa, dmCom,
     buscar, minhasEm, agendar, agendadas, desagendar,
     chat, reagir, editar, apagar, marcarLida, imagem, upPedir, upConcluir, upParte, upSubir,
-    secoes, usuarios, emojis, placar, tela,
+    secoes, usuarios, emojis, placar, tela, agenda,
     iniciado: false, // o ✦ e o item do menu já estão ligados na página
     _iniciar: () => { try { start(); } catch (e) {} return API.iniciado; }, // a ponte liga se ainda não ligou
     _enqueue: enqueue, // para testes

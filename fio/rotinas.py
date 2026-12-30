@@ -84,6 +84,8 @@ def _pastas(lista, antes):
         # a que já estava na rotina pode ter saído do lugar (um disco desligado): só avisa na hora de ler
         if p not in antes and not (os.path.isabs(p) and os.path.isdir(p)):
             raise ValueError(T("Não achei esta pasta no computador: {pasta}", pasta=p))
+        if p not in antes and os.path.dirname(p) == p:
+            raise ValueError(T("{pasta} é o disco inteiro. Escolha a pasta do projeto.", pasta=p))
         if p not in out:
             out.append(p)
     return out[:projetos.MAX_PASTAS]
@@ -419,8 +421,9 @@ class RotinasMixin:
             trabalho = None
             if r.get("projetos"):
                 lido, fundo = self._feito(r, desde), bool(r.get("fundo"))
-                trabalho = {"desde": lido["desde"], "sobre": lido["sobre"], "faltam": lido["faltam"],
-                            "feito": projetos.para_claude(lido, [x for x in fora or [] if isinstance(x, str)], fundo)}
+                fora = [x for x in fora or [] if isinstance(x, str)]
+                trabalho = {"desde": lido["desde"], "sobre": projetos.sobre(lido, fora), "faltam": lido["faltam"],
+                            "feito": projetos.para_claude(lido, fora, fundo)}
             res = claude.rotina(self._nome(), r, enviadas, recentes, _texto(notas, 4000), _nomes(arquivos),
                                 rascunho or "", instrucao, trabalho, respostas)
             if res.get("texto"):

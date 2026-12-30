@@ -24,6 +24,12 @@ para responder ou até 25 para começar uma tarefa. A sugestão usa os prazos,
 o foco que você marcou e a agenda já disponível. O cálculo é local e não cria
 eventos nem chama o Claude.
 
+As reuniões vêm do app **Google Calendar** do Slack, com a sua conta do Google
+conectada a ele. Hoje se atualiza sozinho, a cada 10 minutos. Para ver outro dia,
+clique em **Amanhã** ou em **Outro dia**. O Fio escolhe a data na tela inicial do
+app, como você faria, e depois a deixa em hoje. Ele não manda mensagem nem mexe nos
+eventos, e não troca o dia sozinho se essa tela estiver aberta no Slack.
+
 Use **Lista** para conferir reuniões simultâneas e prazos que caem durante
 um compromisso. Em **Linha do dia** você vê os intervalos livres. As primeiras
 horas vazias já passadas ficam recolhidas até clicar em *Mostrar desde 00:00*.
@@ -42,9 +48,11 @@ O número ao lado de **Pendências** conta o que está com você. O filtro **Tud
 inclui também o que você aguarda de outras pessoas. A tela abre com um quadro por
 conversa ou thread: as suas tarefas dela ficam juntas, cada uma com as etapas (quem
 pediu, falta responder, fazendo, feito). Clique em *Fazendo* para marcar que
-começou. O que está com outras pessoas aparece apagado, sem contar para você. Prefere
-a lista por data? Troque *Conversa* por *Prazo*. Filtre por palavras do pedido, da pessoa ou da conversa, com ou sem
-acentos. Clique no título para ver a origem, o histórico e as ações disponíveis.
+começou e em *Feito* para concluir. O que está com outras pessoas aparece apagado,
+sem contar para você. Dentro do Slack a tela abre por urgência, e as tarefas do mesmo
+pedido (ou da mesma thread) ficam num cartão só, onde está a mais urgente. O botão
+*Conversa* ou *Urgência*, no alto, troca o jeito de organizar. Filtre por palavras do
+pedido, da pessoa ou da conversa, com ou sem acentos. Clique no título para ver a origem, o histórico e as ações disponíveis.
 Em janelas estreitas ou com o painel fechado, os detalhes aparecem na própria lista.
 
 - **Responder** distingue os pedidos de hoje dos anteriores. Menções na mesma
@@ -53,9 +61,11 @@ Em janelas estreitas ou com o painel fechado, os detalhes aparecem na própria l
   ou em *Responder na thread* para abrir a conversa. Mensagem direta aparece aqui
   em uns 30 segundos e marcação em até um minuto, também nas conversas
   acompanhadas: o Claude lê depois e completa com o resumo e as tarefas.
+  Agradecimento não conta. Em grupo, a pergunta feita a outra pessoa também não.
+  O que você dispensou só volta com um pedido novo.
 - **Tarefas** reúne as anotações pessoais e os pedidos das conversas acompanhadas.
-  Clique no círculo para concluir. Se precisar, use *Desfazer* ou procure a
-  tarefa em *Concluídas* para reabri-la.
+  Clique no círculo para concluir. Errou? *Ctrl+Z* desfaz a última ação do Fio, e
+  *Concluídas*, no fim da lista, guarda o que você fechou, com *Reabrir*.
 - **Prometi** reúne os compromissos que você assumiu. Confira para quem é a
   entrega, volte à mensagem original ou marque o compromisso como entregue.
 - **Aguardando** mostra seus pedidos a outras pessoas. Uma pergunta sua entra aqui
@@ -63,6 +73,12 @@ Em janelas estreitas ou com o painel fechado, os detalhes aparecem na própria l
   responder* para escolher quando conferir. A pergunta e o lembrete ocupam
   uma linha. Você pode mudar ou cancelar o lembrete. Se o Fio não conseguir
   verificar a resposta, ele pede que você confira a conversa.
+
+O que você escreve **para você mesmo no Slack** também vira tarefa, sem precisar
+de verbo, de prazo nem de marcar nada: um minuto depois que você para de escrever,
+o Claude lê a nota, separa as tarefas e diz de que projeto são. Se servir para
+mais de um, o Fio pergunta qual. Escrever que fez conclui a tarefa. Para
+desligar: *Ajustes → Conexões → Suas notas viram tarefas*.
 
 Use **Nova tarefa** na lateral para anotar algo, mesmo sem Slack. O próximo
 passo, a data e a hora são opcionais. Sem hora, o prazo vale até o fim do dia
@@ -117,9 +133,9 @@ No dia, a rotina mostra os projetos com trabalho desde o último envio, com *nov
 o que você pediu e os commits. Desmarque um item ou um projeto inteiro, mude a data se quiser e clique em *Escrever com o
 Claude*. Quando uma pasta só teve arquivos mexidos, sem conversa com o Claude Code nem commit, o Fio avisa: clique em
 *Contar o que foi feito* e escreva uma linha. As mensagens antigas valem só para o formato. *Só o principal*
-serve para relatórios de uma ou duas linhas; *A fundo* lê também o que apresenta o projeto. O Fio lê esses arquivos no
-seu computador e só quando você abre a rotina; o que ficou marcado vai para o Claude no clique. Só entra o que foi feito
-neste computador, e o Claude Code usado dentro do WSL ainda não é lido.
+serve para relatórios de uma ou duas linhas; *A fundo* lê também o que apresenta o projeto, menos o dos que
+você desmarcou. O Fio lê esses arquivos no seu computador e só quando você abre a rotina; o que ficou marcado vai para o
+Claude no clique. Só entra o que foi feito neste computador, e o Claude Code usado dentro do WSL ainda não é lido.
 
 **Relatório na thread de um título.** Se o seu time abre "[Relatório - data] @pessoa" e responde na thread, marque *Vai na
 thread de um título*. A data acompanha o dia. Ao enviar, o Fio usa a thread de hoje, se alguém já abriu, ou abre uma.
@@ -144,7 +160,9 @@ segundos. Nada é enviado no Slack.
 O botão **Fio**, na barra da esquerda do Slack, abre o Fio no lugar das conversas, com as cores e a letra do Slack:
 **Meu dia**, **Pendências**, **Rotinas** e **Pessoas**, mais *Nova tarefa*, *Pedir ao Claude* e os Ajustes. As listas vêm em
 cartões por urgência, com uma cor para cada tipo e a foto de quem pediu. Uma conversa
-abre no próprio Slack, e a tela sai da frente. Para voltar, clique em qualquer outro ícone da barra. Se você sair
+abre no próprio Slack, e a tela sai da frente. Para voltar, clique em qualquer outro ícone da barra. As setas
+de voltar e avançar do Slack passam por cada aba, rotina e pessoa que você abriu no Fio e, quando elas acabam, pela
+conversa de antes. Se você sair
 enquanto o Claude trabalha num pedido, um ponto no botão Fio avisa que a resposta chegou.
 
 A caixa de mensagem das conversas é a do Slack: um rascunho vai copiado, e é só colar. As conversas que o Claude
@@ -244,15 +262,18 @@ oculto, a janela volta após uma breve espera.
 
 ## Quando o Claude lê (e quanto gasta)
 
-O Claude Haiku (o modelo mais leve) lê as conversas **acompanhadas**; perguntas,
-respostas, reescritas e resumos de pessoa usam o Sonnet, e só quando você clica
+O Claude Haiku (o modelo mais leve) lê as conversas **acompanhadas**. O Sonnet
+faz o que pede mais entendimento: lê sozinho as suas notas e, no modo líder, a
+página de alguém quando você a abre com algo novo; perguntas, respostas,
+reescritas e resumos de pessoa, só quando você clica
 (`FIO_MODELO`, `FIO_MODELO_CHAT`).
 
 - **Ritmo:** o Fio olha o Slack a cada ~20 s com uma consulta só e traz as
   mensagens novas sem gastar Claude. O Claude só lê uma conversa quando ela
   **acalma** (3 min sem mensagem e já passaram 10 min desde a última leitura);
   numa DM ou quando te marcam, basta 1 min de calma; se a conversa não acalma,
-  ele lê assim mesmo depois de 20 min. Só mensagens suas não disparam leitura.
+  ele lê assim mesmo depois de 20 min. Só mensagens suas não disparam leitura
+  (menos nas notas para você mesmo).
   O painel do Claude mostra quantas mensagens estão esperando e até quando.
 - **Caderno da conversa:** em vez de reler tudo, o Claude recebe o caderno (do
   que se trata, decisões e tarefas numeradas, com quem faz, prazo e a mensagem
@@ -275,14 +296,16 @@ lista de conversas diretas até **Pessoas** na lateral ou clique em **Adicionar
 Em **Pessoas → Todas**, clique no nome de alguém em **Minha equipe**. Na ficha,
 **Entregas e pedidos nos canais** reúne os compromissos em aberto e as respostas
 que a pessoa deve ou aguarda. Essa seção aparece quando há itens em aberto.
+Quando algo foi resolvido fora do Slack, marque você: **Marcar como entregue**,
+**Já respondeu** ou **Já recebeu**. Nada é enviado no Slack, e *Desfazer* volta
+atrás.
 As pendências entre vocês ficam em **Com você** e **Você aguarda**, no painel
 direito ou na própria ficha quando o painel está fechado.
 
 A ficha mostra também o status no Slack, prazos, bloqueios, entregas dos
-últimos sete dias e a agenda de hoje, se ela estiver no seu Thunderbird.
-O Fio associa o calendário à pessoa pelo e-mail ou pelo nome. Em
-*Meu dia → Resumo do dia* você pode filtrar por *Eu*, *Equipe* ou uma pessoa.
+últimos sete dias.
 Para pedir ao Claude uma síntese dos últimos dias, clique em **Resumo da semana**.
+O texto fica guardado com a data em que foi escrito, separado das entregas.
 
 O Fio usa apenas conversas do Slack que você pode acessar. Mensagens diretas
 entre outras pessoas e as tarefas pessoais que elas criaram no Fio ficam de fora.
@@ -353,10 +376,18 @@ Nada disso altera os arquivos do Slack: feche o Fio e recarregue o Slack, e ele
 volta a ser o de sempre.
 
 O **token do Slack nunca sai da página** — o Fio recebe só o texto das
-mensagens, que é o que o Claude precisa ler. As reuniões vêm da cópia local da
-agenda do Thunderbird (por exemplo, um Google Calendar sincronizado). Tudo roda
+mensagens, que é o que o Claude precisa ler. As reuniões vêm do app Google
+Calendar do Slack, pela mesma sessão. Tudo roda
 na sua máquina; o único serviço externo é o Claude da conta em que você entrou
 no Claude Code, como quando você cola uma conversa no chat.
+
+**Senhas e chaves não vão para o Claude.** Antes de o texto sair do computador, o
+Fio troca o valor por `[escondido]` e deixa só o nome: `DATABASE_URL=[escondido]`,
+"a senha é [escondido]" (em português, inglês e espanhol), chaves de formato
+conhecido (Stripe, GitHub, AWS, Slack…), endereços com senha e chaves privadas.
+Isso vale para tudo e não tem como desligar. Nenhum filtro pega tudo: uma senha
+solta no meio de uma frase, sem nada que a anuncie, passa. Dos arquivos mandados
+na conversa, o Claude recebe só o nome, nunca o conteúdo.
 
 ## Instalar
 
@@ -379,8 +410,8 @@ Para desinstalar, use **Configurações → Aplicativos** do Windows. Ficam `%LO
 **Linux**: do pacote (`fio-<versão>-linux.tar.gz`, na página de versões do GitHub):
 
 ```bash
-tar -xzf fio-0.6.0-linux.tar.gz
-cd fio-0.6.0-linux
+tar -xzf fio-0.6.1-linux.tar.gz
+cd fio-0.6.1-linux
 ./instalar.sh
 ```
 
@@ -442,14 +473,16 @@ Fica só o instalador mais novo em `dist\` (com o `.sha256`).
 
 O Fio consulta a [última versão estável no GitHub](https://github.com/LucasLomiento/fio/releases/latest)
 ao abrir e a cada 30 minutos. Para consultar na hora, vá a **Ajustes → Geral → Atualizações → Verificar agora**.
-A consulta usa a API pública do GitHub. Ela não envia mensagens, tarefas nem dados de login.
+A consulta usa a API pública do GitHub. Ela não envia mensagens, tarefas nem dados de login. A API aceita 60
+consultas por hora de cada rede, somando os outros programas dela. Se ela recusar, o Fio olha a página de versões,
+que não tem essa cota.
 
 Quando houver uma versão mais nova para o seu sistema, clique em **Ver atualização** na barra inferior.
 Confira a versão, o tamanho do pacote e as novidades. **Depois** esconde o aviso dessa versão até você
 reabrir o Fio. A atualização continua disponível nos Ajustes.
 
 O download só começa ao clicar em **Baixar e instalar**. Antes de confirmar, envie os anexos pendentes,
-porque eles ficam só na janela. O Fio verifica o tamanho e o SHA-256 informados pelo GitHub e reinicia
+porque eles ficam só na janela. O Fio verifica o tamanho e o SHA-256 publicados no GitHub e reinicia
 automaticamente. Se o download ou a verificação falhar, a versão atual continua aberta.
 
 - **Linux** instala em `~/.local/lib/fio`. Se você usa um clone do Git, os atalhos do Fio passam a abrir
@@ -465,7 +498,7 @@ Para desativar o atualizador ao desenvolver, abra o aplicativo com `FIO_ATUALIZA
 Defina `__version__` em `fio/__init__.py`, salve a alteração no Git e monte os dois pacotes a partir do
 mesmo commit. Crie uma release estável com a tag `vX.Y.Z`. Anexe `fio-X.Y.Z-linux.tar.gz`,
 `Fio-X.Y.Z-setup.exe` e os arquivos `.sha256` correspondentes antes de publicar. O Fio só oferece uma versão
-maior que a atual e exige que o GitHub informe o SHA-256 do pacote. Versões anteriores à inclusão do
+maior que a atual e exige o SHA-256 do pacote, informado pela API ou no arquivo `.sha256`. Versões anteriores à inclusão do
 atualizador precisam de uma primeira instalação manual para receber esse recurso.
 
 ## Experimentar sem a conta real
@@ -537,11 +570,8 @@ moldura (`FIO_MOLDURA=0`), igual em qualquer desktop.
   ou X11.
 - **O app do Slack**: pacote da distro (deb, rpm, AUR), snap ou flatpak.
 - **O Claude Code** (`claude`), com a sua conta.
-- Opcional: `notify-send` (avisos de tarefas); para as reuniões, o Thunderbird
-  com a agenda em modo offline e `python-dateutil` (o Fio lê o cache do
-  Thunderbird sempre com a cópia que vem nele, `fio/agenda_thunderbird.py`; o
-  plugin do relógio do Omarchy só entra se essa cópia faltar). Serve também o
-  Thunderbird do Snap e do Flatpak.
+- Opcional: `notify-send` (avisos de tarefas); para as reuniões, o app **Google
+  Calendar** do Slack com a sua conta do Google conectada.
 
 No **Windows** a janela é o WebView2 (o motor do Edge, que já vem no Windows 10 e 11) e o resto do Fio é o
 mesmo; o `claude` vem do instalador oficial (`irm https://claude.ai/install.ps1 | iex` no PowerShell) ou do
@@ -588,8 +618,7 @@ tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em
 | `fio/acoes.py` | "Pedir ao Claude": o que ele pode propor, com cada proposta conferida antes do cartão |
 | `fio/extras.py` | busca, enviar mais tarde, respostas prontas, "lembrar se ninguém responder" |
 | `docs/caderno-ritmo-lider.md` | o contrato entre a ponte e a janela (ritmo, caderno, modo líder, extras) |
-| `fio/calendario.py` | reuniões de hoje (cache do Thunderbird; marca as da equipe no modo líder) |
-| `fio/agenda_thunderbird.py` | leitor do cache de agenda do Thunderbird (cópia do plugin do relógio) |
+| `fio/calendario.py` | suas reuniões, a partir do que o app Google Calendar do Slack mostra |
 | `fio/store.py` | estado em `~/.local/share/fio/state.json` |
 | `fio/tema.py` | temas Claro e Grafite e integração com o Zed |
 | `fio/pessoais.py` | validação de tarefas locais e da mensagem de origem |

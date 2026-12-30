@@ -98,7 +98,7 @@ function fontesHTML(i){
 function andamentoHTML(i){
   const t=i.fase==='buscando'?T`Procurando no Slack…`:i.fase==='lendo'?T`Lendo a conversa${i.onde?T` em ${label(i.onde)}`:''}…`:
     i.fase==='escrevendo'?T`Escrevendo a resposta…`:i.buscas.length?T`Lendo o que encontrou…`:T`Pensando no que procurar…`;
-  return `<div class="busy-line" role="status"><span class="spin"></span>${esc(t)}</div>`;
+  return trabalhando(esc(t));
 }
 function pintarConsulta(fim){
   const C=$('#consulta-corpo'), itens=CONSULTA.itens, andando=consultaAndando();
