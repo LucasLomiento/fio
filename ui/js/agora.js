@@ -112,12 +112,14 @@ function filaAgora(){
       i.meta=T`De volta às ${hhmm(retorno)} · ${i.meta}`;
       i.notas=[T`de volta às ${hhmm(retorno)}`,...(i.notas||[])];
     }
+    i.novos=itensNovos(i).length;
     if(i.prioridade) i.grupo=T`Foco de hoje`;
+    else if(i.novos) i.grupo=T`Item novo`;   // apareceu mais trabalho: volta para o alto, para você ver
     else if(pedeResposta(i) && !i.pi.cls) i.grupo=T`A responder`;
   }
   // Pedidos vêm antes dos prazos futuros. A espera começa no primeiro pedido em aberto.
   const ordem=i=>i.pi.ord<fim*1000?0:pedeResposta(i)?(i.desde>0 && i.desde<inicio?1:2):3;
-  minhas.sort((a,b)=>Number(b.prioridade)-Number(a.prioridade)||ordem(a)-ordem(b)||
+  minhas.sort((a,b)=>Number(b.prioridade)-Number(a.prioridade)||Number(!!b.novos)-Number(!!a.novos)||ordem(a)-ordem(b)||
     a.pi.ord-b.pi.ord||Number(!!b.bloqueante)-Number(!!a.bloqueante));
   return minhas.concat(juntar('outros',outrosItens()));
 }
@@ -141,9 +143,9 @@ function campoFiltro(id,rotulo,valor){
 function atualizarCentro(M,html,id){
   const campo=M.querySelector('#'+id);
   if(M._html===html && campo) return;
-  const restaurar=guardarSelecao(campo);
+  const restaurar=guardarSelecao(campo), foco=guardarFoco(M);
   manterRolagem(M,()=>{ M.innerHTML=html; M._html=html; });
-  restaurar?.($('#'+id));
+  restaurar?.($('#'+id)); foco();
 }
 function contextoPedido(i){
   if(!['precisa','outros'].includes(i.tipo)) return '';
@@ -162,7 +164,7 @@ function linkFila(i,grupo=''){
 function irItem(key){
   if(naFila(UI.sel) && linhaAtual(key)){
     if(UI.itemAgora!==key || (filaInterna() && UI.expandido!==key)) escolherItem(key);
-  }else selecionar('lista:agora',{buscaFila:'',itemAgora:key,expandido:compacta()||!UI.painel?key:null});
+  }else{ selecionar('lista:agora',{buscaFila:'',itemAgora:key,expandido:compacta()||!UI.painel?key:null}); verItens(key); }
   revelarItem(key);
 }
 function revelarItem(key){
@@ -211,7 +213,6 @@ function detalheFila(i,inline=false){
   const de=o?.de||i.de||'';
   const foto=o?.avatar||pessoaPorNome(de)?.avatar||(de===i.de?i.avatar:null)||(o?.uid && pessoaPorId(o.uid)?.avatar)||i.pedido?.avatar;
   const pessoal=i.kind==='pessoal';
-  const lembrete=D.tem_lembrete && i.prazo && (i.chave||pessoal) && ['tarefas','prometeu'].includes(i.tipo);
   const etapas=[];
   const passo=(t,quando='',cor='')=>etapas.push(`<div class="passo-fila"><span class="dot ${cor}"></span><span>${esc(t)}</span><span class="quando ${cor}">${esc(quando)}</span></div>`);
   if(pessoal) passo(T`Você criou a tarefa`,quandoCurto(i.criada),'ok');
@@ -238,27 +239,22 @@ function detalheFila(i,inline=false){
   const pedido=relacionadas.find(x=>x.tipo==='precisa'), outras=relacionadas.filter(x=>x!==pedido && !mesmoCartao(i,x));
   const falta=pedido?`<button class="pedido-vinculado" data-ir-item="${esc(pedido.key)}">${ICON.thread}
     <span>${pedido.quem?T`Falta responder a ${esc(pedido.quem)}`:T`Falta responder`}</span><b>${T`Ver pedido`} ${ICON.avancar}</b></button>`:'';
-  const fim=i.kind==='cobrar'?(i.avisado?T`Tirar da lista`:T`Cancelar lembrete`):i.tipo==='outros'?T`Já recebi`:
-    i.tipo==='prometeu'?T`Marcar como entregue`:T`Concluir`;
+  const fim=i.kind==='cobrar'?(i.avisado?T`Tirar da lista`:T`Cancelar lembrete`):T`Já recebi`;
   const abrir=i.alvo.channel?`<button class="btn ghost sm" data-it="abrir" title="${i.alvo.thread?T`Abrir thread`:T`Abrir conversa`}">${ICON.ext} ${i.alvo.thread?T`Thread`:T`Conversa`}</button>`:'';
+  if(ehTrabalho(i)) return detalheTrabalho(i,{inline,msg,resumo,historico:etapas.join(''),falta,outras,abrir});
   const acoes=i.tipo==='precisa'?acoesPedido(i):`<div class="row acoes-fila">
-    ${i.pedido?`<button class="btn primary" data-it="abrir">${ICON.thread}${i.alvo.thread?T`Responder na thread`:T`Responder`}</button>`:''}
-    <button class="btn ${i.kind==='cobrar'||i.pedido?'':'primary'}" data-it="concluir">${ICON.check} ${fim}</button>
-    ${pessoal?`<button class="btn" data-it="editar-tarefa">${ICON.pen} ${T`Editar`}</button>`:''}
+    <button class="btn ${i.kind==='cobrar'?'':'primary'}" data-it="concluir">${ICON.check} ${fim}</button>
     ${i.ck?'':`<button class="btn" data-it="adiar">${ICON.clock} ${T`Adiar`}</button>`}
-    ${i.tipo==='outros' && i.alvo.msg && (i.ck||i.kind==='ao'||(o && eu))?`
+    ${i.alvo.msg && (i.ck||i.kind==='ao'||(o && eu))?`
       <button class="btn" data-it="conferir">${ICON.clock} ${i.ck?T`Mudar lembrete`:T`Lembrar se ninguém responder`}</button>
       ${i.ck&&i.kind!=='cobrar'?`<button class="btn ghost sm" data-it="tirar-lembrete">${T`Cancelar lembrete`}</button>`:''}`:''}
-    </div><div class="row opcoes-fila">${botaoFoco(i)}${i.pedido?`<button class="btn ghost sm" data-it="respondido"
-      title="${T`Tira só o aviso de resposta. A tarefa continua.`}">${ICON.check} ${T`Já respondi`}</button>`:abrir}
-    ${lembrete?`<button class="btn ghost sm" data-lembrar="${esc(i.key)}" title="${T`Lembrar no sino da barra`}">${ICON.sino} ${T`Lembrar`}</button>`:''}</div>`;
+    </div><div class="row opcoes-fila">${abrir}</div>`;
   return `<div class="det-fila${inline?' interno':''}" data-item="${esc(i.key)}">
     ${inline?'':`<h2>${esc(i.texto)}</h2><div class="info-fila">
       <span class="quando ${pi.cls}">${i.prazo?ICON.cal:ICON.clock}${esc(i.rotulo)}</span>
       <span>${esc(i.meta)}</span></div>`}
-    ${acoes}${escolhaProjeto(i)}${falta}
-    <div class="det-col"><div>${i.passo?`<div class="sub-fila">${T`Próximo passo`}</div><div class="passo-pessoal">${esc(i.passo)}</div>`:''}
-    ${msg}
+    ${acoes}${falta}
+    <div class="det-col"><div>${msg}
     ${resumo?`<div class="sub-fila">${T`Resumo da conversa`}</div><div>${esc(resumo)}</div>`:''}</div>
     <div class="etapas-fila"><div class="sub-fila">${T`Histórico`}</div>${etapas.join('')}</div></div>
     ${outras.length?`<div class="sub-fila">${T`Da mesma mensagem`}</div>${outras.map(x=>linkFila(x)).join('')}`:''}</div>`;
@@ -305,16 +301,16 @@ function etapasFila(i){
 const TIPO_ITEM={precisa:'precisa',tarefas:'tarefa',prometeu:'promessa',outros:'outro'};
 function linhaFila(i,quadro=false){
   const k=registrar(i.kind==='cobrar'?'cobrar':TIPO_ITEM[i.tipo],i);
-  const tarefa=i.tipo==='tarefas', interna=filaInterna(), ativa=interna?UI.expandido===k:UI.itemAgora===k;
-  const marca=tarefa?`<button class="marcar-fila" data-it="concluir" aria-label="${T`Concluir ${esc(i.texto)}`}" title="${T`Marcar como feita`}">${ICON.check}</button>`:forma(i.tipo);
+  const interna=filaInterna(), ativa=interna?UI.expandido===k:UI.itemAgora===k;
+  const marca=ehTrabalho(i)?bolinha(i):forma(i.tipo);
   const tarde=i.pi.cls==='late'&&i.rotulo===i.pi.txt?i.pi.curto:i.rotulo;
   const prazo=quadro && tarde===T`sem prazo`?'':tarde;
-  const notas=quadro?(i.notas||[]).filter(Boolean).join(' · '):i.meta;
+  const n=textoProgresso(i), notas=[n&&T`${n} itens`,...(quadro?i.notas||[]:[i.meta])].filter(Boolean).join(' · ');
   const foco=i.prioridade?`<span class="foco-marca" role="img" title="${T`Foco de hoje`}" aria-label="${T`Foco de hoje`}">${ICON.flag}</span>`:'';
   const arr=i.x?.de_id?attrPessoa(i.x.de_id,i.de,i.avatar):'';
   return `<div class="item-fila${ativa?' ativa':''}" data-item="${esc(k)}">
     <div class="linha-fila" data-it="escolher">${marca}<button class="texto-fila" ${arr} ${interna?`aria-expanded="${ativa}"`:`aria-pressed="${ativa}"`}>
-    <span>${esc(i.tituloFila||i.texto)}</span>${i.topico?`<span class="previa-fila">${esc(semAssunto(i.texto,i.topico))}</span>`:''}${notas?`<small>${esc(notas)}</small>`:''}</button>
+    <span>${esc(i.tituloFila||i.texto)}${seloNovos(i)}</span>${i.topico?`<span class="previa-fila">${esc(semAssunto(i.texto,i.topico))}</span>`:''}${notas?`<small>${esc(notas)}</small>`:''}</button>
     <span class="prazo-fila">${foco}<span class="quando ${i.pi.cls}" title="${esc(i.rotulo)}">
       ${i.pi.cls==='late'?`<span class="vencido">${T`Prazo vencido`}</span>`:''}${esc(prazo)}</span></span>
     ${quadro?etapasFila(i):''}</div>
@@ -329,6 +325,7 @@ function escolherItem(k){
   UI.itemAgora=k;
   const interna=filaInterna();
   UI.expandido=interna && UI.expandido!==k?k:null;
+  if(interna && !UI.expandido) UI.itensNovos=null; else verItens(k);
   for(const linha of $$('.item-fila')){
     const ativa=linha===el && (!interna||!!UI.expandido);
     if(linha.classList.contains('ativa')===ativa) continue;
@@ -378,12 +375,12 @@ function concluirItem(k,it){
   else fim();
 }
 function correspondeItem(i,q){
-  return combinarBusca(q,[i.texto,i.passo,i.meta,i.onde,i.assunto,i.quem,i.o?.texto,i.rotulo,i.topico,i.pedido?.texto,
+  return combinarBusca(q,[i.texto,i.passo,i.itens?.map(x=>x.texto).join(' '),i.meta,i.onde,i.assunto,i.quem,i.o?.texto,i.rotulo,i.topico,i.pedido?.texto,
     i.x?.marcacoes?.map(m=>m.userName+' '+m.text).join(' ')].join(' '));
 }
 function tarefasConcluidas(q){
   return todasTarefas().filter(t=>t.tipo!=='prometi' && feito(t.key) &&
-    combinarBusca(q,[t.texto,t.passo,t.conv,t.origem?.de,t.origem?.texto].join(' ')))
+    combinarBusca(q,[t.texto,t.passo,t.itens?.map(x=>x.texto).join(' '),t.conv,t.origem?.de,t.origem?.texto].join(' ')))
     .sort((a,b)=>D.feitos[b.key]-D.feitos[a.key]);
 }
 // Em Tudo entra o que você fechou de qualquer tipo. De resposta dispensada e promessa entregue, o Fio guarda o título até o fim do dia.
@@ -404,7 +401,7 @@ function concluidasFila(filtro){
   return `<section class="concluidas-fila">
     <button class="btn ghost sm" data-act="concluidas" aria-expanded="${aberta}">${ICON.chev} ${T`Concluídas · ${tarefas.length}`}</button>
     ${aberta?tarefas.map(t=>`<div class="concluida-fila">${ICON.check}<div>${esc(t.texto)}
-      <small class="muted">${esc([t.conv,quandoCurto(D.feitos[t.key])].filter(Boolean).join(' · '))}</small></div>
+      <small class="muted">${esc([t.conv,textoProgresso(t),quandoCurto(D.feitos[t.key])].filter(Boolean).join(' · '))}</small></div>
       <button class="btn ghost sm" data-desfazer="${esc(t.key)}">${T`Reabrir`}</button></div>`).join(''):''}
   </section>`;
 }

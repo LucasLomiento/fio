@@ -14,6 +14,7 @@ function applyTheme(t){
   r.setProperty('--mono-tema', t.monoFont?`"${t.monoFont}"`:'"Geist Mono"');
 }
 function render(data){
+  if(movendo){ movendo.depois=data; return; }
   D=data;
   if(idiomaMudou(cfg().idioma)) return;
   if(data.theme) applyTheme(data.theme);

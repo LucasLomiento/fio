@@ -86,9 +86,9 @@ def caderno(*tarefas, **kw):
     return cad
 
 
-def aplicar(cad, delta, mp=None, feitos=None, zero=False):
+def aplicar(cad, delta, mp=None, feitos=None, zero=False, **mais):
     return C.aplicar(cad, delta, mp or {}, K, feitos if feitos is not None else {}, ME, ME_NOME, NOMES,
-                     agora=AGORA, zero=zero)
+                     agora=AGORA, zero=zero, **mais)
 
 
 def quando(ts):
@@ -175,7 +175,7 @@ def texto_lista_abertas_e_feitas():
         f"T1 · eu · Revisar a seção de onboarding (pediram a ele, para Rui Campos, prazo 2026-12-12T17:00, bloqueante, desde {d})",
         f"T2 · Bia Nunes · Recolocar os diagramas (de outra pessoa, desde {d})",
         f"T4 · Rui Campos · Revisar o PR #12 (ele pediu, desde {d})",
-        "Tarefas já feitas (não recrie):",
+        "Tarefas já feitas (não recrie; o que pedirem a mais sobre uma delas vai em itens_novos):",
         "T3 · eu · Mandar o link para a Ana",
     ])
 
@@ -198,7 +198,7 @@ def texto_marcadas_por_voce_contam_como_feitas():
                   tarefa(3, "Mandar o orçamento"))
     feitos = {f"tar:{K}:t1": AGORA, f"ag:{K}:t2": AGORA, "tar:OUTRA:t3": AGORA}
     t = C.texto(cad, K, feitos, ME_NOME)
-    abertas, feitas = t.split("Tarefas já feitas (não recrie):")
+    abertas, feitas = t.split("Tarefas já feitas (não recrie; o que pedirem a mais sobre uma delas vai em itens_novos):")
     certo("T3 · eu · Mandar o orçamento" in abertas, "chave de outra conversa não conta")
     certo("T1 · eu · Rodar o db/23" in feitas, "tar:<k>:t<id> conta como feita")
     certo("T2 · Rui Campos · Revisar o PR #12" in feitas, "ag:<k>:t<id> conta como feita para 'pedi'")
@@ -5721,6 +5721,241 @@ def dentro_do_slack_as_horas_da_pessoa_usam_a_letra_dele():
     regra = re.search(r"\.dentro :is\(([^)]+)\)\{font-family:inherit\}", dentro)
     certo(maquina and regra, "a regra existe")
     igual([s for s in maquina if s not in regra[1].split(",")], [])
+
+
+# ---------------------------------------------------------------------------
+# itens de uma tarefa (fio/itens.py)
+# ---------------------------------------------------------------------------
+def _itens(t):
+    return [(i["id"], i["texto"], bool(i["feito"])) for i in t.get("itens") or []]
+
+
+@teste
+def trabalho_com_partes_vira_uma_tarefa_com_itens():
+    m1 = msg(1, "Ana Prado", "migra os guias, a API e o blog da Aurora até sexta", user="U0ANA01")
+    cad = C.novo()
+    res = aplicar(cad, {"tarefas_novas": [
+        {"texto": "Migrar o site da Aurora", "dono": "eu", "tipo": "pediram", "msg": 1,
+         "itens": ["Migrar os guias", " Migrar a  referência da API ", "Migrar os guias", "", 3, "Conferir as páginas"]},
+        {"texto": "Mandar a planilha de horas", "dono": "eu", "tipo": "pediram", "msg": 1, "itens": ["Mandar a planilha"]},
+        {"texto": "Publicar o site da Nimbus", "dono": "Bia Nunes", "tipo": "outros", "msg": 1, "itens": ["Subir", "Conferir"]},
+    ]}, mapa(m1))
+    t1, t2, t3 = cad["tarefas"]
+    igual(_itens(t1), [(2, "Migrar os guias", False), (3, "Migrar a referência da API", False), (4, "Conferir as páginas", False)],
+          "sem repetir nem vazio, com a numeração do caderno")
+    igual((t2["id"], t2.get("itens"), t3.get("itens"), cad["prox"]), (5, None, None, 7), "uma parte só não é lista; de outra pessoa também não")
+    certo(not any(i.get("novo") for i in t1["itens"]) and not res["itens_novos"], "a tarefa inteira é nova: os itens não levam o selo")
+    v = C.visao(cad, K, ME, {})["tarefas"]
+    igual([len(t.get("itens") or []) for t in v], [3, 0], "a janela recebe os itens")
+    t1["itens"][0]["feito"] = AGORA
+    txt = C.texto(cad, K, {}, ME_NOME)
+    certo("  T2 · parte de T1 · Migrar os guias (feita)\n  T3 · parte de T1 · Migrar a referência da API\n" in txt, txt)
+    certo("(partes: Migrar os guias; Migrar a referência da API; Conferir as páginas)" in C.texto(cad, K, {f"tar:{K}:t1": 1}, ME_NOME), "na concluída, também")
+
+
+@teste
+def claude_marca_as_partes_mas_nunca_conclui_o_trabalho():
+    m1, m2, m3 = msg(1, "Ana Prado", "migra tudo"), msg(2, "Lucas", "guias no ar", user=ME), msg(3, "Lucas", "all done!", user=ME)
+    mp = mapa(m1, m2, m3)
+    cad = C.novo()
+    aplicar(cad, {"tarefas_novas": [{"texto": "Migrar o site da Aurora", "dono": "eu", "tipo": "pediram", "msg": 1,
+                                     "itens": ["Migrar os guias", "Migrar a API", "Migrar o blog"]}]}, mp)
+    t = cad["tarefas"][0]
+    res = aplicar(cad, {"tarefas_conferidas": [{"id": 2, "situacao": "feita", "msg": 2}, {"id": 3, "situacao": "feita", "msg": 1},
+                                               {"id": 4, "situacao": "feita", "msg": None}]}, mp)
+    igual([x[2] for x in _itens(t)], [True, False, False], "só com mensagem de depois do pedido")
+    igual((t["itens"][0]["prova"]["ts"], [i["id"] for _, i in res["itens_feitos"]], res["concluidas"]), (m2["ts"], [2], []))
+    # você desmarca: aquela mensagem não conta mais; a seguinte conta
+    from fio import itens as I
+    I.mudar(t, "marcar", {"item": 2, "feito": False}, 9, AGORA)
+    certo("reaberta por ele" in C.texto(cad, K, {}, ME_NOME), "o Claude fica sabendo")
+    aplicar(cad, {"tarefas_conferidas": [{"id": 2, "situacao": "feita", "msg": 2}]}, mp)
+    igual(_itens(t)[0][2], False, "a recusada não volta")
+    # "tudo pronto" na tarefa marca as partes, e ela continua aberta até você concluir
+    res = aplicar(cad, {"tarefas_conferidas": [{"id": 1, "situacao": "feita", "msg": 3}]}, mp)
+    igual(([x[2] for x in _itens(t)], t["status"], res["concluidas"]), ([True] * 3, "aberta", []))
+    aplicar(cad, {"tarefas_conferidas": [{"id": 1, "situacao": "feita", "msg": 3}]}, mp, feitos={f"tar:{K}:t1": AGORA})
+    igual(t["status"], "aberta")
+
+
+@teste
+def o_que_aparece_a_mais_entra_no_mesmo_trabalho():
+    m1, m2, m3 = (msg(1, "Ana Prado", "migra os guias e a API"), msg(2, "Ana Prado", "e o blog também", user="U0ANA01"),
+                  msg(3, "Ana Prado", "ah, e o rodapé"))
+    mp = mapa(m1, m2, m3)
+    novo = lambda tarefa_, texto, n: {"itens_novos": [{"tarefa": tarefa_, "texto": texto, "msg": n}]}
+    base = lambda **kw: caderno(tarefa(1, "Migrar o site da Aurora", origem={"ts": m1["ts"]}, itens=[
+        {"id": 2, "texto": "Migrar os guias", "feito": AGORA - 60, "fazendo": None}, {"id": 3, "texto": "Migrar a API", "feito": None, "fazendo": None}], **kw), prox=4)
+    cad = base()
+    res = aplicar(cad, novo(1, "Migrar o blog", 2), mp)
+    t = cad["tarefas"][0]
+    igual((_itens(t)[-1], t["itens"][-1]["novo"], [i["id"] for _, i in res["itens_novos"]], res["novas"]), ((4, "Migrar o blog", False), True, [4], []))
+    aplicar(cad, novo(1, "Migrar o blog da Aurora", 2), mp)
+    aplicar(cad, novo(2, "Migrar o blog", 2), mp)      # o número de uma parte vale pelo da tarefa
+    igual(len(t["itens"]), 3, "a mesma parte não entra duas vezes")
+    # concluída por você: volta a abrir, com o que faltava dado por feito, e só o novo em aberto
+    cad, feitos = base(), {f"tar:{K}:t1": float(m3["ts"]) - 30}
+    res = aplicar(cad, novo(1, "Arrumar o rodapé", 3), mp, feitos=feitos)
+    t = cad["tarefas"][0]
+    igual(([x[2] for x in _itens(t)], [x["id"] for x in res["reabertas"]], len(feitos)), ([True, True, False], [1], 1), "quem grava é o Store")
+    # um pedido de antes da conclusão, que o Claude já tinha lido, não reabre; se ele ainda não tinha lido, reabre
+    cad = base()
+    igual(aplicar(cad, novo(1, "Migrar o blog", 2), mp, feitos=feitos, lidas={m2["ts"]})["itens_novos"], [])
+    igual(len(aplicar(cad, novo(1, "Migrar o blog", 2), mp, feitos=feitos)["reabertas"]), 1)
+    # concluída pelo Claude, sem partes: o novo pedido é a primeira
+    cad = caderno(tarefa(1, "Mandar a planilha", status="feita", feita_em=float(m2["ts"]) + 1))
+    aplicar(cad, novo(1, "Incluir as horas de dezembro", 3), mp)
+    igual((cad["tarefas"][0]["status"], cad["tarefas"][0]["prova"], _itens(cad["tarefas"][0])), ("aberta", None, [(2, "Incluir as horas de dezembro", False)]))
+    # tarefa simples ainda aberta: ela mesma vira a primeira parte
+    cad = caderno(tarefa(1, "Revisar o guia"))
+    aplicar(cad, {**novo(1, "Revisar a página de preços", 2), "tarefas_alteradas": [{"id": 1, "texto": "Revisar o site", "prazo": None, "dono": None}]}, mp,
+            andamento={f"tar:{K}:t1": 5.0})
+    t = cad["tarefas"][0]
+    igual((t["texto"], _itens(t), t["itens"][0]["fazendo"]), ("Revisar o site", [(2, "Revisar o guia", False), (3, "Revisar a página de preços", False)], 5.0))
+    # de outra pessoa, ou com um número que não existe: vira tarefa, não se perde
+    cad = caderno(tarefa(1, "Publicar o site", dono="Bia Nunes", tipo="outros"))
+    res = aplicar(cad, {"itens_novos": [{"tarefa": 1, "texto": "Publicar o blog da Nimbus", "msg": 2}, {"tarefa": 77, "texto": "Mandar o convite", "msg": 2}]}, mp)
+    igual([(x["texto"], x["dono"], x["tipo"]) for x in res["novas"]], [("Publicar o blog da Nimbus", "Bia Nunes", "outros"), ("Mandar o convite", "eu", "pediram")])
+    # o que você tirou não volta por um pedido antigo; por um novo, volta
+    from fio import itens as I
+    cad = base()
+    t = cad["tarefas"][0]
+    I.mudar(t, "tirar", {"item": 3}, 4, float(m2["ts"]) + 1)
+    igual(aplicar(cad, novo(1, "Migrar a API", 2), mp)["itens_novos"], [])
+    igual(len(aplicar(cad, novo(1, "Migrar a API", 3), mp)["itens_novos"]), 1)
+
+
+@teste
+def releitura_junta_as_tarefas_do_mesmo_trabalho():
+    o = {"ts": msg(1)["ts"]}
+    feita_, fazendo = f"tar:{K}:t1", {f"tar:{K}:t3": 7.0}
+    cad = caderno(tarefa(1, "Criar o projeto de testes da Aurora", bloqueante=True, origem=o),
+                  tarefa(2, "Migrar o conteúdo da Aurora (guias, API e blog)", prazo="2027-01-04", origem=o),
+                  tarefa(3, "Conferir o conteúdo migrado", prazo="2027-01-04", origem=o),
+                  tarefa(4, "Mandar a fatura da Aurora", prazo="2026-12-20", origem=o),
+                  tarefa(5, "Ligar o site ao repositório", dono="Ana Prado", tipo="pedi", origem=o))
+    delta = {"trabalhos": [{"id": 2, "texto": "Migrar o conteúdo da Aurora", "partes": [
+        {"id": 1, "texto": "Criar o projeto de testes"}, {"id": None, "texto": "Migrar os guias"}, {"id": None, "texto": "Migrar a API"},
+        {"id": None, "texto": "Conferir o conteúdo migrado"}, {"id": 4, "texto": "Mandar a fatura"}, {"id": 5, "texto": "Ligar o site"}, "solta"]}]}
+    igual(len(aplicar(caderno(*[dict(t) for t in cad["tarefas"]]), delta)["novas"]), 0)
+    antes = caderno(*[dict(t) for t in cad["tarefas"]])
+    aplicar(antes, delta)
+    igual(len(antes["tarefas"]), 5, "só na releitura")
+    aplicar(cad, delta, feitos={feita_: AGORA - 50}, andamento=fazendo, relendo=True)
+    igual([t["id"] for t in cad["tarefas"]], [2, 4, 5], "a fatura tem outro prazo, e a da Ana é da Ana")
+    t = cad["tarefas"][0]
+    igual((t["texto"], t["prazo"], t["bloqueante"]), ("Migrar o conteúdo da Aurora", "2027-01-04", True))
+    igual(_itens(t)[:4], [(1, "Criar o projeto de testes", True), (6, "Migrar os guias", False), (7, "Migrar a API", False), (3, "Conferir o conteúdo migrado", False)])
+    igual((t["itens"][0]["feito"], t["itens"][3]["fazendo"], t["itens"][0]["origem"]), (AGORA - 50, 7.0, o), "cada parte leva o que você já tinha marcado")
+    igual(len(t["itens"]), 4, "a de outra pessoa não vira parte sua")
+    n = len(t["itens"])
+    aplicar(cad, {"trabalhos": [{"id": 2, "texto": "Outro nome", "partes": [{"id": 4, "texto": "a fatura"}, {"id": None, "texto": "mais uma"}]}]}, relendo=True)
+    igual((t["texto"], len(t["itens"])), ("Migrar o conteúdo da Aurora", n), "a lista que já existe não é refeita")
+    for ruim in ({"id": 9, "texto": "x", "partes": []}, {"id": 4, "texto": "x", "partes": [{"id": 4, "texto": "Mandar"}]}, {"id": 4, "partes": None}, {"id": 5, "texto": "x", "partes": [{"id": None, "texto": "aa b"}, {"id": None, "texto": "cc d"}]}):
+        aplicar(cad, {"trabalhos": [ruim]}, relendo=True)
+    igual([bool(t.get("itens")) for t in cad["tarefas"]], [True, False, False])
+
+
+@teste
+def mexer_nos_itens_guarda_e_da_para_desfazer():
+    from unittest.mock import patch, Mock
+    from fio import nucleo
+    from fio.store import Store
+    with _estado_local():
+        s = Store()
+        cad = caderno(tarefa(1, "Migrar o site da Aurora"), tarefa(2, "Mandar a planilha"))
+        s.data["seguidas"]["C1:1.0"] = {"channel": "C1", "name": "aurora", "mensagens": [], "caderno": cad, "analise": C.visao(cad, "C1:1.0", ME, {})}
+        n = nucleo.Nucleo.__new__(nucleo.Nucleo)
+        n.store, n.bridge, n._push, n._resultado, n.bandeja = s, Mock(), Mock(), Mock(), None
+        k = "tar:C1:1.0:t1"
+        faz = lambda op, chave=k, **x: n._mensagem(json.dumps({"action": "item", "key": chave, "op": op, **x}))
+        vista = lambda: _itens(Store().data["seguidas"]["C1:1.0"]["analise"]["tarefas"][0])
+        for t in ("Migrar os guias", " Migrar  a API ", "Migrar o blog"):
+            faz("novo", texto=t)
+        igual(vista(), [(3, "Migrar os guias", False), (4, "Migrar a API", False), (5, "Migrar o blog", False)], "gravado, e na visão da janela")
+        faz("marcar", item=3, feito=True)
+        faz("marcar", item=4, fazendo=True)
+        igual((vista()[0][2], list(s.data["andamento"])), (True, [k]), "começar uma parte é começar o trabalho")
+        certo(cad["tarefas"][0]["itens"][1]["fazendo"] > 0, "fazendo")
+        faz("marcar", item=4, feito=True)
+        igual(cad["tarefas"][0]["itens"][1]["fazendo"], None, "feito deixa de estar fazendo")
+        faz("ordem", ids=[5, 3])
+        igual([x[0] for x in vista()], [5, 3, 4], "o que não veio na ordem fica no fim")
+        faz("texto", item=5, texto="Migrar o blog inteiro")
+        faz("tirar", item=3)
+        igual([x[0] for x in vista()], [5, 4])
+        faz("voltar", item=3)
+        igual([x[1] for x in vista()], ["Migrar o blog inteiro", "Migrar os guias", "Migrar a API"], "volta para o lugar dele")
+        cad["tarefas"][0]["itens"][2]["novo"] = True
+        faz("visto")
+        certo("novo" not in cad["tarefas"][0]["itens"][2], "aberto uma vez, o selo sai")
+        certo(not n._resultado.called, str(n._resultado.call_args))
+        for op, x in (("novo", {"texto": "  "}), ("marcar", {"item": 99}), ("voltar", {"item": 99}), ("explodir", {"item": 5}), ("texto", {"item": 5, "texto": None})):
+            n._resultado.reset_mock()
+            faz(op, **x)
+            certo(n._resultado.call_args and n._resultado.call_args.args[0]["ok"] is False, op)
+        n._resultado.reset_mock()
+        faz("novo", chave="tar:C9:t1", texto="x")
+        certo(n._resultado.called, "tarefa que não existe")
+        # o disco cheio não deixa a janela com o que não foi gravado
+        antes = vista()
+        with patch.object(s, "save", side_effect=OSError):
+            faz("tirar", item=5)
+        igual((_itens(cad["tarefas"][0]), _itens(s.data["seguidas"]["C1:1.0"]["analise"]["tarefas"][0])), (antes, antes))
+        # a releitura do caderno mantém a sua ordem e o seu texto
+        aplicar(cad, {"tarefas_alteradas": [{"id": 5, "texto": "Migrar blog", "prazo": None, "dono": None}, {"id": 4, "texto": "Migrar a API nova", "prazo": None, "dono": None}]})
+        igual([i["texto"] for i in cad["tarefas"][0]["itens"]], ["Migrar o blog inteiro", "Migrar os guias", "Migrar a API"], "o que você escreveu, ou já fez, fica")
+        # na tarefa que você criou
+        p = s.planejar({"action": "tarefa_salvar", "texto": "Preparar a apresentação"})
+        faz("novo", chave=p, texto="Escrever o roteiro")
+        faz("novo", chave=p, texto="Ensaiar")
+        faz("marcar", chave=p, item=1, feito=True)
+        s.planejar({"action": "tarefa_salvar", "key": p, "texto": "Preparar a apresentação de janeiro"})
+        igual(_itens(Store().data["pessoais"][p]), [(1, "Escrever o roteiro", True), (2, "Ensaiar", False)], "editar a tarefa não apaga os itens")
+
+
+@teste
+def item_novo_traz_a_tarefa_de_volta_e_avisa():
+    import time
+    from unittest.mock import patch
+    with _estado_local():
+        b = _ponte_sem_slack()
+        b._usuarios, b._me = None, {"userId": ME, "nomeCompleto": ME_NOME}
+        m1, m2 = msg(1, "Ana Prado", "migra os guias e a API", user="U0ANA01"), msg(2, "Ana Prado", "e o blog", user="U0ANA01")
+        cad = caderno(tarefa(1, "Migrar o site da Aurora", origem={"ts": m1["ts"]}, itens=[{"id": 2, "texto": "Migrar os guias", "feito": None, "fazendo": None}]), prox=3)
+        cad["regras"] = C.REGRAS
+        s, chave = b.store, f"tar:{K}:t1"
+        s.data["seguidas"][K] = {"channel": K, "name": "aurora", "mensagens": [m1, m2], "pendentes": [m2["ts"]], "caderno": cad}
+        s.dispensar(chave, titulo="Migrar o site da Aurora")
+        s.data["adiados"][chave] = {"ate": time.time() + 9000}
+        volta = {"titulo": "x", "resumo": "y", "tarefas_novas": [], "tarefas_alteradas": [], "decisoes_novas": [], "tarefas_conferidas": [],
+                 "itens_novos": [{"tarefa": 1, "texto": "Migrar o blog", "msg": 2}]}
+        avisos = []
+        b._notificar = lambda *a, **k: avisos.append(a)
+        with patch("fio.bridge.claude.ler_conversa", return_value=volta):
+            b._ler(K, "novas")
+        igual((chave in s.data["feitos"], chave in s.data["adiados"], [r for r in s.data["dia"].get("resolvidas", []) if r["key"] == chave]), (False, False, []),
+              "sai das concluídas e dos adiados")
+        igual([(i["texto"], bool(i["feito"]), i.get("novo")) for i in s.data["seguidas"][K]["analise"]["tarefas"][0]["itens"]],
+              [("Migrar os guias", True, None), ("Migrar o blog", False, True)])
+        igual([a[:2] for a in avisos], [("Item novo em Migrar o site da Aurora", "Migrar o blog")])
+        certo(s.data["eventos"][-1]["texto"] == "Item novo em Migrar o site da Aurora: Migrar o blog", str(s.data["eventos"][-1]))
+
+
+@teste
+def leitura_explica_as_partes_e_so_a_releitura_junta():
+    from unittest.mock import patch
+    from fio import claude, itens as I
+    vistos = []
+    with patch.object(claude, "_run", lambda system, prompt, schema, **kw: vistos.append((system, schema)) or {"titulo": "x"}):
+        claude.ler_conversa("Lucas", "#aurora", "Tarefas abertas:\nT1 · eu · Migrar o site", "", "#1 …", [])
+        claude.ler_conversa("Lucas", "#aurora", "Tarefas abertas:\nT1 · eu · Migrar o site", "", "#1 …", [], primeira=True)
+        claude.ler_conversa("Lucas", "#aurora", "(vazio: é a primeira leitura desta conversa)", "", "#1 …", [], primeira=True)
+    igual(["trabalhos" in e["required"] for _, e in vistos], [False, True, False])
+    igual(["trabalhos:" in s for s, _ in vistos], [False, True, False])
+    certo(all("itens_novos" in e["required"] and "itens" in e["properties"]["tarefas_novas"]["items"]["required"] for _, e in vistos), "devia valer")
+    igual(I.em_texto({"itens": [{"texto": "a", "feito": 1}, {"texto": "b", "feito": None}, {"texto": "c", "feito": None}]}), " (feito: a · falta: b; c)")
+    igual(I.em_texto({}), "")
 
 
 def main() -> int:

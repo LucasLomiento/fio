@@ -125,6 +125,36 @@ button.etapa:hover{background:color-mix(in srgb,var(--tom,var(--fg)) 26%,transpa
 .filtros [data-sel="lista:prometeu"]{--tom:var(--prometeu)} .filtros [data-sel="lista:outros"]{--tom:var(--outros)}
 .dentro :is(.origem-fila,.pedido-contato,.evento-pessoa,.perfil-pessoa)>.av{border-radius:6px}
 .dentro .interno{padding:2px var(--recuo-cartao) 18px calc(var(--recuo-cartao) + 38px)}
+/* o trabalho aberto: as ações embaixo do título, os itens à esquerda e o que explica o pedido à direita, separado por uma linha */
+.dentro .marcar-fila:is(.tarefas,.prometeu)::before{border-color:var(--tom)}
+.dentro .marcar-fila:is(.tarefas,.prometeu) .ic{color:var(--tom)}
+.dentro .marcar-fila:is(:hover,:focus-visible)::before{background:color-mix(in srgb,var(--tom) 16%,transparent)}
+.dentro .marcar-fila.pronto::before{border-color:var(--ok)}
+.dentro .marcar-fila.pronto .ic{color:var(--ok)}
+.dentro .item-fila{--fundo-item:color-mix(in srgb,var(--fg) 12%,var(--bg))}
+.dentro .ativa:has(.trabalho) .texto-fila>span:first-child{font-size:16.5px;line-height:24px;font-weight:700}
+.dentro .ativa:has(.trabalho) .meta-fila :is(.mini-itens,.selo){display:none}
+.canal-fila::before{content:"·";margin-right:8px}
+.dentro .quem-fila+.canal-fila{margin-left:-2px}
+.dentro .ativa .entrega{display:flex;align-items:center;gap:10px;font-size:13.5px;line-height:18px}
+.dentro .ativa .prazo-fila:has(.entrega) .quando{display:none}
+.entrega .ic{width:18px;height:18px;color:var(--warn)} .entrega.late .ic,.entrega.late small{color:var(--err)}
+.entrega b{display:block;font-weight:600} .entrega small{display:block;color:var(--muted);font-size:12px}
+.dentro .acoes-trabalho{gap:8px}
+.dentro .det-fila .acoes-trabalho .btn{padding-inline:11px;min-height:30px;font-size:13px;font-weight:600}
+.dentro .btn-fazendo[aria-pressed=true]{background:color-mix(in srgb,var(--tarefas) 18%,transparent);border-color:color-mix(in srgb,var(--tarefas) 28%,transparent)}
+.dentro .btn-foco[aria-pressed=true]{background:color-mix(in srgb,var(--fg) 14%,transparent)}
+.dentro .interno.trabalho{padding-bottom:0}
+.dentro :is(.esq-trabalho,.lado-trabalho){padding-bottom:16px}
+.dentro .sub-item{font-size:14.5px}
+.dentro .lado-trabalho{font-size:13.5px;line-height:21px}
+.dentro .trabalho .sub-fila{font-size:12.5px;font-weight:700;color:var(--muted)}
+@container centro (min-width:900px){
+  .dentro .item-fila .corpo-trabalho .lado-trabalho{padding-left:24px;border-left:1px solid var(--borda-cartao)}
+}
+@container centro (max-width:899px){
+  .dentro .lado-trabalho{margin-top:0;padding-top:14px;border-top:1px solid var(--borda-cartao)}
+}
 /* por conversa: cada uma é um cartão, com a foto no alto */
 .dentro .quadros{gap:0 16px;margin-top:16px}
 .dentro .quadro{padding:0;margin-bottom:16px;background:var(--fundo-cartao);border:1px solid var(--borda-cartao);border-radius:12px;overflow:hidden}

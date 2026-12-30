@@ -200,6 +200,27 @@ def rodar() -> int:
         time.sleep(0.5)
     ok("lido, vale o que o Claude disser", not seg[kn].get("esperando") and not seg[kn].get("pendentes"))
 
+    # 3c) um trabalho com partes é uma tarefa com itens; o que pedem a mais depois de concluído traz ela de volta
+    def ler_tudo():
+        fim = time.time() + 40
+        ciclo()
+        while time.time() < fim and seg[kn].get("pendentes"):
+            time.sleep(0.5)
+            ciclo()
+    injetar("C0AURO1", "U0ANA01", "<@U0ME001> pode migrar o site da Nimbus: guias de uso; blog antigo; rodapé?")
+    ler_tudo()
+    minhas = lambda: [t for t in seg[kn]["analise"]["tarefas"] if "site da Nimbus" in t["texto"]]
+    ok("trabalho com partes: uma tarefa com os itens dentro", [[i["texto"] for i in t.get("itens") or []] for t in minhas()] == [["guias de uso", "blog antigo", "rodapé"]],
+       str([(t["texto"], t.get("itens")) for t in seg[kn]["analise"]["tarefas"]])[:400])
+    chave = f"tar:{kn}:t{minhas()[0]['id']}" if minhas() else ""
+    if chave:
+        store.dispensar(chave, titulo="Migrar o site da Nimbus")
+        time.sleep(1.1)   # o pedido seguinte tem de ser de depois da conclusão
+        injetar("C0AURO1", "U0ANA01", "<@U0ME001> pode incluir a busca no site da Nimbus também?")
+        ler_tudo()
+    ok("pedido a mais: a concluída volta, com um item novo e o resto dado por feito", chave not in store.data["feitos"] and len(minhas()) == 1
+       and [(bool(i["feito"]), bool(i.get("novo"))) for i in minhas()[0]["itens"]] == [(True, False)] * 3 + [(False, True)], str(minhas())[:400])
+
     # 4) rajada de mensagens: nenhuma leitura durante a rajada, uma só depois
     kp = next(k for k in seg if k.startswith("C0AURO1"))
     cp = seg[kp]

@@ -48,7 +48,7 @@ O número ao lado de **Pendências** conta o que está com você. O filtro **Tud
 inclui também o que você aguarda de outras pessoas. A tela abre com um quadro por
 conversa ou thread: as suas tarefas dela ficam juntas, cada uma com as etapas (quem
 pediu, falta responder, fazendo, feito). Clique em *Fazendo* para marcar que
-começou e em *Feito* para concluir. O que está com outras pessoas aparece apagado,
+começou e na bolinha ao lado do título para concluir. O que está com outras pessoas aparece apagado,
 sem contar para você. Dentro do Slack a tela abre por urgência, e as tarefas do mesmo
 pedido (ou da mesma thread) ficam num cartão só, onde está a mais urgente. O botão
 *Conversa* ou *Urgência*, no alto, troca o jeito de organizar. Filtre por palavras do
@@ -90,6 +90,19 @@ o Claude.
 Um pedido e a tarefa que saiu dele são uma pendência só, com a etapa *Falta
 responder*. Concluir encerra os dois. *Já respondi* tira só o aviso de resposta e
 mantém a tarefa.
+
+### Marcar as partes de um trabalho
+
+Quando alguém pede um trabalho com várias partes, o Claude anota uma tarefa só, com
+um item para cada parte. No cartão aberto, marque cada item como *Fazendo* ou como
+feito, arraste pelos pontinhos para mudar a ordem e use **Adicionar item** para pôr
+o que faltou. Item feito fica riscado, no lugar. Se a conversa mostra que uma parte
+foi entregue, o Claude marca o item, e você pode desmarcar.
+
+Marcar tudo não conclui a tarefa: a bolinha ao lado do título fica verde e espera
+você. Se pedirem mais alguma coisa no mesmo trabalho, entra um item *novo* e o cartão
+vai para o alto da lista, mesmo que já estivesse nas concluídas. Assunto diferente
+vira outra tarefa. As tarefas que você cria também aceitam itens.
 
 ### Escolher quando retomar
 
@@ -428,8 +441,8 @@ rever a introdução, abra os Ajustes na janela do Fio.
 **Linux**: do pacote (`fio-<versão>-linux.tar.gz`, na página de versões do GitHub):
 
 ```bash
-tar -xzf fio-0.6.4-linux.tar.gz
-cd fio-0.6.4-linux
+tar -xzf fio-0.7.0-linux.tar.gz
+cd fio-0.7.0-linux
 ./instalar.sh
 ```
 
@@ -640,6 +653,7 @@ tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em
 | `fio/calendario.py` | suas reuniões, a partir do que o app Google Calendar do Slack mostra |
 | `fio/store.py` | estado em `~/.local/share/fio/state.json` |
 | `fio/tema.py` | temas Claro e Grafite e integração com o Zed |
+| `fio/itens.py` | os itens de uma tarefa: marcar, ordenar, reescrever e tirar |
 | `fio/pessoais.py` | validação de tarefas locais e da mensagem de origem |
 | `fio/rotinas.py` | rotinas: que dia cai cada uma, o aviso na hora, a thread do dia e a mensagem escrita a pedido |
 | `fio/projetos.py` | o que foi feito nas pastas de um projeto: conversas do Claude Code e commits, só leitura |
@@ -660,6 +674,7 @@ tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em
 | `ui/js/horarios.js` | limites do dia, segundo fuso e preferências de exibição |
 | `ui/js/pessoais.js` | editor, foco diário e vínculo com a mensagem |
 | `ui/js/agora.js` | fila unificada, quadros por conversa com as etapas, filtros, detalhes, conclusão e histórico |
+| `ui/js/itens.js` | o cartão aberto de um trabalho e os itens dele: marcar, arrastar, adicionar |
 | `ui/js/adiados.js` | escolha de data, retorno, avisos de prazo e adiamento em lote |
 | `ui/js/telas.js` | navegação, fechar o dia, seu jeito, ajustes, boas-vindas |
 | `ui/js/painel.js` | painel da direita (thread, Claude, detalhes, hoje) e a paleta |

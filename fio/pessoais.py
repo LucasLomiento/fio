@@ -53,4 +53,5 @@ def preparar(dados, tarefas):
                 raise ValueError(T("Esta mensagem já tem uma tarefa pessoal."))
     return {"key": chave or "local:" + uuid4().hex, "texto": titulo, "prazo": prazo,
             "passo": _texto(dados.get("passo"), 1000), "origem": origem,
-            "criada": anterior["criada"] if anterior else time.time()}
+            "criada": anterior["criada"] if anterior else time.time(),
+            **{x: anterior[x] for x in ("itens", "tirados") if anterior and x in anterior}}

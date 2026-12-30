@@ -12,7 +12,7 @@ function selecionar(sel,fila){
     if(!naFila(sel) || !naFila(UI.sel)) UI.buscaFila='';
     // renderAgora recolhe o detalhe se a nova lista deixar de incluir o item.
     if(!trocarFiltro) UI.expandido=null;
-    UI.rtab='claude';
+    UI.rtab='claude'; UI.itensNovos=null;
   }
   UI.sel=sel||null; UI.thread=null; UI.editando=null; guardar();
   if(naFila(sel) && fila) Object.assign(UI,fila);
@@ -25,6 +25,7 @@ function selecionar(sel,fila){
   }
 }
 function renderMain(forcar){
+  if(movendo) return;   // um item no meio de um arrasto (itens.js)
   if(arrastando('main', [forcar])) return;
   const M=$('#main'), sel=UI.sel;
   if(sel && sel.startsWith('c:')) return renderChat(M, sel.slice(2), forcar);
@@ -129,6 +130,7 @@ function acaoItem(key, acao, el){
   if(acao==='escolher'){ escolherItem(key); return; }
   if(acao==='concluir'){ concluirItem(key, it); return; }
   if(acao==='fazendo'){ marcarFazendo(i); return; }
+  if(acao==='item'){ acaoDoItem(key,el); return; }
   if(acao==='projeto'){
     const projeto=el.dataset.projeto;
     send({action:'projeto_da_nota',chave:i.chave,id:i.id,projeto});

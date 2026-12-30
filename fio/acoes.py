@@ -98,7 +98,7 @@ class Quadro:
             partes.append("PENDÊNCIAS DELE (código: o que é):\n" + "\n".join(
                 f"{c}: " + " · ".join(x for x in (
                     {"precisa": "falta responder", "prometeu": "ele prometeu", "outros": "ele espera"}.get(i.get("tipo"), "tarefa anotada por ele" if i.get("meu") else "tarefa"),
-                    _curto(i.get("t"), 140), _curto(i.get("quem"), 60), _curto(i.get("onde"), 60),
+                    _curto(i.get("t"), 140), _curto(i.get("itens"), 300), _curto(i.get("quem"), 60), _curto(i.get("onde"), 60),
                     f"prazo {i['prazo']}" if i.get("prazo") else "", f"adiada até {i['ate']}" if i.get("ate") else "") if x)
                 for c, i in self.itens.items()))
         if self.rotinas:

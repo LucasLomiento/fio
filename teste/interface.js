@@ -237,7 +237,7 @@
   ok($('.item-fila.ativa').dataset.item==='tar:C1:t1','ordenação');
   ok($('#rbody').textContent.includes(origem.texto) && !$('#rbody [data-lembrar]'),'origem e lembrete indisponível');
   ok($('#rbody [data-item]').dataset.item==='tar:C1:t1','detalhe selecionado');
-  ok($$('.marcar-fila').length===3 && $('.nova-tarefa').closest('#side'),'tarefas de Tudo permitem concluir e a criação fica na lateral');
+  ok($$('#main .marcar-fila').length===4 && $('.nova-tarefa').closest('#side'),'tarefas e compromissos de Tudo permitem concluir e a criação fica na lateral');
   ok(UI.quadros && $$('.quadro').length===2 && $('.cab-quadro b').textContent==='Portal' && $('.cab-quadro small').textContent.startsWith('#aurora') &&
     $$('.quadro')[0].querySelectorAll('.item-fila').length===5,'Pendências abre com um quadro por conversa');
   clicar('[data-act="agrupar-fila"]');
@@ -279,10 +279,10 @@
   clicar('.filtros [data-sel="lista:agora"]');
   ok(pedidoAberto.isConnected && paineisParados(),'Tudo mantém o detalhe do mesmo pedido sem recriá-lo');
   clicar('.filtros [data-sel="lista:tarefas"]');
-  ok($$('.marcar-fila').length===3 && paineisParados(),'trocar de filtro de novo mantém os painéis parados');
-  $$('.marcar-fila')[1].click();
+  ok($$('#main .marcar-fila').length===3 && paineisParados(),'trocar de filtro de novo mantém os painéis parados');
+  $$('#main .marcar-fila')[1].click();
   clicar('#toast [data-ti]');
-  ok(!$('.saindo') && $$('.marcar-fila').length===3,'desfazer antes de terminar a animação');
+  ok(!$('.saindo') && $$('#main .marcar-fila').length===3,'desfazer antes de terminar a animação');
   D.tem_lembrete=true;
   clicar('.texto-fila');
   ok(!$('.abre-fila') && $('#rbody [data-item]').dataset.item==='tar:C1:t1' && $('.texto-fila').getAttribute('aria-pressed')==='true',
@@ -340,7 +340,7 @@
   clicar('#btn-painel');
   clicar('.texto-fila');
   ok($('.item-fila.ativa .origem-fila') && !painelVisivel(),'detalhe sem painel');
-  ok($('.item-fila.ativa [data-it="concluir"]'),'conclusão da tarefa sem painel');
+  ok($('.item-fila.ativa .marcar-fila[data-it="concluir"]') && !$('.item-fila.ativa .abre-fila [data-it="concluir"]'),'sem painel, a tarefa se conclui na bolinha, sem outro botão');
   clicar('#btn-painel');
   clicar('.origem-fila');
   ok(chatAberto()==='C1' && UI.irMsg.ts===origem.ts,'ir à origem');
@@ -531,6 +531,66 @@
   UI.itemAgora=K1; renderMain(); renderRight();
   clicar('#rbody [data-it="respondido"]');
   ok(nimb().length===2 && !nimb()[0].pedido && !feito(K1) && !nimb().some(i=>i.tipo==='precisa'),'Já respondi tira só o aviso de resposta');
+  // ---------- os itens de um trabalho ----------
+  D.feitos={}; D.andamento={};
+  const t1=nimbus.analise.tarefas[0], itens=()=>t1.itens.map(x=>x.texto+(x.feito?'✓':x.fazendo?'…':'')).join(', ');
+  t1.itens=[{id:11,texto:'Criar o projeto',feito:1783500000,fazendo:null},{id:12,texto:'Migrar os guias',feito:null,fazendo:null},{id:13,texto:'Conferir o blog',feito:null,fazendo:null,novo:true}];
+  UI.itemAgora=K1; UI.quadros=false; render(D);
+  const doItem=()=>mensagens.filter(m=>m.action==='item'), ultima=()=>doItem().at(-1), nItem=n=>$$('#rbody .sub-item')[n];
+  ok(nimb()[0].key===K1 && nimb()[0].grupo==='Item novo' && $('.grupo-fila .rotulo-fio').textContent.startsWith('Item novo') && $('.item-fila .tag-novo').textContent==='1 item novo',
+    'um item novo leva o trabalho para o alto da lista');
+  ok($('.item-fila small').textContent.startsWith('1 de 3 itens') && $('#rbody .prog-itens').textContent.trim()==='1 de 3' && nItem(0).matches('.feito') &&
+    $$('#rbody .sub-item').length===3 && !$('#rbody .acoes-trabalho [data-it="concluir"]') && $('#rbody .titulo-trabalho .marcar-fila'),'o detalhe mostra os itens e o andamento; quem conclui é a bolinha');
+  clicar('.item-fila .texto-fila');
+  ok(ultima().op==='visto' && !t1.itens[2].novo && nItem(2).querySelector('.tag-novo') && nimb()[0].grupo==='Item novo','abrir conta como ver, e o selo fica enquanto ele está aberto');
+  nItem(1).querySelector('[data-op="fazendo"]').click();
+  ok(itens()==='Criar o projeto✓, Migrar os guias…, Conferir o blog' && ultima().fazendo===true && D.andamento[K1] && nItem(1).matches('.fazendo'),'marcar um item como fazendo começa o trabalho');
+  nItem(1).querySelector('.marca-item').click();
+  ok(itens()==='Criar o projeto✓, Migrar os guias✓, Conferir o blog' && ultima().feito===true && nItem(1).matches('.feito:not(.fazendo)') && $$('#rbody .sub-item').length===3,'marcar como feito risca e deixa no lugar');
+  desfazerUltima();
+  ok(itens()==='Criar o projeto✓, Migrar os guias…, Conferir o blog' && ultima().feito===false && ultima().fazendo===true,'Ctrl+Z volta para como estava');
+  desfazerUltima();
+  ok(!t1.itens[1].fazendo && !D.andamento[K1],'e o trabalho que começou junto também volta');
+  // a ordem: pelas setas e arrastando os pontinhos
+  const pega=n=>nItem(n).querySelector('.pega');
+  pega(2).focus(); tecla(pega(2),'ArrowUp');
+  ok(itens()==='Criar o projeto✓, Conferir o blog, Migrar os guias' && ultima().ids.join()==='11,13,12' && document.activeElement===pega(1),'as setas mudam a ordem e o foco acompanha');
+  const puxar=(n,dy,fim='pointerup')=>{
+    const p=pega(n), y=p.getBoundingClientRect().top+10, manda=(tipo,y)=>p.dispatchEvent(new PointerEvent(tipo,{pointerId:78,isPrimary:true,button:0,clientX:9,clientY:y,bubbles:true,cancelable:true}));
+    p.setPointerCapture=()=>{}; manda('pointerdown',y); manda('pointermove',y+dy);
+    const antes=nItem(n); render({...D}); const parada=nItem(n)===antes && antes.matches('.movendo');   // o que chega no meio espera
+    manda(fim,y+dy); return parada;
+  };
+  const altura=nItem(0).offsetHeight;
+  ok(puxar(2,-altura*2) && itens()==='Migrar os guias, Criar o projeto✓, Conferir o blog','arrastar leva o item para o lugar, sem a tela mudar no meio');
+  ok(puxar(0,altura*2,'pointercancel') && itens()==='Migrar os guias, Criar o projeto✓, Conferir o blog' && !$('.movendo'),'arrasto cancelado não muda nada');
+  ok(puxar(0,altura*2,'lostpointercapture') && itens()==='Migrar os guias, Criar o projeto✓, Conferir o blog' && !$('.movendo'),'perder o ponteiro no meio também solta, e a tela volta a mudar');
+  desfazerUltima(); desfazerUltima();
+  ok(itens()==='Criar o projeto✓, Migrar os guias, Conferir o blog','a ordem também se desfaz');
+  // adicionar vários seguidos, reescrever e tirar
+  const campo=()=>$('.campo-item'), escreve=(t,k)=>{ campo().value=t; campo().dispatchEvent(new Event('input',{bubbles:true})); if(k) tecla(campo(),k); };
+  clicar('#rbody [data-op="abrir"]');
+  ok(document.activeElement===campo(),'adicionar abre o campo já com o foco');
+  escreve('  Avisar  a Lara ','Enter');
+  ok(ultima().op==='novo' && ultima().texto==='Avisar a Lara' && t1.itens.at(-1).provisorio && campo().value==='' && document.activeElement===campo(),'Enter guarda e já espera o próximo');
+  t1.itens.at(-1).id=14; delete t1.itens.at(-1).provisorio;
+  escreve('Pela met'); campo().setSelectionRange(2,4); render({...D});
+  ok(campo().value==='Pela met' && document.activeElement===campo() && campo().selectionStart===2,'uma atualização não apaga o que está sendo escrito');
+  escreve('Pela metade','Escape');
+  ok(!campo() && t1.itens.length===4 && document.activeElement.dataset.foco==='mais-item','Esc desiste');
+  nItem(3).querySelector('[data-op="menu"]').click(); $$('#menu button').find(b=>b.textContent.includes('Editar')).click();
+  escreve('Avisar a Lara e o Caio','Enter');
+  ok(ultima().op==='texto' && ultima().item===14 && itens().endsWith('Avisar a Lara e o Caio') && !campo(),'editar no lugar');
+  nItem(3).querySelector('[data-op="menu"]').click(); $$('#menu button').find(b=>b.textContent.includes('Tirar')).click();
+  ok(ultima().op==='tirar' && t1.itens.length===3,'tirar da lista'); clicar('#toast [data-ti]');
+  ok(ultima().op==='voltar' && itens().endsWith('Avisar a Lara e o Caio'),'e o Desfazer devolve no lugar'); desfazerUltima();
+  // tudo marcado: continua na fila até você marcar a bolinha
+  for(const n of [1,2,3]) if(!t1.itens[n].feito) nItem(n).querySelector('.marca-item').click();
+  ok(t1.itens.every(x=>x.feito) && nimb().some(i=>i.key===K1) && !feito(K1) && $('#rbody .marcar-fila.pronto') && $('#rbody .prog-itens').textContent.includes('marque a bolinha'),'tudo feito não conclui sozinho: a bolinha avisa');
+  ok(correspondeItem(nimb().find(i=>i.key===K1),'conferir blog') && pendenciasParaClaude().find(p=>p.k===K1).itens==='feito: Criar o projeto; Migrar os guias; Conferir o blog; '+t1.itens[3].texto,'a busca e o Claude enxergam os itens');
+  clicar('#rbody .titulo-trabalho .marcar-fila'); await esperar(730);
+  ok(feito(K1) && !nimb().some(i=>i.key===K1),'a bolinha conclui'); clicar('#toast [data-ti]');
+  delete t1.itens; D.feitos={}; D.andamento={}; UI.itensNovos=null; UI.quadros=true; render(D);
   // o ✓ da lista do Slack, sem abrir o Fio
   D.feitos={};
   const lista=t=>montarPlacar(filaAgora()).listas.find(l=>l.tipo===t)?.itens.filter(i=>i.channel==='C5')||[], doSlack=x=>window.__feito(JSON.stringify(x));
@@ -1059,7 +1119,7 @@
   // As operações abaixo passam pelo núcleo real sem iniciar a ponte ou acessar a conta.
   send=m=>{
     mensagens.push(m);
-    if(['tarefa_salvar','tarefa_excluir','priorizar','adiar','dispensar','config','rascunho_chat'].includes(m.action)) enviarLocal(m);
+    if(['tarefa_salvar','tarefa_excluir','priorizar','adiar','dispensar','item','config','rascunho_chat'].includes(m.action)) enviarLocal(m);
   };
   const ate=async(fn,desc)=>{
     for(let n=0;n<100&&!fn();n++) await esperar(20);
@@ -1113,6 +1173,12 @@
   ok(!tarefasPessoais()[0].prazo && tarefasPessoais()[0].key===pessoal.key,'tirar prazo sem duplicar');
   clicar('#rbody [data-it="foco"]');
   await ate(()=>!noFoco(pessoal),'desmarcar o foco');
+  // de ponta a ponta, na tarefa que você criou: o número vem do núcleo
+  clicar('#rbody [data-op="abrir"]');
+  { const c=$('.campo-item'); c.value='Juntar os números'; c.dispatchEvent(new Event('input',{bubbles:true})); tecla(c,'Enter'); tecla($('.campo-item'),'Escape'); }
+  await ate(()=>tarefasPessoais()[0].itens?.[0]?.id===1,'o item criado volta guardado');
+  clicar('#rbody .marca-item');
+  await ate(()=>D.pessoais[pessoal.key].itens[0].feito && !D.pessoais[pessoal.key].itens[0].provisorio,'marcar o item é guardado');
   clicar('.marcar-fila'); await esperar(720);
   clicar('[data-act="concluidas"]');
   ok(!tarefasAbertas().length && $('.concluida-fila'),'concluída fica no histórico');

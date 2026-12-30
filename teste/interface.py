@@ -45,7 +45,7 @@ class Teste(FioApp):
                 return
             self._rodar_js("((responder)=>{const resultado=texto=>responder({action:'resultado',texto});"
                            + script + "\n})(send)")
-        elif msg.get("action") in ("tarefa_salvar", "tarefa_excluir", "priorizar", "config", "adiar", "dispensar", "rascunho_chat"):
+        elif msg.get("action") in ("tarefa_salvar", "tarefa_excluir", "priorizar", "config", "adiar", "dispensar", "item", "rascunho_chat"):
             # Só estas ações locais podem chegar ao núcleo. O estado é temporário.
             super()._mensagem(txt)
         elif msg.get("action") == "resultado":
