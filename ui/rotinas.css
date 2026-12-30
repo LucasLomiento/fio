@@ -116,3 +116,11 @@ button.vez-rotina:hover b{color:var(--action)}
   .cab-rotina{flex-wrap:wrap}
   .cab-rotina .row{flex-basis:100%}
 }
+/* exemplos: para a primeira rotina e para o contexto */
+.exemplos-rotina{margin-top:12px}
+.exemplo-rotina{display:flex;align-items:center;gap:16px;padding:14px 0} .exemplo-rotina+.exemplo-rotina{border-top:1px solid var(--line)}
+.exemplo-rotina .tx{flex:1;min-width:0} .exemplo-rotina b{display:block;font-size:14.5px;font-weight:560} .exemplo-rotina small{display:block;color:var(--muted);font-size:12.5px}
+.exemplo-rotina .trecho{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:6px;font-size:13px;line-height:1.5;color:var(--muted)}
+.dentro .exemplo-rotina{padding:14px var(--recuo-cartao)}
+#rot-exemplos{flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px} #rot-exemplos:empty{display:none}
+#rot-parte-claude .bloco>label+.muted{margin:0 0 10px}

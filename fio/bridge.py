@@ -159,6 +159,7 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         self.on_change = on_change or (lambda: None)
         self.cdp: Optional[CDP] = None
         self._me: dict = {}
+        self.conferiu = False                  # já tentou falar com o Slack nesta abertura (antes disso, "Conferindo…")
         self.sem_login = False                 # a página do Slack está aberta, mas sem sessão (Conexões pede o login)
         self._avisou_conta = False             # já avisou que o Claude pede login (um aviso até ele voltar a ler)
         self._stop = threading.Event()
@@ -530,6 +531,7 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         agora = self._inicio_ciclo = time.time()
         dia = dt.datetime.fromtimestamp(agora).astimezone()
         ok = self._garantir_agente()
+        self.conferiu = True
         if self.store.set_slack_ok(bool(ok and self._me.get("hasToken"))) and ok:
             # acabou de conectar: a janela sabe já, antes dos passos demorados. A hora de antes da queda não vale
             # (a barra diria "sem resposta" até o fim do ciclo): com 0 ela mostra "Slack conectado"

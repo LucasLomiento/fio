@@ -168,26 +168,53 @@ def tem_claude() -> bool:
     return bool(shutil.which("claude") or _claude_do_login(de_novo=True))
 
 
-def abrir_terminal_claude() -> None:
-    """Abre um terminal com o Claude Code, para fazer o login."""
+INSTALAR_CLAUDE = ("irm https://claude.ai/install.ps1 | iex" if WINDOWS   # os comandos da página oficial de instalação
+                   else "curl -fsSL https://claude.ai/install.sh | bash")
+
+
+def instalar_claude() -> bool:
+    """Clique em "Instalar o Claude Code": o instalador oficial num terminal à vista e, ao terminar, o login."""
+    try:
+        if WINDOWS:
+            # sem aspas duplas: o PowerShell perde as de dentro do -Command. O instalador roda num processo à parte,
+            # porque sai com exit quando falha e a janela fecharia com o erro
+            from .idioma import T
+            aviso = T("Instalando o Claude Code. Pode levar alguns minutos, sem mostrar o andamento.").replace("'", "''")
+            linha = (f"Write-Host '{aviso}'; powershell -NoProfile -Command '{INSTALAR_CLAUDE}'; "
+                     "$c = Join-Path $env:USERPROFILE '.local\\bin\\claude.exe'; if (Test-Path $c) { & $c auth login }")
+            subprocess.Popen(["powershell.exe", "-NoProfile", "-NoExit", "-Command", linha],
+                             cwd=os.path.expanduser("~"), creationflags=0x00000010)   # CREATE_NEW_CONSOLE
+            return True
+        return _no_terminal(["bash", "-c", INSTALAR_CLAUDE + '; c="$HOME/.local/bin/claude"; [ -x "$c" ] && "$c" auth login; exec bash'])
+    except Exception:
+        return False
+
+
+def _no_terminal(comando: list[str]) -> bool:
+    for t in (["xdg-terminal-exec"], ["x-terminal-emulator", "-e"], ["ptyxis", "--"], ["gnome-terminal", "--"],
+              ["konsole", "-e"], ["foot"], ["kitty"], ["alacritty", "-e"], ["ghostty", "-e"], ["xterm", "-e"]):
+        if shutil.which(t[0]):
+            try:
+                subprocess.Popen(t + comando, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return True
+            except Exception:
+                continue
+    return False
+
+
+def abrir_terminal_claude() -> bool:
+    """Abre um terminal no login do Claude Code: ele abre o navegador, sem as perguntas da primeira vez do programa."""
     if WINDOWS:
         # A linha vai montada à mão: o cmd tira as aspas de um caminho com @ ou com mais de um par de aspas (o
         # claude do npm em C:\Users\João Silva\…\@anthropic-ai\…) e tentaria rodar C:\Users\João. Com /s, ele só
         # tira a primeira e a última aspa da linha, e cada caminho fica entre as suas.
         try:
-            linha = " ".join(f'"{a}"' for a in claude_cmd())
+            linha = " ".join(f'"{a}"' for a in claude_cmd()) + " auth login"
             subprocess.Popen(f'cmd.exe /s /k "{linha}"', creationflags=0x00000010)   # CREATE_NEW_CONSOLE
+            return True
         except Exception:
-            pass
-        return
-    for t in (["xdg-terminal-exec"], ["x-terminal-emulator", "-e"], ["ptyxis", "--"], ["gnome-terminal", "--"],
-              ["konsole", "-e"], ["foot"], ["kitty"], ["alacritty", "-e"], ["ghostty", "-e"], ["xterm", "-e"]):
-        if shutil.which(t[0]):
-            try:
-                subprocess.Popen(t + claude_cmd(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                return
-            except Exception:
-                continue
+            return False
+    return _no_terminal(claude_cmd() + ["auth", "login"])
 
 
 # ---- área de transferência e abrir ----------------------------------------------------------------
@@ -531,12 +558,59 @@ def abrir_slack_windows(porta: int, link: str | None = None) -> bool:
     return True
 
 
+def _tem_conta(perfil: str) -> bool:
+    """Há alguma conta do Slack neste perfil? (só se há; nunca qual)"""
+    try:
+        with open(os.path.join(perfil, "storage", "root-state.json"), encoding="utf-8") as f:
+            return bool(json.load(f).get("workspaces"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+_conta_vista: dict[str, float] = {}
+
+
+def login_no_slack_normal() -> str:
+    """O login do Slack passa pelo navegador e volta por um link slack://, que o Windows entrega ao Slack normal: a
+    conta entra lá, e o Slack do Fio continua sem. "" (não é o caso), "espera" (acabou de entrar: o Slack leva até
+    30 s para gravar a sessão no disco) ou "pronto"."""
+    if not WINDOWS:
+        return ""
+    original, perfil = perfil_slack_windows()
+    if not original or not _tem_conta(original) or _tem_conta(perfil):
+        _conta_vista.clear()
+        return ""
+    return "pronto" if time.time() - _conta_vista.setdefault(original, time.time()) > 35 else "espera"
+
+
+def trazer_login_windows() -> bool:
+    """Fecha os dois Slacks e guarda de lado o perfil do Fio, que está sem conta: abrir de novo copia o perfil normal,
+    agora com o login."""
+    if login_no_slack_normal() != "pronto":
+        return False
+    _, perfil = perfil_slack_windows()
+    fechar_slack_normal_windows("")   # nenhum fica: o do Fio também fecha, para soltar os arquivos
+    velho = perfil + "-sem-conta"
+    for _ in range(20):
+        shutil.rmtree(velho, ignore_errors=True)
+        try:
+            if os.path.isdir(perfil):
+                os.replace(perfil, velho)
+            shutil.rmtree(velho, ignore_errors=True)
+            _conta_vista.clear()
+            return True
+        except OSError:
+            time.sleep(0.25)   # um processo do Slack ainda fechando
+    _log_slack("não consegui trocar o perfil do Fio pelo que tem a conta")
+    return False
+
+
 def fechar_slack_normal_windows(perfil: str) -> None:
-    """Fecha o Slack aberto do jeito normal (o do Fio fica). Com FIO_SLACK_BIN (o teste/rodar_windows.py), só um
+    """Fecha o Slack aberto do jeito normal (o do Fio fica, se o perfil dele vier). Com FIO_SLACK_BIN (o teste/rodar_windows.py), só um
     aberto por esse programa: o Slack de verdade de quem testa não fecha."""
     so = (os.environ.get("FIO_SLACK_BIN") or "").lower()
     for pid, cmd in processos_slack():
-        if "--type=" in cmd or f"--user-data-dir={perfil}".lower() in cmd.lower() or (so and so not in cmd.lower()):
+        if "--type=" in cmd or (perfil and f"--user-data-dir={perfil}".lower() in cmd.lower()) or (so and so not in cmd.lower()):
             continue
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, **SEM_JANELA)
     for _ in range(40):

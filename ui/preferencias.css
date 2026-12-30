@@ -93,6 +93,11 @@
 .chk .ico.err{color:var(--err)}
 .chk .ico .ic{stroke-width:2.2}
 .chk .btn{align-self:center}
+.como-claude{flex:0 0 100%;box-sizing:border-box;min-width:0;padding-left:30px;font-size:13px;line-height:1.55;color:var(--muted)}
+.como-claude .btn,.aj .chk .como-claude .btn{margin-left:0} :root:not(.dentro) .como-claude>.btn{margin-left:-10px} .como-claude .chev{transform:rotate(-90deg)} .como-claude [aria-expanded=true] .chev{transform:none}
+.como-claude ol{margin:8px 0 10px;padding-left:18px} .como-claude li{margin:6px 0}
+.comando{display:flex;align-items:center;gap:10px;margin:6px 0;padding:6px 6px 6px 12px;border:1px solid var(--border);border-radius:8px;color:var(--fg)}
+.comando code{flex:1;min-width:0;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
 .aj .opt.pr{align-items:flex-start}
 .aj .opt.pr .b,.aj .opt.pr .a.nb{white-space:pre-wrap;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .aj .opt.pr.ed{color:var(--muted)}

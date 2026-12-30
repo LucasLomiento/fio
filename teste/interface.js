@@ -1522,6 +1522,67 @@
     ok(cab([daNota(1)])==='site-novoSuas notas' && cab([daNota(1),daNota(2)]).startsWith('Suas notas') && !cab([daNota(1)]).includes('thread'),'o cartão da nota tem o projeto no título: '+cab([daNota(1)]));
     send=envio; Object.assign(D,antes); render(D);
   }
+  // o primeiro dia: conferindo, entrar no Slack, instalar o Claude e as rotinas de exemplo
+  {
+    const chaves=['slack_ok','slack_fase','ultimo_ciclo','feitos','dia','adiados','rotinas','sistema'];
+    const antes=Object.fromEntries(chaves.map(k=>[k,D[k]])), chk=CHK, sel=UI.sel, envio=send, idas=[]; send=m=>idas.push(m);
+    const fila=filaAgora; filaAgora=()=>[];
+    Object.assign(D,{slack_ok:true,ultimo_ciclo:0,rotinas:{},adiados:{},feitos:{}});
+    selecionar('lista:agora',{buscaFila:''}); renderMain();
+    ok($('#main .trabalhando')?.textContent.includes('Procurando suas pendências') && !$('#main').textContent.includes('Tudo em dia'),'antes da primeira busca, a lista vazia diz que está procurando');
+    ok(montarPlacar([]).vazio==='Conferindo…','a barra do Slack também');
+    D.ultimo_ciclo=agora(); renderMain();
+    ok($('#main').textContent.includes('Tudo em dia') && !$('#main .trabalhando') && montarPlacar([]).vazio==='Nada para hoje','depois dela, tudo em dia');
+    D.dia={data:diaLocal(),resolvidas:[{key:'ok:aw:C1:7',titulo:'Ana em #aurora',t:agora()}]}; D.feitos={'ok:aw:C1:7':agora()}; renderMain();
+    ok($('#main .sem-itens')?.textContent.includes('Tudo em dia') && $('.concluidas-fila'),'com tudo fechado, diz que está em dia e mostra as concluídas');
+    D.feitos={};
+    Object.assign(D,{slack_ok:false,slack_fase:'conferindo'}); CHK=null;
+    ok(avisoConexao().includes('Conferindo o Slack') && !avisoConexao().includes('não está conectado'),'o Fio acabou de abrir: conferindo, sem alarme');
+    D.slack_fase='login';
+    ok(avisoConexao().includes('Falta entrar no Slack') && avisoConexao().includes('É só na primeira vez'),'sem conta: diz o que falta');
+    CHK={slack:true,slack_porta:true,slack_sem_login:true,slack_login_fora:'espera',claude:true,claude_logado:true};
+    ok(avisoConexao().includes('Só um instante') && conexoesHTML().includes('Só um instante') && !conexoesHTML().includes('data-act="slack"'),'a conta entrou no outro Slack: espera gravar');
+    CHK.slack_login_fora='pronto'; selecionar('ajustes'); CHK={slack:true,slack_porta:true,slack_sem_login:true,slack_login_fora:'pronto',claude:true,claude_logado:true}; abrirSecaoAjustes('conexoes');
+    ok(avisoConexao().includes('data-act="trazer-login"') && $('#main [data-act="trazer-login"]'),'e oferece usar essa conta');
+    clicar('#main [data-act="trazer-login"]');
+    ok(idas.some(m=>m.action==='trazer_login') && aguardando('slack') && !$('#main [data-act="trazer-login"]'),'um clique só: '+JSON.stringify([idas.slice(-2),aguardando('slack'),CHK]));
+    delete ESPERA.slack; clearInterval(vigia); vigia=null; CHK=null; selecionar('lista:agora');
+    D.slack_fase='';
+    ok(avisoConexao().includes('não está conectado'),'fechado de verdade: o aviso de sempre');
+    // o Claude: instalar com um clique ou à mão
+    D.sistema='windows'; UI.comoClaude=false; selecionar('ajustes'); CHK={slack:false,claude:false}; abrirSecaoAjustes('conexoes');
+    ok($('#main [data-act="instalar-claude"]') && $('#main [data-url="https://slack.com/downloads/windows"]') && !$('.comando'),'oferece baixar o Slack e instalar o Claude');
+    clicar('#main [data-act="como-claude"]');
+    ok($('.comando code')?.textContent==='irm https://claude.ai/install.ps1 | iex' && $('#main .como-claude').textContent.includes('PowerShell'),'o passo a passo do Windows');
+    clicar('#main [data-act="copiar-comando"]');
+    ok(idas.at(-1).action==='copiar' && idas.at(-1).texto==='irm https://claude.ai/install.ps1 | iex','copia o comando');
+    D.sistema='linux'; ok(comoInstalarHTML().includes('install.sh | bash') && !comoInstalarHTML().includes('PowerShell'),'e o do Linux');
+    clicar('#main [data-act="instalar-claude"]');
+    ok(idas.at(-1).action==='instalar_claude' && !$('#main [data-act="instalar-claude"]') && conexoesHTML().includes('Instalando na janela'),'instalando: mostra o que esperar');
+    window.__resultado({acao:'instalar_claude',ok:false});
+    ok($('#main [data-act="instalar-claude"]') && $('#toast').textContent.includes('passo a passo'),'sem terminal: volta e mostra os passos');
+    CHK={slack:true,claude:true,claude_logado:false};
+    ok(conexoesHTML().includes('Falta entrar na sua conta do Claude') && conexoesHTML().includes('entrar-claude'),'instalado: pede o login');
+    aguardar('login',1); ok(conexoesHTML().includes('Esperando você entrar'),'e espera por ele');
+    delete ESPERA.login; clearInterval(vigia); vigia=null;
+    // rotinas: exemplos
+    D.slack_ok=true; selecionar('lista:rotinas');
+    ok($$('.exemplo-rotina').length===3,'sem rotina, três exemplos');
+    clicar('[data-x="rotina-exemplo"][data-id="status"]');
+    ok(editorRotina.open && $('#rot-nome').value==='Status do projeto' && $('#rot-hora').value==='16:00' && ER.dias.has(5) && !ER.id,'o exemplo abre o editor preenchido');
+    const contexto=$('#rot-contexto');
+    clicar('#salvar-rotina');
+    ok(!idas.some(m=>m.action==='rotina_salvar') && $('#erro-rotina').textContent.includes('[nome do projeto]') &&
+      contexto.value.slice(contexto.selectionStart,contexto.selectionEnd)==='[nome do projeto]','não salva com o nome do exemplo, e já seleciona o trecho');
+    contexto.value=''; contexto.dispatchEvent(new Event('input',{bubbles:true}));
+    ok($$('[data-rot-exemplo]').length===2,'contexto vazio: oferece os exemplos');
+    clicar('[data-rot-exemplo="resumo"]');
+    ok(contexto.value.startsWith('Resumo da minha semana') && !$('[data-rot-exemplo]'),'e o clique preenche');
+    contexto.value='Tudo certo [interno]'; clicar('#salvar-rotina');
+    ok(idas.at(-1).action==='rotina_salvar','colchetes que são da pessoa não travam');
+    ER.salvando=false; editorRotina.close();
+    filaAgora=fila; send=envio; CHK=chk; UI.comoClaude=false; Object.assign(D,antes); selecionar(sel);
+  }
   // Ctrl+Z, o lugar das concluídas e o aviso de que o Claude está trabalhando
   {
     const antes={seguidas:D.seguidas,feitos:D.feitos,adiados:D.adiados,dia:D.dia,config:D.config,equipe:D.equipe,equipe_dados:D.equipe_dados,ocupado:D.ocupado,sel:UI.sel,busca:UI.buscaFila}, envio=send, idas=[];
@@ -1922,7 +1983,7 @@
     D.config={...D.config,mostrar_no_slack:false}; render(D);
     ok(placares.at(-1).dados===null,'desligado nos Ajustes, some do Slack');
     D.config={...D.config,mostrar_no_slack:true};
-    window.__contar(JSON.stringify({...D,seguidas:{},pendencias:{},rotinas:{},pessoais:{},cobrar:{}}));
+    window.__contar(JSON.stringify({...D,ultimo_ciclo:agora(),seguidas:{},pendencias:{},rotinas:{},pessoais:{},cobrar:{}}));
     ok(placares.at(-1).dados.partes.length===0 && placares.at(-1).dados.vazio==='Nada para hoje','na bandeja a conta continua, sem desenhar a janela');
     delete CH.C1;
     [D.seguidas,D.rascunhos,D.recentes,D.rotinas,D.favoritos,D.slack_ok,D.ocupado,,D.adiados,D.agendadas]=antes; selecionar(antes[7]); send=envioAntes;

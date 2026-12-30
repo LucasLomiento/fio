@@ -254,6 +254,23 @@ Os textos comparados no código (erros do `cdp.py`, `TEMPO_ESGOTADO`, `SEM_CLAUD
   com a lista do topo aberta, vale o último ✓ dela.
 - **Claude trabalhando.** `trabalhando(titulo, detalhe)` é o cartão para o que vai mudar a tela.
 
+## 3k. O primeiro dia (30/12/2026)
+
+- **Conferindo.** `D.slack_fase` diz por que o Slack não está pronto: `conferindo` (a ponte ainda não tentou nesta abertura), `login`
+  (aberto, sem conta) ou vazio. `conferindo()`, em `telas.js`, devolve `'slack'`, `'busca'` (conectado, com `D.ultimo_ciclo` em 0: a
+  primeira busca não terminou) ou vazio. Lista vazia, *Meu dia* e a barra do Slack perguntam a ela antes de dizer "Tudo em dia".
+- **O que termina fora do Fio.** `aguardar(quem, minutos)` pede `checar` a cada 4 s até o Slack abrir, o Claude Code aparecer ou o
+  login ser feito.
+- **Login no outro Slack (Windows).** O login volta do navegador por `slack://`, que o Windows entrega ao Slack de perfil normal.
+  `CHK.slack_login_fora` é `espera` (a conta apareceu lá há menos de 35 s: o Slack demora até 30 s para gravar a sessão) ou `pronto`.
+  `{action:'trazer_login'}` fecha os dois, tira o perfil do Fio, que não tem conta, e abre de novo, copiando o normal. Um perfil do
+  Fio com conta nunca é trocado.
+- **Instalar o Claude Code.** `{action:'instalar_claude'}` → `sistema.instalar_claude()`: um terminal à vista com o instalador oficial
+  e depois `claude auth login`. Sem terminal, `__resultado({acao, ok:false})` abre o passo a passo. No Windows, o comando não leva
+  aspas duplas, que o PowerShell perde dentro do `-Command`.
+- **Rotinas de exemplo.** `EXEMPLOS_ROTINA`, em `rotinas.js`. O contexto com um `[trecho]` do exemplo não é salvo; colchetes escritos
+  pela pessoa não travam nada.
+
 ## 3g. Botão direito (22/12/2026)
 
 `ui/js/direito.js` escuta `contextmenu` na página e usa o mesmo `#menu` dos outros menus, no lugar do mouse. Campos de texto,

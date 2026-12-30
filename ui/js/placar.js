@@ -30,7 +30,8 @@ function montarPlacar(fila){
     ...(l.length===2?{um:nome(1,c,txt)}:{})})),
     listas:grupos.map(([tipo,titulo,l])=>({tipo,titulo,n:l.length,itens:l.slice(0,15),mais:l.length>15?T`e mais ${l.length-15} no Fio`:'',
       ...(tipo==='rotinas'?{ir:'lista:rotinas'}:{})})),
-    titulo:T`O que espera você`,vazio:T`Nada para hoje`,pronto:T`Tudo certo por aqui.`,nada:T`Nenhuma mensagem espera sua resposta e nada vence hoje.`,abrir:T`Abrir no Fio`,desfazer:T`Desfazer`,dica:T`Fio: ver o que espera você`};
+    titulo:T`O que espera você`,...(conferindo()?{vazio:T`Conferindo…`,pronto:T`Procurando suas pendências no Slack…`,nada:T`Na primeira vez, pode levar alguns minutos. A lista aparece aqui sozinha.`}
+      :{vazio:T`Nada para hoje`,pronto:T`Tudo certo por aqui.`,nada:T`Nenhuma mensagem espera sua resposta e nada vence hoje.`}),abrir:T`Abrir no Fio`,desfazer:T`Desfazer`,dica:T`Fio: ver o que espera você`};
 }
 function enviarPlacar(fila=filaAgora()){
   const dados=cfg().mostrar_no_slack===false?null:montarPlacar(fila), txt=JSON.stringify(dados);

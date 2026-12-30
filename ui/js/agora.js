@@ -128,7 +128,7 @@ function totaisFila(fila){
 function resumoFila(fila){
   const {atrasadas,hoje,minhas}=totaisFila(fila);
   return [hoje?T`${hoje} para hoje`:'',atrasadas?atrasadas+(atrasadas===1?T` atrasada`:T` atrasadas`):''].filter(Boolean).join(' · ')
-    || (minhas.length?T`Sem prazos para hoje`:adiadosTodos().length?T`Sem pendências ativas`:T`Tudo em dia`);
+    || (minhas.length?T`Sem prazos para hoje`:adiadosTodos().length?T`Sem pendências ativas`:conferindo()?T`Conferindo…`:T`Tudo em dia`);
 }
 function combinarBusca(busca, texto){
   const fonte=semAcento(texto);
@@ -502,6 +502,7 @@ new ResizeObserver(()=>{
 }).observe($('#main'));
 function filaVazia(filtro){
   const busca=!!UI.buscaFila, adiados=adiadosTodos().length;
+  if(!busca && conferindo()) return conferindo()==='busca'||DENTRO?conferindoHTML():'';   // sem o Slack, o aviso já está no topo
   const vazio={precisa:T`Nenhum pedido de resposta`,tarefas:T`Nenhuma tarefa em aberto`,
     prometeu:T`Nenhum compromisso em aberto`,outros:T`Nenhum retorno pendente`,agora:D.slack_ok?T`Tudo em dia`:T`Nenhuma pendência salva`};
   const titulo=busca?T`Nenhum resultado neste filtro`:vazio[filtro];
@@ -545,6 +546,6 @@ function renderAgora(M){
     h+=`<section class="grupo-fila"><h3 class="rotulo-fio ${corGrupo(nome)}">${destaque}${esc(nome)} <span>${g.n??g.itens.length}</span></h3>${cartaoFila(g)}</section>`;
   }
   const concluidas=concluidasFila(filtro);
-  if(!filaVisivel.length && !concluidas) h+=filaVazia(filtro);
+  if(!filaVisivel.length && !(concluidas && UI.buscaFila)) h+=filaVazia(filtro);
   atualizarCentro(M,h+concluidas+'</div>','busca-fila');
 }
