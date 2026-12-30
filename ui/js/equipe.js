@@ -506,8 +506,10 @@ function linhaResolver(linha, oks, texto, rotulo, aviso, dica){
 function esperaLinha(x, pn, pess){
   const desde=Number(x.desde||agora()), quente=agora()-desde>4*3600;
   const oque=x.tarefa ? esc(x.tarefa.charAt(0).toLowerCase()+x.tarefa.slice(1)) : '';
-  const q=x.quem?nomeCurtoDe(x.quem):'', a=IDIOMA==='pt'&&ehA(q)?'à '+q:'a '+q;
-  return linhaResolver(tlLinha(desde, null, (q?T`${esc(nomeCurtoDe(pn,true))} pediu ${esc(a)}`:T`${esc(nomeCurtoDe(pn,true))} pediu`)+(oque?': '+oque:''), oque?'':x.texto, x.alvo,
+  const q=x.quem?nomeCurtoDe(x.quem):'', quemPediu=esc(nomeCurtoDe(pn,true));
+  // cada idioma monta a frase do seu jeito: "pediu à Bia", "asked Bia"; e com você, "asked you", "te pidió"
+  const pediu=!q?T`${quemPediu} pediu`:ehEu(x.quem)?T`${quemPediu} pediu a você`:T`${quemPediu} pediu ${esc(IDIOMA==='en'?q:(IDIOMA==='pt'&&ehA(q)?'à ':'a ')+q)}`;
+  return linhaResolver(tlLinha(desde, null, pediu+(oque?': '+oque:''), oque?'':x.texto, x.alvo,
     ` <span class="${quente?'warn':'muted'} sem-quebra">${T`· sem resposta ${esc(espera(desde))}`}</span>`, pess), x.oks,
     T`${pn} esperava: ${curto(x.tarefa||x.texto,80)}`, T`Já recebeu`, T`Marcado como recebido`, T`${esc(pn)} já teve essa resposta`);
 }

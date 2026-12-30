@@ -1237,6 +1237,11 @@
   ESC.emojis=emojisAntes;
   ok(['fotos.zip','livro.epub','config.yml','pacote.tar.gz'].every(abrivel) && !['setup.exe','desenho.svg','pagina.html','x.sh'].some(abrivel),
     'download oferece Abrir para compactados e visualizadores, não para programas nem páginas');
+  const euAntes=D.me; D.me={userId:'U0',nomeCompleto:'Lucas'};
+  for(const [quem,frase] of [['Lucas','Rui pediu a você: enviar'],['Bia Lima','Rui pediu à Bia: enviar'],['Caio Reis','Rui pediu a Caio: enviar']]){
+    const d=document.createElement('div'); d.innerHTML=esperaLinha({quem,tarefa:'Enviar',desde:agora()-600,oks:['z']},'Rui Campos',{nome:'Rui Campos'});
+    ok(d.textContent.replace(/\s+/g,' ').includes(frase),'na página da pessoa, '+frase+' · '+quem+' · '+d.textContent.trim()); }
+  D.me=euAntes;
   ok(fmtSlack('&gt; *Nota:* _amanhã_')==='<span class="cit"><b>Nota:</b> <i>amanhã</i></span>','negrito e itálico dentro da citação');
   {
     // listas e parágrafos como o Slack mostra

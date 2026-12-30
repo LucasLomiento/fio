@@ -1,2 +1,2 @@
 """Fio — assistente pessoal que acompanha o Slack com o Claude."""
-__version__ = "0.6.2"
+__version__ = "0.6.3"

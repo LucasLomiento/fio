@@ -425,8 +425,8 @@ rever a introdução, abra os Ajustes na janela do Fio.
 **Linux**: do pacote (`fio-<versão>-linux.tar.gz`, na página de versões do GitHub):
 
 ```bash
-tar -xzf fio-0.6.2-linux.tar.gz
-cd fio-0.6.2-linux
+tar -xzf fio-0.6.3-linux.tar.gz
+cd fio-0.6.3-linux
 ./instalar.sh
 ```
 
