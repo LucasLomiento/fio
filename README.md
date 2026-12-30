@@ -123,6 +123,9 @@ sozinho.** Abra a rotina, diga o que entra desta vez, clique em *Escrever com o 
 clique. O que faltar para completar a mensagem fica marcado entre `[[` e `]]`, e o envio espera você preencher. Se a
 rotina leva arquivos, o Fio lembra de anexar antes de enviar. *Já mandei* e *Pular desta vez* tiram a rotina do dia.
 
+Sem nenhuma rotina, a lista mostra três exemplos prontos: o status do projeto para o cliente, o resumo da semana e o
+aviso da reunião. *Usar* abre o exemplo no editor; troque o que está entre `[` e `]` pelos nomes certos antes de salvar.
+
 Para criar a partir de uma mensagem que você já mandou, use **Criar rotina com esta mensagem** no menu dela.
 
 **Relatório de um projeto.** Em *Projetos neste computador*, escolha as pastas em que você trabalha com o Claude Code: pelo
@@ -407,11 +410,23 @@ normal, ao lado do Slack do Fio.
 Para desinstalar, use **Configurações → Aplicativos** do Windows. Ficam `%LOCALAPPDATA%\Fio` (os seus dados) e
 `%APPDATA%\Slack-fio` (uma cópia do Slack com o seu login): apague as duas pastas se não for mais usar o Fio.
 
+**No primeiro dia**, a introdução confere o Slack e o Claude e oferece um botão para o que faltar:
+
+- **Slack**: *Baixar o Slack* ou *Abrir pelo Fio*. O Slack do Fio usa um perfil separado; se ele abrir sem a sua conta,
+  entre nela uma vez só. No Windows, o login feito pelo navegador pode cair no outro Slack, o de perfil normal; o Fio
+  percebe e mostra *Usar essa conta*, que fecha e abre o Slack já com ela.
+- **Claude**: *Instalar o Claude Code* abre um terminal com o instalador oficial e, no fim, o login no navegador. Quem
+  prefere fazer à mão encontra o comando em *Instalar por conta própria*. É preciso ter uma assinatura do Claude (Pro,
+  Max ou da empresa). O resto do Fio funciona sem ele.
+
+Até terminar a primeira busca, as listas mostram *Procurando suas pendências no Slack…* no lugar de *Tudo em dia*. Para
+rever a introdução, abra os Ajustes na janela do Fio.
+
 **Linux**: do pacote (`fio-<versão>-linux.tar.gz`, na página de versões do GitHub):
 
 ```bash
-tar -xzf fio-0.6.1-linux.tar.gz
-cd fio-0.6.1-linux
+tar -xzf fio-0.6.2-linux.tar.gz
+cd fio-0.6.2-linux
 ./instalar.sh
 ```
 

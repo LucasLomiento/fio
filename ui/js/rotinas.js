@@ -37,6 +37,24 @@ function rotinasDoDia(){
   return !rs.length?'':`<section class="rotinas-dia"><div class="rotulo-fio">${T`Rotinas de hoje`} <span>${rs.length}</span></div>
     <div class="cartao">${rs.map(r=>linhaRotina(r)).join('')}</div></section>`;
 }
+// Para não começar do zero. O que está entre colchetes é da pessoa: a rotina não é salva com ele no contexto.
+const EXEMPLOS_ROTINA=[
+  {id:'status',nome:T`Status do projeto`,quando:T`Para o cliente, toda sexta`,dias:[5],hora:'16:00',tipo:'claude',
+    contexto:T`Status do projeto [nome do projeto] para [nome do cliente]. Comece com uma frase sobre como o projeto está. Depois, duas listas curtas: o que foi feito nesta semana e os próximos passos. Escreva simples, sem termos técnicos. Se algo depende do cliente, diga o quê. Não prometa datas que eu não informar.`},
+  {id:'resumo',nome:T`Resumo da minha semana`,quando:T`Para quem lidera você, toda sexta`,dias:[5],hora:'17:00',tipo:'claude',
+    contexto:T`Resumo da minha semana para [nome de quem me lidera]. Até cinco tópicos curtos: o que entreguei, o que está em andamento e o que travou, com o motivo. Se eu precisar de uma decisão, deixe para o fim, bem claro.`},
+  {id:'aviso',nome:T`Aviso da reunião`,quando:T`Para o canal da equipe, toda segunda`,dias:[1],hora:'09:00',tipo:'texto',
+    texto:T`Bom dia! Nossa reunião é hoje às [[hora]]. Se tiver algo para a pauta, responda aqui.`},
+];
+function rotinaDeExemplo(id){
+  const e=EXEMPLOS_ROTINA.find(e=>e.id===id); if(!e) return;
+  abrirEditorRotina({nome:e.nome,repete:{cada:'semana',dias:e.dias},hora:e.hora,tipo:e.tipo,contexto:e.contexto,texto:e.texto});
+}
+function exemplosHTML(){
+  return `<section class="exemplos-rotina"><h3 class="rotulo-fio">${T`Comece por um exemplo`}</h3><div class="cartao">${EXEMPLOS_ROTINA.map(e=>`<div class="exemplo-rotina">
+    <span class="tx"><b>${esc(e.nome)}</b><small>${esc(e.quando)}</small><span class="trecho">${esc((e.contexto||e.texto).replace(/\[\[|\]\]/g,x=>x[0]))}</span></span>
+    <button class="btn sm" data-x="rotina-exemplo" data-id="${e.id}">${T`Usar`}</button></div>`).join('')}</div></section>`;
+}
 function renderRotinas(M){
   const todas=rotinas().sort((a,b)=>String(a.proxima).localeCompare(String(b.proxima))||a.nome.localeCompare(b.nome));
   const secao=(nome,lista)=>!lista.length?'':`<section><h3 class="rotulo-fio">${nome} <span>${lista.length}</span></h3><div class="cartao">${lista.map(r=>linhaRotina(r)).join('')}</div></section>`;
@@ -47,7 +65,7 @@ function renderRotinas(M){
     ${secao(T`Próximas`,todas.filter(r=>!r.vez&&!r.pausada))}
     ${secao(T`Pausadas`,todas.filter(r=>r.pausada))}
     ${todas.length?'':`<div class="sem-itens"><strong>${T`Nenhuma rotina ainda`}</strong>
-      <span>${T`Crie uma para o que você sempre manda: o resumo da semana, a planilha do mês, o aviso de segunda.`}</span>${nova}</div>`}</div>`;});
+      <span>${T`Crie uma para o que você sempre manda: o resumo da semana, a planilha do mês, o aviso de segunda.`}</span>${nova}</div>${exemplosHTML()}`}</div>`;});
 }
 
 // ======================================================================
@@ -249,6 +267,7 @@ function marcarVez(como,data){
 function acaoRotina(a,t){
   const r=D.rotinas?.[UI.sel?.startsWith('rotina:')?UI.sel.slice(7):''];
   if(a==='rotina-nova') return abrirEditorRotina();
+  if(a==='rotina-exemplo') return rotinaDeExemplo(t.dataset.id);
   if(!r) return;
   if(a==='rotina-editar') abrirEditorRotina(r);
   else if(a==='rotina-pausar') send({action:'rotina_pausar',id:r.id,sim:!r.pausada});
@@ -349,7 +368,18 @@ function pintarEditorRotina(){
   escolhas('#rot-fundo',{pouco:T`Só o principal`,fundo:T`A fundo`},ER.fundo?'fundo':'pouco');
   $('#rot-fundo-dica').textContent=ER.fundo?T`Lê as respostas inteiras e o que apresenta o projeto. Demora mais e gasta mais do seu plano.`
     :T`Bom para relatórios curtos: o que você pediu e como terminou.`;
-  pintarDestino(); pintarModelos(); pintarProjetos();
+  pintarExemplos(); pintarDestino(); pintarModelos(); pintarProjetos();
+}
+function pintarExemplos(){
+  $('#rot-exemplos').innerHTML=$('#rot-contexto').value.trim()?'':`<span class="muted">${T`Não sabe por onde começar? Use um exemplo:`}</span>
+    ${EXEMPLOS_ROTINA.filter(e=>e.contexto).map(e=>`<button type="button" class="btn sm" data-rot-exemplo="${e.id}">${esc(e.nome)}</button>`).join('')}`;
+}
+// o primeiro trecho entre colchetes de um exemplo, já selecionado para a pessoa trocar
+function trechoPorTrocar(){
+  const ta=$('#rot-contexto'), m=EXEMPLOS_ROTINA.flatMap(e=>(e.contexto||'').match(/\[[^\]]+\]/g)||[]).find(x=>ta.value.includes(x));
+  if(!m) return '';
+  ta.focus(); ta.setSelectionRange(ta.value.indexOf(m),ta.value.indexOf(m)+m.length);
+  return m;
 }
 // {"Ana Prado":"U0ANA"}: as pessoas marcadas num texto do Slack
 function mencoesDe(t){ return Object.fromEntries([...String(t||'').matchAll(/<@([UW][A-Z0-9]+)\|([^>]+)>/g)].map(m=>[m[2],m[1]])); }
@@ -468,6 +498,8 @@ function escolherModelo(ts,sim){
 }
 function salvarRotina(){
   if(!ER||ER.salvando) return;
+  const falta=ER.tipo==='claude' && trechoPorTrocar();
+  if(falta){ $('#erro-rotina').textContent=T`No contexto, troque ${falta} pelo nome certo.`; return; }
   ER.salvando=true; $('#erro-rotina').textContent=''; $('#salvar-rotina').disabled=true;
   ER.dados={nome:$('#rot-nome').value,destino:ER.destino,hora:$('#rot-hora').value,tipo:ER.tipo,
     repete:{cada:ER.cada,dias:[...ER.dias],dia:Number($('#rot-dia').value)},
@@ -513,6 +545,7 @@ editorRotina.addEventListener('click',e=>{
     ER.escolhendo=true; if(!ER.pastas) send({action:'rotina_pastas'});
     pintarProjetos(); $('#rot-pasta').focus({preventScroll:true}); $('#rot-pastas').scrollIntoView({block:'nearest'});
   }
+  else if(ds.rotExemplo){ $('#rot-contexto').value=EXEMPLOS_ROTINA.find(e=>e.id===ds.rotExemplo).contexto; pintarExemplos(); trechoPorTrocar(); }
   else if(ds.rottira){ ER.projetos.splice(+ds.rottira,1); pintarProjetos(); }
   else if(ds.rotpasta) escolherPasta(+ds.rotpasta);
   else if(t.id==='salvar-rotina') salvarRotina();
@@ -523,7 +556,7 @@ editorRotina.addEventListener('click',e=>{
     $('#erro-rotina').textContent=T`A rotina e o histórico dela serão apagados do Fio.`;
   }
 });
-editorRotina.addEventListener('input',e=>{ if(e.target.id==='rot-busca') pintarDestino(); else if(e.target.id==='rot-pasta') pintarProjetos(); });
+editorRotina.addEventListener('input',e=>{ if(e.target.id==='rot-busca') pintarDestino(); else if(e.target.id==='rot-pasta') pintarProjetos(); else if(e.target.id==='rot-contexto') pintarExemplos(); });
 editorRotina.addEventListener('change',e=>{
   const t=e.target;
   if(t.dataset.modelo) escolherModelo(t.dataset.modelo,t.checked);

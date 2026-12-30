@@ -89,6 +89,8 @@ function sugestaoDia(d){
     motivo:voltaQuando(d.adiados[0].retorno)+' · '+(d.adiados[0].tituloFila||d.adiados[0].texto)};
   if(!i && d.esperas.length) return {rotulo:T`Aguardando retorno`,titulo:T`Nenhuma ação sua por enquanto`,
     motivo:d.esperas.length===1?T`Você está esperando uma resposta.`:T`Você está esperando ${d.esperas.length} respostas.`};
+  if(!i && conferindo()) return {rotulo:T`Pendências`,titulo:conferindo()==='busca'?T`Procurando suas pendências no Slack…`:T`Conferindo o Slack…`,
+    motivo:T`Na primeira vez, pode levar alguns minutos. A lista aparece aqui sozinha.`};
   if(!i) return D.slack_ok?{rotulo:T`Pendências`,titulo:T`Tudo em dia`}:
     {rotulo:T`Neste computador`,titulo:T`Nenhuma pendência salva`,motivo:T`Você pode criar tarefas mesmo sem conectar o Slack.`};
   const motivo=[i.prioridade?T`Foco de hoje`:'',contextoPedido(i)||i.onde,i.rotulo,i.bloqueante?T`bloqueia outra entrega`:''].filter(Boolean).join(' · ');

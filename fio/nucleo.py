@@ -528,8 +528,12 @@ class Nucleo:
                 time.sleep(4)   # o Slack do Fio subindo: a tela troca o "aberto sem a conexão" pelo "Conectando"
                 self._na_ui(self._resultado, {"acao": "checar", **self._checar()})
             _bg(reabrir)
-        elif a == "entrar_claude":
-            self._entrar_claude()
+        elif a == "trazer_login":
+            _bg(self._trazer_login)
+        elif a in ("entrar_claude", "instalar_claude"):
+            # sem um terminal para abrir, a tela mostra o passo a passo
+            ok = self._entrar_claude() if a == "entrar_claude" else sistema.instalar_claude()
+            self._resultado({"acao": a, "ok": ok is not False})
         elif a == "lembrar":
             _bg(lambda: self._na_ui(self._resultado, self._lembrar(msg.get("texto", ""), msg.get("prazo"))))
         elif a in ("atualizacao_procurar", "atualizacao_pasta", "atualizacao_pasta_padrao",
@@ -693,6 +697,8 @@ class Nucleo:
         out["slack_logado"] = bool(self.store.data.get("slack_ok"))
         # a ponte leu a página e não achou a sessão: só então a tela pede para entrar na conta
         out["slack_sem_login"] = bool(ponte and getattr(ponte, "sem_login", False))
+        # no Windows, o login pelo navegador pode ter entrado no outro Slack, o de perfil normal
+        out["slack_login_fora"] = sistema.login_no_slack_normal() if out["slack_sem_login"] else ""
         if out["slack_porta"] and not out["slack_logado"] and ponte:
             ponte.acordar()   # a porta abriu: conecta já, sem esperar o próximo ciclo
         out["nome"], out["time"] = me.get("nomeCompleto"), me.get("teamName")
@@ -728,9 +734,18 @@ class Nucleo:
             pass
         self._abrir_slack()
 
+    def _trazer_login(self):
+        """Clique em "Usar essa conta": o Slack do Fio passa a usar a conta que entrou no Slack normal (Windows)."""
+        ok = sistema.trazer_login_windows()
+        if ok and self.bridge:
+            self.bridge.sem_login = self.bridge.conferiu = False   # a página sem conta fechou: conferindo de novo
+        self._abrir_slack_()
+        time.sleep(4)
+        self._na_ui(self._resultado, {"acao": "checar", **self._checar()})
+
     def _entrar_claude(self):
         """Abre um terminal com o Claude Code, para fazer o login."""
-        sistema.abrir_terminal_claude()
+        return sistema.abrir_terminal_claude()
 
     # ---- ações --------------------------------------------------------------
     def _abrir(self, url):
@@ -917,6 +932,9 @@ class Nucleo:
         data = self.store.snapshot()
         data["teamName"] = (self.store.data.get("me") or {}).get("teamName")
         data["ocupado"] = dict(self.bridge.ocupado) if self.bridge else {}
+        # sem o Slack: ainda conferindo (o Fio acabou de abrir) ou a conta por entrar. Nada disso é "desconectado"
+        data["slack_fase"] = ("" if data.get("slack_ok") or not self.bridge else "conferindo" if not self.bridge.conferiu
+                              else "login" if self.bridge.sem_login else "")
         data["estilo"] = self.store.get_estilo()
         data["agora"] = __import__("time").time()
         data["versao"] = atualizacao.__version__

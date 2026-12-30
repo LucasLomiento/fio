@@ -170,9 +170,15 @@ window.__resultado = function(json){
     if($('#bv').classList.contains('on') && BV.passo===1) pintarBV(false);
     return;
   }
+  if(r.acao==='instalar_claude' || r.acao==='entrar_claude'){
+    if(r.ok) return;
+    delete ESPERA.instalar; delete ESPERA.login; UI.comoClaude=true; pintarConexoes();
+    toast(r.acao==='instalar_claude'?T`Não consegui abrir o terminal. Siga o passo a passo.`:T`Não consegui abrir o terminal. Abra um e rode: claude auth login`);
+    return;
+  }
   if(r.acao==='abrir_slack'){
     // o Slack já estava aberto do jeito normal: o clique só trouxe esse Slack para a frente
-    if(r.aberto_sem_porta) toast(T`O Slack já estava aberto sem a conexão do Fio`,
+    if(r.aberto_sem_porta) delete ESPERA.slack, toast(T`O Slack já estava aberto sem a conexão do Fio`,
       [{t:T`Fechar e reabrir`, fn:()=>{ send({action:'reabrir_slack'}); toast(T`Fechando o Slack e abrindo pelo Fio…`); }}]);
     return;
   }
@@ -275,9 +281,13 @@ document.addEventListener('click', e=>{
     else if(a==='concluidas'){ UI.verConcluidas=t.getAttribute('aria-expanded')!=='true'; renderMain(); }
     else if(a==='pal') abrirPal();
     else if(a==='pal-pessoas') abrirPal('pessoas');
-    else if(a==='slack'){ send({action:'abrir_slack'}); toast(T`Abrindo o Slack…`); setTimeout(()=>send({action:'checar'}),4000); }
+    else if(a==='slack'){ send({action:'abrir_slack'}); if(D.slack_fase==='login') aguardar('slack',15); else { toast(T`Abrindo o Slack…`); aguardar('slack',1); render(D); } }
     else if(a==='reabrir-slack'){ send({action:'reabrir_slack'}); toast(T`Fechando o Slack e abrindo pelo Fio…`); }
-    else if(a==='entrar-claude'){ send({action:'entrar_claude'}); toast(T`Abri um terminal: entre na sua conta do Claude e volte aqui`); }
+    else if(a==='trazer-login'){ send({action:'trazer_login'}); CHK={...CHK,slack_login_fora:'',slack_sem_login:false}; aguardar('slack',2); toast(T`Fechando o Slack e abrindo pelo Fio…`); render(D); pintarConexoes(); }
+    else if(a==='entrar-claude'){ send({action:'entrar_claude'}); aguardar('login',10); toast(T`Abri um terminal: entre na sua conta do Claude e volte aqui`); pintarConexoes(); }
+    else if(a==='instalar-claude'){ send({action:'instalar_claude'}); aguardar('instalar',15); aguardar('login',25); pintarConexoes(); }
+    else if(a==='como-claude'){ UI.comoClaude=!UI.comoClaude; pintarConexoes(); }
+    else if(a==='copiar-comando'){ send({action:'copiar',texto:ds.comando}); toast(T`Comando copiado`); }
     else if(a==='checar'){ CHK=null; renderAjustes($('#main')); send({action:'checar'}); }
     else if(a.startsWith('atu-')) acaoAtualizacao(a);
     else if(a==='boas-vindas') abrirBoasVindas();

@@ -3849,7 +3849,89 @@ def entrar_no_claude_no_windows_mantem_o_caminho_com_espaco_e_arroba():
         resto = linha.split(" /k ", 1)[1]
         ultima = resto.rindex('"')
         resto = resto[resto.index('"') + 1:ultima] + resto[ultima + 1:]
-        igual([a or b for a, b in _re.findall(r'"([^"]*)"|(\S+)', resto)], cmd, "cada caminho chega inteiro")
+        igual([a or b for a, b in _re.findall(r'"([^"]*)"|(\S+)', resto)], cmd + ["auth", "login"], "cada caminho chega inteiro")
+
+
+@teste
+def instalar_o_claude_abre_um_terminal_a_vista_e_segue_para_o_login():
+    from unittest.mock import patch
+    from fio import sistema as S
+    with patch.object(S, "WINDOWS", True), patch.object(S, "INSTALAR_CLAUDE", "irm https://claude.ai/install.ps1 | iex"), \
+            patch("subprocess.Popen") as abrir:
+        certo(S.instalar_claude() is True, "abriu")
+    args = abrir.call_args.args[0]
+    igual((args[0], abrir.call_args.kwargs["creationflags"]), ("powershell.exe", 0x10), "console novo, à vista")
+    certo("-NoExit" in args and '"' not in args[-1], "sem aspas duplas: o PowerShell as perde dentro do -Command")
+    certo("-Command 'irm https://claude.ai/install.ps1 | iex'" in args[-1], "o instalador num processo à parte")
+    certo(args[-1].index("install.ps1") < args[-1].index(r"'.local\bin\claude.exe'") < args[-1].index("auth login"), args[-1])
+    achados = {"xterm": "/usr/bin/xterm"}
+    with patch.object(S, "WINDOWS", False), patch("shutil.which", side_effect=achados.get), patch("subprocess.Popen") as abrir:
+        certo(S.instalar_claude() is True, "abriu")
+        igual(abrir.call_args.args[0][:3], ["xterm", "-e", "bash"])
+        certo("https://claude.ai/install.sh" in abrir.call_args.args[0][-1] and "auth login" in abrir.call_args.args[0][-1], "instala e entra")
+    with patch.object(S, "WINDOWS", False), patch("shutil.which", return_value=None), patch("subprocess.Popen") as abrir:
+        igual((S.instalar_claude(), S._no_terminal(["claude"]), abrir.called), (False, False, False), "sem terminal: a tela mostra o passo a passo")
+
+
+@teste
+def login_que_caiu_no_slack_normal_do_windows_vem_para_o_do_fio():
+    from tempfile import TemporaryDirectory
+    from unittest.mock import patch
+    from fio import sistema as S
+
+    def conta(perfil, contas):
+        os.makedirs(os.path.join(perfil, "storage"), exist_ok=True)
+        with open(os.path.join(perfil, "storage", "root-state.json"), "w", encoding="utf-8") as f:
+            json.dump({"workspaces": contas}, f)
+
+    with TemporaryDirectory() as d, patch.object(S, "WINDOWS", True):
+        normal, fio = os.path.join(d, "Slack"), os.path.join(d, "Slack-fio")
+        with patch.object(S, "perfil_slack_windows", return_value=(normal, fio)), patch.object(S, "_conta_vista", {}), \
+                patch.object(S, "processos_slack", return_value=[(7, "slack.exe"), (8, f"slack.exe --user-data-dir={fio}"),
+                                                                 (9, f"slack.exe --type=renderer --user-data-dir={fio}")]), \
+                patch.object(S, "slack_aberto", return_value=False), patch.object(S.subprocess, "run") as rodar:
+            os.makedirs(normal), os.makedirs(fio)
+            igual(S.login_no_slack_normal(), "", "ninguém entrou ainda")
+            conta(normal, {})
+            igual(S.login_no_slack_normal(), "", "aberto, sem conta")
+            conta(normal, {"T1": {}})
+            igual(S.login_no_slack_normal(), "espera", "acabou de entrar: a sessão ainda não está no disco")
+            certo(S.trazer_login_windows() is False and not rodar.called and os.path.isdir(fio), "antes da hora, não fecha nada")
+            S._conta_vista[normal] -= 40
+            igual(S.login_no_slack_normal(), "pronto")
+            certo(S.trazer_login_windows() is True, "trouxe")
+            igual([c.args[0][2] for c in rodar.call_args_list], ["7", "8"], "fecha os dois Slacks")
+            igual(sorted(os.listdir(d)), ["Slack"], "o perfil sem conta sai: abrir de novo copia o normal")
+            conta(fio, {"T1": {}})
+            S._conta_vista[normal] = 0
+            igual(S.login_no_slack_normal(), "", "o do Fio já tem conta: nada a trazer")
+            certo(S.trazer_login_windows() is False and os.path.isdir(fio), "e o perfil com conta nunca é trocado")
+    with patch.object(S, "WINDOWS", False), patch.object(S, "_tem_conta", side_effect=AssertionError):
+        igual(S.login_no_slack_normal(), "", "no Linux o link volta para o Slack do Fio")
+
+
+@teste
+def antes_de_falar_com_o_slack_a_tela_sabe_que_ainda_esta_conferindo():
+    from fio import nucleo, store
+    with _estado_local():
+        s = store.Store()
+        n = nucleo.Nucleo.__new__(nucleo.Nucleo)
+        n.store, n.bandeja, n._tema = s, None, {}
+        b = n.bridge = _ponte_sem_slack()
+        b.store, b.on_change, b.ocupado = s, (lambda: None), {}
+        fase = lambda: n._dados()["slack_fase"]
+        b.conferiu, b.sem_login = False, False
+        igual(fase(), "conferindo", "o Fio acabou de abrir")
+        b.conferiu, b.sem_login = True, True
+        igual(fase(), "login", "o Slack está aberto, sem conta")
+        b.sem_login = False
+        igual(fase(), "", "conferiu, e o Slack está fechado")
+        b.conferiu = False
+        s.data["slack_ok"] = True
+        igual(fase(), "", "conectado")
+        n.bridge = None
+        s.data["slack_ok"] = False
+        igual(fase(), "", "sem ponte")
 
 
 def _ps_entre_aspas(script: str, inicio: int) -> str:

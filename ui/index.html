@@ -176,11 +176,13 @@
       <div class="row datas-rapidas" id="rot-tipo" role="group" aria-labelledby="rot-como"></div></div>
     <div id="rot-parte-claude">
       <div class="bloco"><label for="rot-contexto">Contexto <span>opcional</span></label>
-        <textarea id="rot-contexto" rows="3" maxlength="4000" placeholder="Para que serve, o que sempre entra e o que evitar"></textarea></div>
+        <p class="muted">O que o Claude precisa saber para escrever: do que é o projeto, quem vai ler, o que sempre entra e o que evitar.</p>
+        <textarea id="rot-contexto" rows="5" maxlength="4000" placeholder="Ex. Resumo do projeto para o cliente, em tópicos curtos e sem termos técnicos"></textarea>
+        <div class="row" id="rot-exemplos"></div></div>
       <div class="bloco"><label>Mensagens antigas para seguir o modelo <span>opcional</span></label>
         <div id="rot-modelos"></div></div>
       <div class="bloco"><label for="rot-pasta">Projetos neste computador <span>opcional</span></label>
-        <p class="muted">Para relatórios: o Claude parte do que você fez nestas pastas com o Claude Code desde o último envio.</p>
+        <p class="muted">Escolha a pasta onde ficam os arquivos do projeto. O Claude vê o que você fez nela com o Claude Code, e os commits, desde o último envio. Não usa o Claude Code? Pule esta parte e conte os fatos na hora de escrever.</p>
         <div id="rot-projetos"></div>
         <input id="rot-pasta" type="search" placeholder="Nome do projeto ou caminho da pasta" autocomplete="off" hidden>
         <div id="rot-pastas"></div>

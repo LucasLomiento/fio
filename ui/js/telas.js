@@ -55,8 +55,46 @@ function botaoSlack(cls, texto){
   return slackSemPorta() ? `<button class="btn ${cls}" data-act="reabrir-slack">${T`Fechar e reabrir o Slack`}</button>`
     : `<button class="btn ${cls}" data-act="slack">${texto}</button>`;
 }
+// O que termina fora do Fio (abrir o Slack, instalar o Claude, entrar na conta): confere sozinho até dar certo ou cansar.
+const ESPERA={}; let vigia=null;
+function aguardando(quem){ return Date.now()<(ESPERA[quem]||0); }
+function aguardar(quem,minutos){
+  ESPERA[quem]=Date.now()+minutos*60e3;
+  vigia??=setInterval(()=>{
+    if(D.slack_ok) delete ESPERA.slack;
+    if(CHK?.claude) delete ESPERA.instalar;
+    if(CHK?.claude_logado) delete ESPERA.login;
+    if(Object.keys(ESPERA).some(aguardando)){ if(!document.hidden) send({action:'checar'}); return; }
+    clearInterval(vigia); vigia=null; for(const k in ESPERA) delete ESPERA[k];
+    if(D) render(D);
+  },4000);
+}
+// Antes da primeira resposta do Slack, uma lista vazia não quer dizer "tudo em dia".
+function conferindo(){
+  if(D.slack_ok) return D.ultimo_ciclo===0?'busca':'';
+  return D.slack_fase!=='login' && !slackSemPorta() && (D.slack_fase==='conferindo' || aguardando('slack')) ? 'slack' : '';
+}
+function conferindoHTML(){
+  return conferindo()==='busca'?trabalhando(T`Procurando suas pendências no Slack…`,T`Na primeira vez, pode levar alguns minutos. A lista aparece aqui sozinha.`)
+    :trabalhando(T`Conferindo o Slack…`,T`Suas pendências aparecem aqui assim que ele responder.`);
+}
+// O login do Slack volta do navegador para o Slack normal do Windows, não para o do Fio: oferece trazer a conta.
+function loginSlack(){
+  const fora=CHK?.slack_login_fora||'';
+  if(fora==='espera') return {estado:'',texto:T`Encontrei a sua conta em outra janela do Slack. Só um instante…`,botao:''};
+  if(fora) return {estado:'warn',texto:T`A sua conta entrou em outra janela do Slack. Para usar a mesma conta, o Fio precisa fechar e abrir o Slack.`,
+    botao:`<button class="btn sm primary" data-act="trazer-login">${T`Usar essa conta`}</button>`};
+  return {estado:'warn',texto:LOGIN_SLACK(),botao:`<button class="btn sm primary" data-act="slack">${T`Mostrar o Slack`}</button>`};
+}
+const LOGIN_SLACK=()=>T`Entre na sua conta na janela do Slack. É só na primeira vez, mesmo que você já use o Slack neste computador.`;
 function avisoConexao(){
   if(D.slack_ok) return '';
+  if(conferindo()) return conferindoHTML();
+  if(D.slack_fase==='login'){
+    const l=loginSlack();
+    return `<div class="aviso" style="margin:0 0 6px"><span class="dot warn"></span><div class="tx"><div class="a">${T`Falta entrar no Slack`}</div>
+      <div class="b">${l.texto}</div></div><div class="acts">${l.botao}</div></div>`;
+  }
   const sem=slackSemPorta();
   return `<div class="aviso" style="margin:0 0 6px"><span class="dot err"></span><div class="tx"><div class="a">${sem?T`O Slack está aberto sem a conexão do Fio`:T`O Slack não está conectado ao Fio`}</div>
     <div class="b">${sem?T`Para conectar sua conta, o Fio precisa fechar o Slack e abrir de novo.`:T`O Fio usa o Slack aberto no seu computador. Abra o Slack pelo Fio para ver as conversas e responder a elas.`}</div></div>
@@ -345,20 +383,33 @@ function assinaturaClaude(negrito){
   const pl=CHK?.claude_plano?esc(cap(String(CHK.claude_plano))):'';
   return T`O Fio usa a sua assinatura do Claude${pl?T` (plano ${negrito?'<b>'+pl+'</b>':pl})`:''}`;
 }
+// O mesmo comando da página oficial, para quem prefere instalar à mão ou não pode abrir o terminal pelo Fio.
+function comoInstalarHTML(){
+  const win=D.sistema==='windows', comando=win?'irm https://claude.ai/install.ps1 | iex':'curl -fsSL https://claude.ai/install.sh | bash';
+  return `<div class="como-claude"><button class="btn sm ghost" data-act="como-claude" aria-expanded="${!!UI.comoClaude}">${ICON.chev} ${T`Instalar por conta própria`}</button>
+    ${!UI.comoClaude?'':`<ol><li>${win?T`Abra o menu Iniciar, digite PowerShell e aperte Enter.`:T`Abra o terminal.`}</li>
+      <li>${T`Cole este comando e aperte Enter:`}<div class="comando"><code>${esc(comando)}</code><button class="btn sm" data-act="copiar-comando" data-comando="${esc(comando)}">${T`Copiar`}</button></div></li>
+      <li>${T`Quando terminar, volte aqui e clique em Entrar no Claude.`}</li></ol>
+      <button class="btn sm ghost" data-url="https://code.claude.com/docs/en/setup">${T`Página oficial de instalação`} ${ICON.ext}</button>`}</div>`;
+}
 function conexoesHTML(){
   const c=CHK;
   if(!c) return linhaChk('', T`Conferindo conexões…`, T`Slack, Claude e agenda.`);
   let h='';
   if(D.slack_ok) h+=linhaChk('ok','Slack',T`Conectado${c.nome?` ${T`como`} <b>${esc(c.nome)}</b>`:''}${c.time?` ${T`em`} <b>${esc(c.time)}</b>`:''}.`);
-  else if(!c.slack) h+=linhaChk('err','Slack',T`Instale o aplicativo do Slack neste computador para conectar sua conta.`);
+  else if(!c.slack) h+=linhaChk('err','Slack',T`Instale o aplicativo do Slack neste computador para conectar sua conta.`,
+    `<button class="btn sm primary" data-url="https://slack.com/downloads/${D.sistema==='windows'?'windows':'linux'}">${T`Baixar o Slack`} ${ICON.ext}</button>`);
   else if(c.slack_sem_porta) h+=linhaChk('warn','Slack',T`Para conectar sua conta, o Fio precisa fechar e abrir o Slack.`,
     `<button class="btn sm primary" data-act="reabrir-slack">${T`Fechar e reabrir o Slack`}</button>`);
-  else if(c.slack_porta && c.slack_sem_login) h+=linhaChk('warn','Slack',T`Entre na sua conta na janela do Slack.`);
+  else if(c.slack_porta && c.slack_sem_login){ const l=loginSlack(); h+=linhaChk(l.estado,'Slack',l.texto,l.botao); }
   // porta aberta e a ponte ainda sem ler a página, ou o Slack do Fio ainda subindo
-  else if(c.slack_porta || c.slack_aberto) h+=linhaChk('','Slack',T`Conectando ao Slack…`);
+  else if(c.slack_porta || c.slack_aberto || aguardando('slack')) h+=linhaChk('','Slack',T`Conectando ao Slack…`);
   else h+=linhaChk('err','Slack',T`O aplicativo está fechado.`,`<button class="btn sm primary" data-act="slack">${T`Abrir pelo Fio`}</button>`);
-  if(!c.claude) h+=linhaChk('warn','Claude',T`Instale o Claude Code para usar resumos e sugestões de escrita. O chat funciona sem ele.`);
-  else if(!c.claude_logado) h+=linhaChk('warn','Claude',T`Entre na sua conta para usar o Claude Code.`,`<button class="btn sm primary" data-act="entrar-claude">${T`Entrar no Claude`}</button>`);
+  if(!c.claude) h+=aguardando('instalar')?linhaChk('','Claude',T`Instalando na janela que abriu. Pode levar alguns minutos. No fim, ela pede para entrar na sua conta, e esta tela percebe sozinha.`,comoInstalarHTML())
+    :linhaChk('warn','Claude',T`Falta o Claude Code, o programa que lê as conversas e escreve os textos. Ele usa a sua assinatura do Claude (Pro, Max ou da empresa). O resto do Fio funciona sem ele.`,
+      `<button class="btn sm primary" data-act="instalar-claude">${T`Instalar o Claude Code`}</button>${comoInstalarHTML()}`);
+  else if(!c.claude_logado) h+=aguardando('login')?linhaChk('','Claude',T`Esperando você entrar na sua conta pelo navegador…`,`<button class="btn sm" data-act="entrar-claude">${T`Abrir de novo`}</button>`)
+    :linhaChk('warn','Claude',T`Instalado. Falta entrar na sua conta do Claude.`,`<button class="btn sm primary" data-act="entrar-claude">${T`Entrar no Claude`}</button>`);
   else h+=linhaChk('ok','Claude',T`Conectado. ${assinaturaClaude(true)}.`);
   const agenda=situacaoAgenda();
   if(agenda==='ok') h+=linhaChk('ok',T`Agenda`,T`Conectada pelo Google Calendar do Slack. Veja as reuniões em Meu dia.`);
@@ -475,6 +526,11 @@ function renderAjustes(M, forcar){
   else if(id) document.getElementById(id)?.focus({preventScroll:true});
 }
 
+// as conexões aparecem nos Ajustes e nas boas-vindas
+function pintarConexoes(){
+  if(UI.sel==='ajustes') renderAjustes($('#main'));
+  if($('#bv').classList.contains('on') && BV.passo===1) pintarBV(false);
+}
 // Boas-vindas
 const BV = {passo:0, escolhidas:new Set(), timer:null, acompanhadas:0};
 function abrirBoasVindas(){
@@ -513,7 +569,7 @@ function pintarBV(checar=true){
     acao=T`Começar`;
   }else if(passo===1){
     titulo=T`Conexões`;
-    corpo=`<p class="lead">${T`O Fio usa a conta aberta no aplicativo do Slack deste computador.`}</p>
+    corpo=`<p class="lead">${T`O Fio trabalha junto com o aplicativo do Slack deste computador.`}</p>
       ${conexoesHTML()}${D.slack_ok?'':`<p class="muted">${T`O Fio verifica a conexão a cada 3 segundos.`}</p>`}`;
     if(!D.slack_ok) acao=T`Continuar sem o Slack`;
     BV.slackPintado=!!D.slack_ok;
@@ -553,7 +609,9 @@ function pintarBV(checar=true){
     corpo=`${BV.acompanhadas?`<p class="ok" role="status">${ICON.check} ${BV.acompanhadas===1?T`Você escolheu 1 conversa para acompanhar.`:T`Você escolheu ${BV.acompanhadas} conversas para acompanhar.`}</p>`:''}
       ${linha(ICON.cal,T`Meu dia`,T`Confira sua agenda e escolha as prioridades de hoje.`)}
       ${linha(ICON.tasks,T`Pendências`,T`Veja suas tarefas, promessas, pedidos de resposta e retornos.`)}
+      ${linha(ICON.repetir,T`Rotinas`,T`O Fio lembra do que você sempre manda, e o Claude escreve quando você pede.`)}
       ${linha(ICON.users,T`Pessoas`,T`Veja quem espera algo de você e de quem você espera uma entrega.`)}
+      ${linha('<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17.5C6 9.5 18 14.5 18 6.5"/><circle cx="6" cy="18" r="1.6"/><circle cx="18" cy="6" r="1.6"/></svg>',T`Dentro do Slack`,T`O botão Fio, na barra da esquerda do Slack, abre tudo isso sem trocar de janela.`)}
       <p class="muted">${T`Ao usar “Rascunhar”, revise a sugestão e confirme o envio no segundo clique.`}</p>`;
     acao=T`Abrir o Fio`;
   }
