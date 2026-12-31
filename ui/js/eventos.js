@@ -17,6 +17,7 @@ function render(data){
   if(movendo){ movendo.depois=data; return; }
   D=data;
   if(idiomaMudou(cfg().idioma)) return;
+  lerVista();
   if(data.theme) applyTheme(data.theme);
   // seleções do Fio antigo viram conversas
   if(UI.sel && /^(seg|rec):/.test(UI.sel)) UI.sel='c:'+UI.sel.slice(4).split(':')[0];
@@ -313,7 +314,9 @@ document.addEventListener('click', e=>{
   if(ds.sel!==undefined){
     if(ds.sel==='ajustes' && t.closest('.aviso,#status')) UI.ajFoco='conexoes';
     if(UI.q && t.id==='brand') limparFiltro();
-    selecionar(ds.sel||null); return;
+    const menu=t.matches('.nav,.aba,.ver-fila');   // "Pendências" abre na aba em que você deixou; escolher uma aba guarda
+    if(!menu && naFila(ds.sel) && naFila(UI.sel)){ UI.filtroFila=ds.sel.slice(6); guardarVista({fila:UI.filtroFila}); }
+    selecionar(menu && ds.sel==='lista:agora'?'lista:'+UI.filtroFila:ds.sel||null); return;
   }
   if(ds.abrir){ if(t.classList.contains('bres')) limparFiltro(); abrirChat(ds.abrir, {thread:ds.thread||null, msg:ds.msg||null}); return; }
   if(ds.sec){ alternarSecao(t); return; }

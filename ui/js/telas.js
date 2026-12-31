@@ -102,6 +102,7 @@ function voltaHTML(){
 // a conversa que o Claude está lendo agora, sozinho ou porque você pediu
 function claudeLendo(){
   const k=Object.keys(D.ocupado||{}).find(k=>D.ocupado[k]==='lendo' && D.seguidas?.[k]), c=k && D.seguidas[k];
+  if(!c && D.ocupado?.projetos && UI.quadros===POR_PROJETO && naFila(UI.sel)) return T`O Claude está separando por projeto`;
   return !c?'':c.notas?T`O Claude está lendo as suas notas`:T`O Claude está lendo ${curto(label(c.name||''),28)}`;
 }
 function avisoConexao(){
@@ -143,6 +144,8 @@ function acaoItem(key, acao, el){
   }
   if(acao==='tirar-lembrete'){ descobrar(i.ck); return; }
   if(acao==='editar-tarefa'){ abrirEditorTarefa(i); return; }
+  if(acao==='certa'){ confirmarTarefa(i); return; }
+  if(acao==='menu'){ abrirMenu(el,itensPendencia(key),curto(i.texto,60)); return; }
   if(acao==='escolher'){ escolherItem(key); return; }
   if(acao==='concluir'){ concluirItem(key, it); return; }
   if(acao==='fazendo'){ marcarFazendo(i); return; }

@@ -282,6 +282,10 @@ const msg = (t, txt, extra) => ({ type: "message", ts: t, user: "U0ANA01", text:
     for (let i = 0; i < 260; i++) desc.push(msg(ts(-100 - i * 60), "m" + i, { user: "U0ME001" }));
     const { F } = carregar((m, p) => m === "conversations.history" ? historia(desc, p) : ana(m));
     const l = (await F.ler("D1", null, ts(-7 * 86400), 20)).messages, h = (await F.history("C1", ts(-3600), null, {})).messages;
+    // o áudio que o Slack transcreveu traz o que foi dito; sem transcrição, só o nome
+    desc[0].files[0].transcription = { status: "complete", preview: { content: " Oi, pode trocar as fotos? ", has_more: true } };
+    r.transcrito = (await F.ler("D1", null, ts(-15), 20)).messages.map((x) => x.text);
+    desc[0].files[0].transcription = { status: "none" };
     r.movimentada = [l.length, ...l.slice(-3).map((x) => x.text), h.length, h[h.length - 1].text, (await F.ler("D1", null, ts(-150), 20)).messages.length];
   }
   // 11) a segunda página de uma thread falha: ler() avisa que ficou pela metade, e a coleta do canal não dá a thread

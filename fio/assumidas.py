@@ -367,4 +367,5 @@ def para_o_claude(x: dict, me_nome: str, quando: str) -> str:
                 + (f" {me_nome} levou este pedido a {x.get('com') or 'um colega'} numa mensagem direta, dizendo: “{x['nota']}”." if x.get("nota") else "")
                 + (f" {r.get('quem') or 'Um colega'} respondeu: “{r['texto']}”." if r.get("texto") else "")
                 + f" O que foi pedido por último é trabalho de {me_nome}, e o prazo que um colega prometeu pela equipe vale para essa tarefa.").strip()
-    return f"{me_nome} assumiu o que foi pedido aqui: em {quando}, escreveu “{x.get('disse') or ''}”."
+    return (f"em {quando}, {me_nome} escreveu “{x.get('disse') or ''}”. O que {me_nome} assumiu é o que veio logo antes dessa frase,"
+            " e não um pedido mais antigo da conversa.")

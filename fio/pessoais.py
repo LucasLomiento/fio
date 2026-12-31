@@ -30,11 +30,8 @@ def _origem(o):
             "de": _texto(o.get("de"), 160), "uid": _texto(o.get("uid"), 64)}
 
 
-def preparar(dados, tarefas):
-    chave = dados.get("key")
-    anterior = tarefas.get(chave) if isinstance(chave, str) else None
-    if chave and not anterior:
-        raise ValueError(T("Esta tarefa já foi removida."))
+def campos(dados):
+    """O que você escreveu no editor, conferido. Vale também para a tarefa que o Claude anotou de uma conversa."""
     titulo = _texto(dados.get("texto"), 300)
     if not titulo:
         raise ValueError(T("Escreva um título para a tarefa."))
@@ -46,16 +43,25 @@ def preparar(dados, tarefas):
             datetime.fromisoformat(prazo)
         except (TypeError, ValueError):
             raise ValueError(T("Confira a data e o horário do prazo.")) from None
+    return {"texto": titulo, "prazo": prazo, "passo": _texto(dados.get("passo"), 1000)}
+
+
+def preparar(dados, tarefas):
+    chave = dados.get("key")
+    anterior = tarefas.get(chave) if isinstance(chave, str) else None
+    if chave and not anterior:
+        raise ValueError(T("Esta tarefa já foi removida."))
+    escrito = campos(dados)
     origem = anterior["origem"] if anterior else _origem(dados.get("origem"))
     if origem and not anterior:
         for t in tarefas.values():
             o = t.get("origem")
             if o and (o["channel"], o["ts"]) == (origem["channel"], origem["ts"]):
                 raise ValueError(T("Esta mensagem já tem uma tarefa pessoal."))
-    return {"key": chave or "local:" + uuid4().hex, "texto": titulo, "prazo": prazo,
-            "passo": _texto(dados.get("passo"), 1000), "origem": origem,
+    ficam = ("itens", "tirados", "resumo", "oferta") + (("incerto",) if anterior and anterior["texto"] == escrito["texto"] else ())
+    return {"key": chave or "local:" + uuid4().hex, **escrito, "origem": origem,
             "criada": anterior["criada"] if anterior else time.time(),
-            **{x: anterior[x] for x in ("itens", "tirados", "resumo", "oferta") if anterior and x in anterior}}
+            **{x: anterior[x] for x in ficam if anterior and x in anterior}}
 
 
 def _prazo(v):
@@ -79,6 +85,8 @@ def completar(t, contexto):
     t = {**t, "resumo": _texto(contexto.get("resumo"), 1500)}
     if t.pop("crua", None):   # editar a tarefa tira a marca: o título e o prazo são seus
         t.update(texto=_texto(contexto.get("titulo"), 300) or t["texto"], prazo=_prazo(contexto.get("prazo")) or t["prazo"])
+        if itens.incerto(contexto.get("incerto")):
+            t["incerto"] = itens.incerto(contexto["incerto"])
     if not t.get("itens"):
         partes = [p for p in map(itens.limpo, contexto.get("itens") or []) if p][:12]
         if len(partes) > 1:
@@ -91,8 +99,8 @@ def do_caderno(k, c, t):
     o = t.get("origem") or {}
     canal = c.get("channel") or k.split(":")[0]
     ts = o.get("ts") or c.get("thread_ts")
-    return {"key": "local:" + uuid4().hex, "texto": t["texto"], "prazo": _prazo(t.get("prazo")), "passo": "", "criada": time.time(),
+    return {"key": "local:" + uuid4().hex, "texto": t["texto"], "prazo": _prazo(t.get("prazo")), "passo": t.get("passo") or "", "criada": time.time(),
             "origem": _origem({"channel": canal, "ts": ts, "thread_ts": c.get("thread_ts") or o.get("thread_ts"), "conv": c.get("name"),
                                "texto": o.get("texto"), "de": o.get("de"), "uid": o.get("uid")}) if ts else None,
             "resumo": (c.get("analise") or {}).get("resumo") or "",
-            **{x: t[x] for x in ("itens", "tirados") if t.get(x)}}
+            **{x: t[x] for x in ("itens", "tirados", "incerto") if t.get(x)}}

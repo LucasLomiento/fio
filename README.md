@@ -45,13 +45,14 @@ uma mensagem. Na régua, +1 significa amanhã e −1 significa ontem na outra ci
 ### Ver o que depende de você
 
 O número ao lado de **Pendências** conta o que está com você. O filtro **Tudo**
-inclui também o que você aguarda de outras pessoas. A tela abre com um quadro por
-conversa ou thread: as suas tarefas dela ficam juntas, cada uma com as etapas (quem
+inclui também o que você aguarda de outras pessoas. A tela começa com um quadro por
+projeto: as suas tarefas dele ficam juntas, cada uma com as etapas (quem
 pediu, falta responder, fazendo, feito). Clique em *Fazendo* para marcar que
 começou e na bolinha ao lado do título para concluir. O que está com outras pessoas aparece apagado,
-sem contar para você. Dentro do Slack a tela abre por urgência, e as tarefas do mesmo
-pedido (ou da mesma thread) ficam num cartão só, onde está a mais urgente. O botão
-no alto troca o jeito de organizar: *Por urgência*, *Por projeto* ou *Por conversa*. As concluídas seguem o mesmo jeito.
+sem contar para você. O botão no alto troca o jeito de organizar: *Por projeto*, *Por urgência* ou *Por conversa*. As concluídas
+seguem o mesmo jeito. Por urgência, dentro do Slack, as tarefas do mesmo pedido (ou da mesma thread) ficam num cartão só, onde está a mais urgente.
+O Fio lembra como você deixou: a organização, a aba (*Tudo*, *Responder*, *Tarefas*…) e os filtros de **Pessoas** voltam iguais
+depois de fechar o Fio ou o Slack, na janela e dentro do Slack. O que você digita em *Filtrar lista* não fica guardado.
 Filtre por palavras do
 pedido, da pessoa ou da conversa, com ou sem acentos. Clique no título para ver a origem, o histórico e as ações disponíveis.
 Em janelas estreitas ou com o painel fechado, os detalhes aparecem na própria lista.
@@ -88,11 +89,17 @@ mais de um, o Fio pergunta qual. Escrever que fez conclui a tarefa. Para
 desligar: *Ajustes → Conexões → Suas notas viram tarefas*.
 
 Use **Nova tarefa** na lateral para anotar algo, mesmo sem Slack. O próximo
-passo, a data e a hora são opcionais. Sem hora, o prazo vale até o fim do dia
+passo, a data, a hora e o projeto são opcionais. Sem hora, o prazo vale até o fim do dia
 no relógio do computador. Use **Criar tarefa** em uma mensagem ou pedido para
 guardar o trecho de origem. Repetir o clique abre a tarefa existente. As notas
 ficam neste computador. Criar ou concluir a tarefa não envia mensagens nem chama
 o Claude.
+
+Para corrigir uma tarefa, sua ou anotada pelo Claude, clique nos **três pontinhos** da
+linha (ou nela com o botão direito) e escolha **Editar**: dá para trocar o título, o
+próximo passo, o prazo e o projeto. O que você escreveu fica: numa leitura seguinte, o
+Claude não troca o título de volta, e o prazo só muda se alguém combinar outro na conversa.
+**Mudar de projeto** leva a tarefa para outro projeto da lista ou para um novo.
 
 Um pedido e a tarefa que saiu dele são uma pendência só, com a etapa *Falta
 responder*. Concluir encerra os dois. *Já respondi* tira só o aviso de resposta e
@@ -115,6 +122,14 @@ Claude tira de uma única leitura, sem acompanhar nada. **Não** tira da lista. 
 acompanha a conversa e quer só a tarefa, clique nela com o botão direito e escolha
 **Parar de acompanhar e manter a tarefa**. É só uma oferta: não conta como pendência, e sem o seu clique o Claude não
 lê nada. Se você já avisou na conversa que terminou, ela vai direto para as concluídas.
+
+### Incerto
+
+O Fio não ouve áudio nem vê imagem. Quando o pedido veio assim, ou podia ser de mais de um
+assunto, o Claude não adivinha: a tarefa ganha **Incerto** ao lado do título, e o cartão
+aberto diz o que falta saber. **Está certo** tira o aviso; **Corrigir** abre o editor, e
+mudar o título também tira. Se uma mensagem nova da conversa acompanhada esclarecer, o
+Claude corrige sozinho. O áudio que o próprio Slack transcreveu é lido como texto.
 
 ### Saber se a lista está em dia
 
@@ -217,7 +232,7 @@ segundos. Nada é enviado no Slack.
 
 O botão **Fio**, na barra da esquerda do Slack, abre o Fio no lugar das conversas, com as cores e a letra do Slack:
 **Meu dia**, **Pendências**, **Rotinas** e **Pessoas**, mais *Nova tarefa*, *Pedir ao Claude* e os Ajustes. As listas vêm em
-cartões por urgência, com uma cor para cada tipo e a foto de quem pediu. Uma conversa
+cartões, com uma cor para cada tipo e a foto de quem pediu. Uma conversa
 abre no próprio Slack, e a tela sai da frente. Para voltar, clique em qualquer outro ícone da barra. As setas
 de voltar e avançar do Slack passam por cada aba, rotina e pessoa que você abriu no Fio e, quando elas acabam, pela
 conversa de antes. Para o Slack, o Fio é um lugar como os outros: o botão entra numa aba dele que não aparece na barra (a do
@@ -486,8 +501,8 @@ rever a introdução, abra os Ajustes na janela do Fio.
 **Linux**: do pacote (`fio-<versão>-linux.tar.gz`, na página de versões do GitHub):
 
 ```bash
-tar -xzf fio-0.7.1-linux.tar.gz
-cd fio-0.7.1-linux
+tar -xzf fio-0.7.2-linux.tar.gz
+cd fio-0.7.2-linux
 ./instalar.sh
 ```
 

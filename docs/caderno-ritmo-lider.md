@@ -214,7 +214,7 @@ não acompanhada oferece "Acompanhar com o Claude".
   (acompanhar seria o canal inteiro).
 - Gasto: uma `conversations.history` por direta que mudou, no máximo a cada 5 min, dentro do orçamento da varredura (cache `as:<canal>`).
 - Abrir o cartão (`abrirOferta`) manda `{action:'contexto_oferta', key}`: `bridge.contexto_oferta` lê a thread (a primeira e as 39 últimas) e uma
-  chamada do Haiku devolve `D.contextos[key] = {titulo, resumo, t}` ou `{erro, erro_t}`, guardado até a oferta sair. Com a leitura automática
+  chamada do Haiku devolve `D.contextos[key] = {titulo, resumo, itens, prazo, incerto, t}` ou `{erro, erro_t}`, guardado até a oferta sair. Com a leitura automática
   desligada, só no botão. `falasOferta` monta as falas com `disse_ts`, `nota_ts`, `msg`, `resposta.ts` e `direta` (o canal da direta).
 - `{action:'assumida', key, tarefa:true, texto}`: só a tarefa pessoal, de chave `local:<key da oferta>` e campo `oferta`. Sem resumo ainda, nasce
   `crua` (a mensagem no lugar do título) e `pessoais.completar` põe título, itens, prazo e `resumo` quando ele chega; editar a tarefa tira a marca.
@@ -222,6 +222,18 @@ não acompanhada oferece "Acompanhar com o Claude".
   `voltar_a_acompanhar` desfaz os dois.
 - `{action:'assumida', key, seguir}` ou `{…, desfazer:true}`. Ao acompanhar, `seguida.passada = {modo, quem, nota, disse, ts, texto, com, resposta}` vai em toda leitura como
   "Como chegou a …" (`claude.ler_conversa(passada=…)`): sem isso o Claude daria a tarefa a quem foi marcado.
+
+## 3b3b. Incerto e editar qualquer tarefa (30/12/2026)
+
+- `incerto` (texto: o que falta saber) vem do Claude em `tarefas_novas[]` e no resumo de uma oferta, e fica na tarefa do caderno (só nas
+  suas), na pessoal e em `D.contextos[key]`. `itens.incerto` limpa ("null" escrito vira vazio). Some quando você muda o título, com
+  `{action:'tarefa_certa', key}` (com `motivo`, o Desfazer põe de volta) ou quando `tarefas_alteradas` traz um texto novo.
+- Mensagem que é só arquivo vai para o Claude com "(só o arquivo: o que ele diz não aparece aqui)" (`caderno.sem_fala`), para ele não ligar um
+  áudio ao pedido que veio antes. `agent.js` põe entre aspas o que o Slack transcreveu (`files[].transcription`), quando há.
+- `tarefa_salvar` com chave `tar:` edita a do caderno (`store._editar_do_caderno`): `passo`, `era` (o título que o Claude tinha dado, para ele
+  reconhecer a tarefa ao reler) e `seu: ['texto','prazo']`. O título seu não muda mais; o prazo seu só cede a uma mensagem nova, não à releitura.
+- O projeto do editor sai depois de salvar, pelo mesmo caminho de "Mudar de projeto" (`guardarProjeto` → `mudarProjeto`). Numa tarefa nova o
+  padrão é Automático (nada é mandado). Os três pontinhos (`botaoMais`) abrem `itensPendencia`, o mesmo menu do botão direito.
 
 ## 3b4. Histórico e concluídas (30/12/2026)
 
@@ -242,8 +254,11 @@ não acompanhada oferece "Acompanhar com o Claude".
 
 ## 3b5. Por projeto (30/12/2026)
 
-- `UI.quadros`: `false` (urgência), `true` (conversa) ou `'projeto'`; em `localStorage['fio.quadros']`, `0`, `1` e `2`. As concluídas usam o
+- `UI.quadros`: `false` (urgência), `true` (conversa) ou `'projeto'`, o padrão. As concluídas usam o
   mesmo agrupamento (`concluidasFila`); por urgência, continuam por dia.
+- Como a pessoa deixou as listas fica em `config.vista` = `{quadros, fila, pessoa, pessoas, fichas: {uid: {tipo, projeto}}}` (`lerVista` e
+  `guardarVista`, em `ui/js/base.js`), e não no `localStorage`: dentro do Slack ele some a cada recarga. O menu *Pendências* abre na aba guardada;
+  ir a um item ou a uma lista por outro caminho não muda o que está guardado.
 - `D.projeto_de = {assunto: {nome, em, seu?}}` (`fio/porprojeto.py`), com assunto = `canal:thread`, `canal:mensagem` fora de thread, ou a chave da
   tarefa anotada no Fio. Nome vazio = não é de projeto nenhum. 120 dias, até 800.
 - Ordem do que vale (`projetoDe`, ui/js/porprojeto.js): o projeto das suas notas, `projeto_de` (o seu não é trocado pelo Claude) e, sem resposta, o nome do

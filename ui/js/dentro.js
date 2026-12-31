@@ -83,7 +83,6 @@ document.addEventListener('click',e=>{
 
 // ---------- o visual ----------
 // Um cartão por grupo, uma cor por tipo e a foto de quem pediu. Em Meu dia, o que fazer de um lado e a agenda do outro.
-UI.quadros=({'1':true,'2':'projeto'})[localStorage.getItem('fio.quadros')]||false;   // aqui a lista começa por urgência
 colunasQuadros=n=>Math.max(1,Math.min(2,n,Math.floor(($('.home')?.clientWidth||$('#main').clientWidth)/760)));
 const NADA_SEU=T`Você`;
 // quem aparece na linha: quem pediu ou, no que você aguarda, de quem é a vez
@@ -134,7 +133,7 @@ function linhaCartao(i,{quadro=false,ir=false}={}){
     <div class="linha-fila" ${ir?`data-ir-item="${esc(k)}"`:'data-it="escolher"'}>${marca}<div class="corpo-fila">
       <button class="texto-fila" ${ir?'':`aria-expanded="${ativa}"`}><span>${esc(semMeuNome(i.tituloFila||i.texto))}${seloNovos(i)}</span>${
         i.topico?`<span class="previa-fila">${esc(semAssunto(i.texto,i.topico))}</span>`:''}</button>${metaLinha(i,!quadro,!ir)}</div>
-    <span class="prazo-fila">${foco}${quando?`<span class="quando ${i.pi.cls}" title="${esc(i.rotulo)}">${esc(quando)}</span>`:''}${!ir && ehTrabalho(i)?entregaTrabalho(i):''}</span></div>
+    <span class="prazo-fila">${foco}${quando?`<span class="quando ${i.pi.cls}" title="${esc(i.rotulo)}">${esc(quando)}</span>`:''}${!ir && ehTrabalho(i)?entregaTrabalho(i):''}${ir?'':botaoMais(i)}</span></div>
     ${ir?'':`<div class="abre-fila" ${ativa?'':'inert'}><div>${ativa?detalheFila(i,true):''}</div></div>`}</div>`;
 }
 linhaFila=(i,quadro=false)=>linhaCartao(i,{quadro});

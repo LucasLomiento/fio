@@ -215,7 +215,7 @@ $('#main').addEventListener('click',e=>{
   const id=e.target.closest('[data-filtro-pessoas]')?.dataset.filtroPessoas;
   if(!id) return;
   if(id==='limpar') UI.buscaPessoas='';
-  else UI.filtroPessoas=id;
+  else{ UI.filtroPessoas=id; guardarVista({pessoas:id}); }
   UI.limPessoas=60;
   renderMain(); renderRight();
   $('#rbody').scrollTop=0;

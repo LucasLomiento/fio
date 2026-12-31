@@ -832,15 +832,21 @@ mark{background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--fg);b
 .editor-fio label{display:block;font-size:13px;font-weight:600;margin-bottom:7px}
 .corpo-editor>textarea+label,.corpo-editor .opcao-foco{margin-top:var(--distancia)}
 .editor-fio label span{font-weight:400;color:var(--muted);margin-left:4px}
-.editor-fio textarea,.editor-fio .campos-prazo input{
+.editor-fio textarea,.editor-fio .campos-prazo input,.campo-projeto :is(select,input){
   display:block;width:100%;min-width:0;font:14px/1.45 var(--ui);color:var(--fg);
   background:var(--surface);border:1px solid var(--border);border-radius:7px;padding:9px 11px
 }
 .editor-fio textarea{resize:vertical;overflow-x:hidden;overflow-wrap:anywhere;min-height:48px;max-height:26vh}
 .editor-fio textarea::placeholder{color:var(--muted);opacity:1}
-.editor-fio textarea:focus,.editor-fio .campos-prazo input:focus{
+.editor-fio textarea:focus,.editor-fio .campos-prazo input:focus,.campo-projeto :is(select,input):focus{
   outline:2px solid color-mix(in srgb,var(--foco-campo) 20%,transparent);outline-offset:0;border-color:var(--foco-campo)
 }
+.campo-projeto{margin-top:var(--distancia)}
+.campo-projeto .sel{position:relative;display:block;margin:0;color:inherit}
+.campo-projeto select{-webkit-appearance:none;appearance:none;padding-right:32px;cursor:pointer;text-overflow:ellipsis}
+.campo-projeto option{color:var(--fg);background:var(--surface)}
+.campo-projeto .sel .ic{position:absolute;right:11px;top:0;bottom:0;margin:auto;width:14px;height:14px;color:var(--muted);pointer-events:none}
+.campo-projeto input{margin-top:8px} .campo-projeto input[hidden]{display:none}
 .datas-rapidas .btn{min-height:30px;padding-inline:12px}
 .datas-rapidas .btn[aria-pressed=true]{border-color:currentColor}
 .editor-fio .campos-prazo{display:grid;grid-template-columns:1.35fr 1fr;gap:12px;margin-top:12px}

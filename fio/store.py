@@ -84,6 +84,7 @@ CONFIG_PADRAO = {
     "aparencia": "claro",    # claro | grafite | zed
     "expediente": None,      # dia local inteiro, ou [hora inicial, hora final] por escolha da pessoa
     "fuso_extra": "",        # segundo relógio opcional, com o nome do fuso IANA
+    "vista": {},             # como você deixou as listas (ui/js/base.js, lerVista): vale na janela e dentro do Slack
     "modo_lider": False,     # acompanhar as entregas das pessoas da sua equipe
     "atualizacoes_pasta": None,  # Windows pode usar uma pasta local no lugar do GitHub
 }
@@ -613,8 +614,10 @@ class Store:
             tarefas = d["pessoais"]
             chave = msg.get("key")
             acao = msg["action"]
-            mudancas = {}
-            if acao == "tarefa_salvar":
+            mudancas, voltar = {}, None
+            if acao == "tarefa_salvar" and isinstance(chave, str) and chave.startswith("tar:"):
+                voltar = self._editar_do_caderno(chave, msg)
+            elif acao == "tarefa_salvar":
                 t = pessoais.preparar(msg, tarefas)
                 chave = t["key"]
                 mudancas["pessoais"] = {**tarefas, chave: t}
@@ -630,8 +633,58 @@ class Store:
             if msg.get("prioridade") and acao != "tarefa_excluir":
                 foco.append(chave)
             mudancas["dia"] = {**dia, "prioridades": foco}
-            self._gravar(mudancas)
+            try:
+                self._gravar(mudancas)
+            except OSError:
+                if voltar:
+                    voltar()
+                raise
             return chave
+
+    def _editar_do_caderno(self, chave: str, msg: dict):
+        """Você mudou o título, o prazo ou o próximo passo de uma tarefa que o Claude anotou: o que é seu ele não troca de
+        volta (caderno.aplicar). Devolve como desfazer, se não der para gravar."""
+        c, t = self._tarefa_do_caderno(chave)
+        if not t:
+            raise ValueError(T("Tarefa não encontrada."))
+        novo, antes = pessoais.campos(msg), dict(t)
+        mudou = [x for x in ("texto", "prazo") if novo[x] != t.get(x)]
+        if "texto" in mudou:
+            novo["era"] = t.get("era") or t["texto"]   # numa releitura, o Claude reconhece a mesma tarefa pelo nome antigo
+            t.pop("incerto", None)
+        t.update(novo, visto=time.time(), seu=sorted({*(t.get("seu") or []), *mudou}))
+        self._na_janela(c, t)
+
+        def voltar():
+            t.clear()
+            t.update(antes)
+            self._na_janela(c, t)
+        return voltar
+
+    @staticmethod
+    def _na_janela(c: dict, t: dict):
+        """A janela mostra a visão, não o caderno."""
+        for x in (c.get("analise") or {}).get("tarefas") or []:
+            if x.get("id") == t["id"]:
+                x.update({campo: t.get(campo) for campo in ("texto", "prazo", "passo", "incerto")})
+
+    def tarefa_certa(self, chave: str, motivo=None) -> bool:
+        """"Está certo": tira o Incerto da tarefa. motivo: o que o Desfazer põe de volta."""
+        with self._lock:
+            c, t = self._tarefa_do_caderno(chave)
+            pessoal = self.data["pessoais"].get(chave) if isinstance(chave, str) else None
+            if not t and not pessoal:
+                return False
+            nova = t or dict(pessoal)   # a do caderno é a mesma que uma leitura em andamento tem na mão
+            nova.pop("incerto", None)
+            if itens.incerto(motivo):
+                nova["incerto"] = itens.incerto(motivo)
+            if pessoal:
+                self._gravar({"pessoais": {**self.data["pessoais"], chave: nova}})
+                return True
+            self._na_janela(c, t)
+            self.save()
+            return True
 
     # ---- rotinas ----
     def rotina_salvar(self, msg: dict) -> str:
