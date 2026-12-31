@@ -47,6 +47,30 @@
   try {
     ESC.pedido=true; render(dados); await esperar(250); ver('Meu dia');
     for(const f of ['tudo','responder','tarefas','prometi','esperando']){ UI.filtro=f; selecionar('lista:agora'); await esperar(60); ver('Pendências '+f); }
+    { const antes=UI.quadros; UI.quadros='projeto'; UI.verConcluidas=true; D.ocupado={...D.ocupado,projetos:'separando'}; render(D); await esperar(60); ver('Pendências por projeto');
+      $('[data-act="agrupar-fila"]').click(); await esperar(60); ver('Organizar pendências'); fecharMenu(); delete D.ocupado.projetos; UI.quadros=antes; UI.verConcluidas=undefined; render(D); }
+    { // o que chegou depois do seu "pronto", a direta sobre outra conversa e a página de alguém com filtros
+      const antes=[D.pendencias,D.equipe_dados,UI.quadros], oferta=(n,x)=>({key:'as:C8:'+n+'.0:1',channel:'C8',root:n+'.0',ts:ts(-900),texto:'Zed '+n,quem:'Rui Campos',quem_id:'U2',label:'#nimbus',nota:'',disse:'kilo',...x});
+      D.pendencias={...D.pendencias,assumidas:[oferta(1,{modo:'voltou',resposta:{quem:'Ana Prado',texto:'Kilo tango',prazo:iso(5*D1).slice(0,10)}}),oferta(2,{modo:'levou',com:'Ana Prado'}),oferta(3,{modo:'levou',com:null})],
+        voce:[{key:'aw:D1',tipo:'dm',channel:'D1',label:'@Ana Prado',de:'Ana Prado',de_id:'U1',texto:'Zed?',desde:ts(-900),ultima_ts:ts(-900),contexto:[],sobre:{channel:'C8',thread_ts:'1.0',ts:ts(-5000),de:'Rui Campos',de_id:'U2',texto:'Zed 1',label:'#nimbus'}}]};
+      for(const q of ['projeto',false]){ UI.quadros=q; render(D); selecionar('lista:agora'); await esperar(60); ver('ofertas novas'); }
+      escolherItem('aw:D1'); await esperar(60); ver('direta sobre outra conversa');
+      { const k='as:C8:1.0:1', mais={ocupado:D.ocupado,volta:D.volta,historico:D.historico}; Object.assign(D.pendencias.assumidas[0],{disse_ts:ts(-9000),nota:'Kilo',nota_ts:ts(-100),com:'Ana Prado',direta:'D1'});
+        D.volta={passo:'mencoes',n:2,de:4,lista:agoraS-9000}; D.ocupado={['of:'+k]:'resumindo'}; UI.ofertaAberta=k; render(D); await esperar(60); ver('oferta aberta, lendo');
+        { const p=D.pessoais, f=D.feitos; D.pessoais={...p}; D.feitos={...f}; tarefaDaOferta(k); await esperar(60); ver('tarefa criada da oferta'); D.pessoais=p; D.feitos=f; D.ocupado={['of:'+k]:'resumindo'}; UI.ofertaAberta=k; }
+        for(const passo of ['seguidas','recentes','pendencias']){ D.volta={...D.volta,passo}; render(D); ver('lendo o Slack '+passo); }
+        D.volta=null; D.ocupado={}; D.contextos={[k]:{erro:'Zed'}}; render(D); ver('oferta aberta, com erro'); D.contextos={[k]:{titulo:'Zed',resumo:'Kilo'}}; render(D); ver('oferta aberta');
+        D.contextos={}; render(D); ver('oferta aberta, sem resumo'); UI.ofertaAberta=null; D.contextos={};
+        D.historico={'re:aw:D1:9.0':{key:'re:aw:D1:9.0',tipo:'resposta',marcada:true,texto:'Zed',channel:'D1',conv:'@Ana Prado',quem:'Ana Prado',origem:{ts:ts(-900),de:'Ana Prado',uid:'U1',texto:'Zed'},feito_em:agoraS-10,prova:null}};
+        UI.verConcluidas=true; render(D); escolherItem('re:aw:D1:9.0'); await esperar(60); ver('tirado da fila'); UI.verConcluidas=undefined; UI.expandido=null; Object.assign(D,mais); render(D); }
+      const p=(ch,s,prazo,label)=>({key:'pr:'+ch+':'+s,ts:ts(-s),channel:ch,label,texto:'Zulu '+s,mensagem:'Zulu '+s,prazo,thread_ts:null});
+      D.equipe_dados={U1:{atualizado:agoraS,info:{nome:'Ana Prado'},promessas:[p('C8',4000,iso(-2*D1).slice(0,10),'#nimbus'),p('C9',5000,iso(0).slice(0,10),'#tango'),p('C9',6000,iso(-3*D1).slice(0,10),'#tango'),p('C10',7000,iso(6*D1).slice(0,10),'#kilo')],
+        esperam:[7,8].map(n=>({key:'aw:C9:'+n,tipo:'mencao',channel:'C9',thread_ts:n+'.0',de:'Rui Campos',de_id:'U2',texto:'Zed?',ts:ts(-3000),ultima_ts:ts(-3000),desde:ts(-3000),n:1,label:'#tango',contexto:[]})),
+        espera:[{key:'ao:C8:1',channel:'C8',ts:ts(-9000),texto:'Kilo?',quem:'Rui Campos',label:'#nimbus'}]}};
+      for(const o of ['projeto','urgencia']){ UI.ordemPessoa=o; selecionar('p:U1'); renderMain(); await esperar(60); ver('página de alguém '+o); }
+      for(const t of ['precisa','prometeu','outros']){ $('#main [data-tipo-pessoa="'+t+'"]').click(); await esperar(30); ver('filtro '+t); }
+      for(const a of ['projeto-pessoa','ordem-pessoa']){ $('#main [data-act="'+a+'"]').click(); await esperar(40); ver('menu '+a); fecharMenu(); }
+      UI.ordemPessoa='projeto'; UI.ficha=null; [D.pendencias,D.equipe_dados,UI.quadros]=antes; selecionar('lista:agora'); render(D); }
     for(const b of $$('#main .linha-fila,#main [data-ir-item]').slice(0,6)){ b.click(); await esperar(60); ver('pendência aberta'); }
     for(const s of ['lista:rotinas','rotina:a1','rotina:b2','rotina:c3','rotina:d4','lista:adiados','lista:rascunhos','pessoas','p:U1','estilo','busca']){ selecionar(s); await esperar(80); ver(s); }
     for(const s of ['geral','avisos','escrita','conexoes']){ selecionar('ajustes'); abrirSecaoAjustes(s); await esperar(60); ver('ajustes '+s); }

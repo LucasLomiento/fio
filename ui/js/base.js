@@ -21,7 +21,8 @@ const UI = {
   comp: {},                                        // caixas de escrever: 'main' | 'thread' -> estado
   itemAgora:null, expandido:null, buscaFila:'', buscaPessoas:'',
   agendaLista:localStorage.getItem('fio.agendaLista')!=='0',
-  quadros:localStorage.getItem('fio.quadros')!=='0',   // Pendências: um quadro por conversa, ou a lista por urgência
+  ordemPessoa:localStorage.getItem('fio.pessoa.ordem')||'projeto',   // a página de alguém: um quadro por projeto, ou 'urgencia'
+  quadros:({'0':false,'2':'projeto'})[localStorage.getItem('fio.quadros')]??true,   // Pendências: true = um quadro por conversa, 'projeto', ou false = a lista por urgência
   focoVisto: Number(localStorage.getItem('fio.foco') || 0),
   passosEscondidos: localStorage.getItem('fio.passos') === '0',
   hist: [],                                        // de onde você veio: [{sel, thread}] (o botão Voltar)

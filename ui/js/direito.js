@@ -10,6 +10,12 @@ function pararDeAcompanhar(k){
     :n?T`O Claude parou de acompanhar ${nome}. As ${n} tarefas dela saíram da lista.`:T`O Claude parou de acompanhar ${nome}`,
     [{t:T`Desfazer`,fn:()=>send({action:'voltar_a_acompanhar',chave:k})}]);
 }
+// A conversa sai do acompanhamento, e o que era seu nela continua na lista
+function ficarComTarefas(k){
+  const c=D.seguidas?.[k]; if(!c) return;
+  send({action:'ficar_com_tarefas',chave:k});
+  toast(T`O Claude parou de acompanhar ${curto(nomeSeguida(c),60)}. O que era seu continua na lista.`,[{t:T`Desfazer`,fn:()=>send({action:'voltar_a_acompanhar',chave:k})}]);
+}
 function rotinaDaConversa(ch, uid=null, nome=nomeConversa(ch)){
   const c=conversa(ch);
   abrirEditorRotina(null,{destino:{channel:ch||null,uid:c?.tipo==='dm'?c.user:uid,nome,tipo:c?.tipo||(uid?'dm':tipoDe(nome))}});
@@ -67,16 +73,21 @@ function itensPessoa(uid){
 // uma linha de Meu dia: as mesmas ações do detalhe dela
 function itensPendencia(key){
   const it=ITENS[key], i=it?.item; if(!i) return [];
+  const projeto=UI.quadros===POR_PROJETO?[{t:T`Mudar de projeto`,ic:ICON.pasta,fn:()=>abrirMenuAqui(menuProjetos(i),T`De que projeto é?`)}]:[];
   const faz=(t,ic,acao)=>({t,ic,fn:()=>acaoItem(key,acao,linhaAtual(key)||$('#main'))});
   const itens=[];
   if(i.alvo?.channel) itens.push(faz(T`Abrir a conversa`,ICON.thread,'abrir'),
     {t:T`Abrir no Slack`,ic:ICON.ext,fn:()=>send({action:'abrir_conversa',channel:i.alvo.channel,ts:i.alvo.msg||null,thread_ts:i.alvo.thread||null})},'-');
+  if(i.fechado) return [...itens,...projeto].filter((x,n,l)=>x!=='-' || n<l.length-1);
   if(i.tipo==='outros') itens.push(faz(T`Marcar como resolvido`,ICON.check,'resolver'));
   else{
     itens.push(faz(i.tipo==='precisa'?T`Marcar como respondido`:T`Marcar como feita`,ICON.check,'concluir'));
     if(i.pedido) itens.push(faz(T`Já respondi`,ICON.thread,'respondido'));
     itens.push(faz(noFoco(i)?T`Tirar do foco de hoje`:T`Foco de hoje`,ICON.flag,'foco'),faz(T`Adiar até…`,ICON.clock,'adiar'));
   }
+  itens.push(...projeto);
+  const seguida=i.kind!=='pessoal' && ehTrabalho(i) && D.seguidas?.[i.chave];
+  if(seguida && !seguida.notas) itens.push({t:T`Parar de acompanhar e manter a tarefa`,ic:ICON.stop,fn:()=>ficarComTarefas(i.chave)});
   if(i.alvo?.channel) itens.push('-',{t:T`Criar rotina`,ic:ICON.repetir,fn:()=>rotinaDaConversa(i.alvo.channel)});
   return itens;
 }

@@ -487,7 +487,8 @@ def visao_feitas_com_prova_decisoes_e_assunto():
     igual([d["texto"] for d in v["decisoes"]], ["d3", "d4", "d5", "d6", "d7", "d8"], "as 6 últimas decisões")
     igual(v["assunto"], "Migração do GitBook")
     muitas = caderno(*[tarefa(i, f"t{i}", status="feita", feita_em=AGORA - i) for i in range(1, 12)])
-    igual(len(C.visao(muitas, K, ME, {})["feitas"]), 8, "no máximo 8 feitas")
+    igual(len(C.visao(muitas, K, ME, {})["feitas"]), 11, "as suas, todas: aparecem em Concluídas")
+    igual(len(C.visao(caderno(*[tarefa(i, f"t{i}", dono="Bia", status="feita", feita_em=AGORA - i) for i in range(1, 12)]), K, ME, {})["feitas"]), 8, "das outras pessoas, 8")
 
 
 # ---------------------------------------------------------------------------
@@ -2545,6 +2546,8 @@ def agente_no_node_threads_nomes_menu_e_inicio():
     v = json.loads((r.stdout.strip().splitlines() or ["{}"])[-1])
     certo("erro" not in v and v, v.get("erro") or r.stderr[-400:])
     igual(v["adiado"], [False, 1], "injetado antes de a página existir: espera o documento")
+    igual(v["partilha"], [[], [["C2", "1780000000.000300", None, None, "oi"]],
+                          [["C1", "1780000000.000100", "1779999999.000200", "U0ANA01", "<@U0RUI01> consegue mover as pastas?"]]], "a mensagem que encaminharam")
     igual(v["ligou"], [True, True, 1], "liga o ✦ e o menu quando o documento chega, uma vez só")
     igual(v["menu"], [True, False, True, False], "o item entra só no menu da mensagem, logo depois do clique")
     igual(v["nomes"], ["U0ANA01", "U0ANA01", "Ana Prado", "U0SUMIU", "Ana, Bia"], "falha de rede não fica para sempre")
@@ -5857,6 +5860,29 @@ def releitura_junta_as_tarefas_do_mesmo_trabalho():
 
 
 @teste
+def releitura_divide_a_parte_que_junta_varias_coisas():
+    def cad(**x):
+        c = caderno(tarefa(1, "Migrar a Aurora", itens=[
+            {"id": 2, "texto": "Migrar o conteúdo (guias, API e blog)", "feito": None, "fazendo": None, **x},
+            {"id": 3, "texto": "Conferir o conteúdo migrado", "feito": None, "fazendo": 7.0}]))
+        return {**c, "prox": 4}
+    def le(c, *ps, relendo=True):
+        aplicar(c, {"trabalhos": [{"id": 1, "texto": "x", "partes": [{"id": n, "texto": t} for n, t in ps]}]}, relendo=relendo)
+        return [i["texto"] for i in c["tarefas"][0]["itens"]]
+    tres, inteira = ["Migrar os guias", "Migrar a API", "Migrar o blog"], ["Migrar o conteúdo (guias, API e blog)", "Conferir o conteúdo migrado"]
+    for n in (2, None):   # com o número da parte que se divide, ou só pelas palavras dela
+        c = cad()
+        igual(le(c, *[(n, t) for t in tres], (3, "Conferir o conteúdo migrado")), [*tres, "Conferir o conteúdo migrado"])
+        igual(([i["id"] for i in c["tarefas"][0]["itens"]], c["prox"], c["tarefas"][0]["itens"][3]["fazendo"]), ([2, 4, 5, 3], 6, 7.0), "no lugar dela, e o resto como estava")
+        igual(le(c, *[(n, t) for t in tres]), [*tres, "Conferir o conteúdo migrado"], "ler de novo não repete")
+    igual(le(cad(), (2, "Migrar os guias")), inteira, "uma só não é divisão")
+    igual(le(cad(), (None, "Fazer a fatura"), (None, "Mandar a fatura")), inteira, "o que não é dela não entra por aqui")
+    igual(le(cad(seu=True), *[(2, t) for t in tres]), inteira, "o texto que você escreveu fica")
+    igual(le(cad(feito=5.0), *[(2, t) for t in tres]), inteira, "o que já está feito também")
+    igual(le(cad(), *[(2, t) for t in tres], relendo=False), inteira, "só na releitura")
+
+
+@teste
 def mexer_nos_itens_guarda_e_da_para_desfazer():
     from unittest.mock import patch, Mock
     from fio import nucleo
@@ -5956,6 +5982,480 @@ def leitura_explica_as_partes_e_so_a_releitura_junta():
     certo(all("itens_novos" in e["required"] and "itens" in e["properties"]["tarefas_novas"]["items"]["required"] for _, e in vistos), "devia valer")
     igual(I.em_texto({"itens": [{"texto": "a", "feito": 1}, {"texto": "b", "feito": None}, {"texto": "c", "feito": None}]}), " (feito: a · falta: b; c)")
     igual(I.em_texto({}), "")
+
+
+def _ofertas(*a, **k):
+    return _achadas(*a, **k)[0]
+
+
+def _achadas(msgs, tipo="dm", minhas=(), seguidas=(), feitos=None, cache=None, ler=None, recentes=None, promessas=(), agora=AGORA, historico=None):
+    from fio import assumidas
+    v = PD.Varredura(ME, ler or (lambda ch, th, *_: [dict(m) for m in msgs]), {} if cache is None else cache, agora=agora)
+    r = recentes if recentes is not None else [{"id": "D1", "tipo": tipo, "label": "@Rui Campos", "latest": msgs[-1]["ts"], "user": "U0RUI"}]
+    return assumidas.procurar(v, r, list(minhas), set(seguidas), feitos or {}, list(promessas), lambda ch: "#aurora", historico)
+
+
+def _dm(seg, texto, eu=False, partilha=None, **k):
+    return {"ts": f"{AGORA - seg:.6f}", "user": ME if eu else "U0RUI", "userName": "Eu" if eu else "Rui Campos", "eu": eu, "bot": False, "text": texto, "raw": texto,
+            **({"partilha": [partilha]} if partilha else {}), **k}
+
+
+def _enc(ts="1780000000.000100", raw="<@U0RUI> consegue mover as pastas?", **k):
+    return {"channel": "C1", "ts": ts, "thread_ts": ts, "user": "U0ANA", "de": "Ana Prado", "raw": raw, "text": raw.replace("<@U0RUI>", "@Rui Campos"), **k}
+
+
+@teste
+def conversa_que_te_passaram_vira_oferta():
+    # como acontece: encaminhou a thread em que foi marcado, pediu e você disse sim; depois outra, sem você responder
+    msgs = [_dm(9000, "", partilha=_enc()), _dm(8990, "resolve isso aí? os detalhes estão na thread"), _dm(8980, "sim", eu=True),
+            _dm(6000, "essa também", partilha=_enc("1780000500.000200", "Hi <@U0RUI>, could you split the docs?")), _dm(300, "viu o jogo?"), _dm(200, "vi kkk", eu=True)]
+    a, b = _ofertas(msgs)
+    igual((b["channel"], b["root"], b["modo"], b["quem"], b["nota"], b["disse"], b["label"]),
+          ("C1", "1780000000.000100", "passou", "Rui Campos", "resolve isso aí? os detalhes estão na thread", "sim", "#aurora"))
+    igual((a["root"], a["nota"], a["disse"]), ("1780000500.000200", "essa também", ""), "nem precisou responder")
+    pronta = {"channel": "C1", "tipo": "canal", "thread_ts": "1780000000.000100", "ts": f"{AGORA - 100:.6f}", "text": "@Ana Prado done!"}
+    igual([x["root"] for x in _ofertas(msgs, minhas=[pronta])], [a["root"]], "a que você já entregou lá não aparece")
+    igual([x["root"] for x in _ofertas(msgs, minhas=[{**pronta, "text": "ainda não está pronto"}])], [a["root"], b["root"]])
+    igual([x["root"] for x in _ofertas(msgs, seguidas=["C1:" + a["root"]])], [b["root"]], "já acompanha")
+    igual(_ofertas(msgs, seguidas=["C1"]), [], "acompanha o canal inteiro")
+    igual([x["root"] for x in _ofertas(msgs, feitos={a["key"]: 1})], [b["root"]], "você disse que não")
+    igual(_ofertas(msgs, agora=AGORA + 3 * 86400), [], "de dias atrás não volta")
+
+
+@teste
+def viu_o_ultimo_ali_acha_a_mensagem_no_canal():
+    # como acontece: já te passou uma thread do canal; horas depois fala de outra mensagem de lá, que nem marca ninguém
+    canal = [_dm(7200, "The report has the q3 numbers. Is there any reason to keep q3?", user="U0ANA", userName="Ana Prado"),
+             _dm(2000, "Can you please take the q3 numbers out of the report? The q3 ones are old", user="U0ANA", userName="Ana Prado"),
+             _dm(1900, "eu deixaria o q3", eu=True), _dm(1500, "Bom feriado!", user="U0ANA", userName="Ana Prado")]
+    dm = [_dm(9000, "", partilha=_enc()), _dm(8990, "resolve isso aí? os detalhes estão na thread"), _dm(8980, "sim", eu=True),
+          _dm(1000, "olhou a última lá, sem o q3?"), _dm(950, "vi", eu=True)]
+    lidas = []
+
+    def ler(ch, th, *_):
+        lidas.append((ch, th))
+        return [dict(m) for m in (dm if ch == "D1" else [] if th else canal)]
+    cache, dela = {}, {"channel": "C1", "tipo": "canal", "thread_ts": "1780000000.000100", "ts": f"{AGORA - 5000:.6f}", "text": "done!"}
+    for _ in range(2):
+        (x,), (pronta,) = _achadas(dm, minhas=[dela], ler=ler, cache=cache)
+    igual((x["modo"], x["channel"], x["root"], x["texto"][:21], x["quem"], x["autor"], x["nota"]),
+          ("apontou", "C1", canal[1]["ts"], "Can you please take t", "Rui Campos", "Ana Prado", "olhou a última lá, sem o q3?"))
+    igual((pronta["root"], pronta["feita"]["texto"]), ("1780000000.000100", "done!"))
+    igual(lidas, [("D1", None), ("C1", "1780000000.000100"), ("C1", None), ("C1", "1780000000.000100")], "lê uma vez só: a thread pronta, atrás de pedido novo, e o canal")
+    igual(_achadas(dm, minhas=[{**dela, "thread_ts": canal[1]["ts"], "ts": f"{AGORA - 100:.6f}"}], ler=ler, cache=cache)[1][-1]["root"], canal[1]["ts"], "o que você já fez vai para as concluídas")
+    fala = lambda t, c=canal: _ofertas([_dm(9000, "", partilha=_enc()), _dm(1000, t)], minhas=[dela], ler=lambda ch, th, *_: [dict(m) for m in (
+        [_dm(9000, "", partilha=_enc()), _dm(1000, t)] if ch == "D1" else [] if th else c)])
+    igual(fala("vou lá almoçar, quer algo?"), [], "nada a ver com o canal")
+    igual(fala("ali é legal"), [])
+    pede = [*canal, _dm(1200, "could you add the logo?", user="U0ANA", userName="Ana Prado")]
+    igual([x["root"] for x in fala("viu o último lá?", pede)], [pede[-1]["ts"]], "sem palavra em comum, vale o último que pede algo")
+    igual(fala("viu o último lá?"), [], "o último não pede nada")
+    sem = [_dm(1000, "olhou a última lá, sem o q3?")]
+    igual(_ofertas(sem), [], "sem conversa encaminhada antes, não há onde procurar")
+
+
+@teste
+def pedido_novo_depois_do_seu_pronto_vira_oferta():
+    from fio import assumidas, historico
+    # como acontece: você avisou que terminou, pediram mais uma coisa na mesma thread sem marcar você, você levou a um
+    # colega na direta e ele respondeu lá pelos dois
+    raiz = "1780000000.000100"
+    ana = lambda seg, t, **k: _dm(seg, t, user="U0ANA", userName="Ana Prado", **k)
+    done = {"channel": "C1", "tipo": "canal", "thread_ts": raiz, "ts": f"{AGORA - 9000:.6f}", "text": "@Ana Prado done!", "label": "#aurora"}
+    thread = [ana(9900, "Can you update the cover page?"), _dm(9000, "@Ana Prado done!", eu=True), ana(8900, "Thank you!"),
+              ana(8000, "Here are the new photos. Please put them on the last page too"), _dm(4000, "We'll send it on thursday."), ana(3900, "great, thanks!")]
+    pedido = thread[3]["ts"]
+    enc = {"channel": "C1", "ts": pedido, "thread_ts": raiz, "user": "U0ANA", "de": "Ana Prado", "raw": thread[3]["text"], "text": thread[3]["text"]}
+    dm = [_dm(5000, "essa parte fica pra quinta", eu=True, partilha=enc), _dm(4990, "não sei bem o que pediram", eu=True),
+          _dm(4980, "acho que é a capa que você já tinha ajustado", eu=True), _dm(3950, "sim, é só pôr no fim da página"), _dm(3940, "acho que sai rapidinho")]
+    lidas = []
+
+    def ler(t=thread, d=dm):
+        return lambda ch, th, *_: lidas.append((ch, th)) or [dict(m) for m in (d if ch == "D1" else t)]
+    (x,), _ = _achadas(dm, minhas=[done], ler=ler())
+    igual((x["modo"], x["channel"], x["root"], x["ts"], x["quem"], x["disse"], x["com"], x["nota"][:20], x["label"]),
+          ("voltou", "C1", raiz, pedido, "Ana Prado", "@Ana Prado done!", "Rui Campos", "essa parte fica pra ", "#aurora"), "uma oferta só, com as duas pistas")
+    igual((x["resposta"]["quem"], x["resposta"]["texto"]), ("Rui Campos", "We'll send it on thursday."))
+    certo(x["resposta"]["prazo"], "o prazo que o colega deu")
+    txt = assumidas.para_o_claude(x, "Lara Souza", "hoje")
+    certo("trabalho de Lara Souza" in txt and "on thursday" in txt and "a Rui Campos numa mensagem direta" in txt, txt)
+    so = lambda d=[_dm(300, "oi")], t=thread, **k: _achadas(d, minhas=[done], ler=ler(t, d), **k)[0]
+    igual([(y["modo"], y["com"]) for y in so()], [("voltou", None)], "sem a direta também")
+    igual(so(feitos={x["key"]: AGORA}), [], "você disse que não")
+    igual([y["ts"] for y in _achadas(dm, minhas=[done], ler=ler(), feitos={x["key"]: AGORA - 10})[0]], [], "nem pela mensagem que você levou ao colega")
+    igual(so(seguidas=[f"C1:{raiz}"]), [])
+    igual(so(t=thread[:3]), [], "só agradeceram")
+    igual(so(t=[*thread[:4], _dm(4000, "deixa comigo")]), [], "o colega assumiu")
+    igual(so(t=[*thread[:4], _dm(4000, "done, it's live")]), [], "o colega já fez")
+    igual(so(t=[*thread[:4], _dm(3000, "vou ver", eu=True)]), [], "você já respondeu depois")
+    igual(so(t=[*thread[:3], {**thread[3], "mencionaMe": True}]), [], "marcaram você: já está em Responder")
+    igual([y["texto"] for y in so(t=[*thread[:3], ana(8000, "The new files are in the drive"), thread[4]])], ["The new files are in the drive"], "o prazo que o colega deu mostra que era um pedido")
+    # relê de tempos em tempos, e não a cada varredura
+    cache = {}
+    for depois, n in ((0, 1), (60, 1), (700, 2)):
+        lidas.clear() if not depois else None
+        _achadas([_dm(300, "oi")], minhas=[done], ler=ler(), cache=cache, agora=AGORA + depois)
+        igual(sum(1 for ch, _ in lidas if ch == "C1"), n)
+    # o que ficou no histórico também é olhado, mesmo quando o "pronto" foi dito em outro lugar
+    h = {"as:C1:x": {"key": "as:C1:x", "tipo": "passou", "channel": "C1", "thread_ts": raiz, "feito_em": AGORA - 9000, "prova": {"texto": "feito!"}}}
+    igual([(y["modo"], y["disse"]) for y in _achadas([_dm(300, "oi")], ler=ler(d=[_dm(300, "oi")]), historico=h)[0]], [("voltou", "feito!")])
+    feita = historico.da_oferta({**x, "feita": {"ts": f"{AGORA:.6f}", "texto": "done"}})
+    igual((feita["tipo"], feita["origem"]["ts"], feita["origem"]["texto"][:12]), ("voltou", pedido, "Here are the"))
+
+
+@teste
+def pedido_que_voce_levou_a_um_colega_vira_oferta():
+    enc = lambda t="Could you add the logo to the site?", **k: {**_enc(raw=t), **k}
+    fala = lambda *msgs, **k: [(x["modo"], x["com"], x["nota"]) for x in _ofertas(list(msgs), **k)]
+    minha = lambda t, seg=5000, p=None: _dm(seg, t, eu=True, partilha=p)
+    igual(fala(minha("", p=enc()), minha("a gente entrega na sexta", 4990), _dm(4900, "boa")), [("levou", "Rui Campos", "a gente entrega na sexta")])
+    igual(fala(minha("vou fazer isso amanhã", p=enc()), _dm(4900, "boa")), [("levou", "Rui Campos", "vou fazer isso amanhã")])
+    igual(fala(minha("consegue fazer isso até sexta?", p=enc()), _dm(4900, "sim")), [], "você pediu ao colega")
+    igual(fala(minha("isso fica pra quinta", p=enc()), _dm(4900, "deixa comigo")), [], "o colega assumiu")
+    igual(fala(minha("olha que legal", p=enc()), _dm(4900, "boa")), [], "só mostrou")
+    igual(fala(minha("isso fica pra quinta", p=enc("Have a great week!")), _dm(4900, "boa")), [], "não é um pedido")
+    igual(fala(minha("já está pronto", p=enc()), _dm(4900, "boa")), [])
+    passada = [_dm(9000, "resolve isso aí?", partilha=_enc())]
+    igual([len(l) for l in _achadas([*passada, minha("acho que é o que você já tinha ajustado")])], [1, 0], "o que o colega fez não é o seu pronto")
+    igual([len(l) for l in _achadas([*passada, minha("feito, você pode olhar")])], [0, 1])
+    igual(fala(minha("amanhã eu faço", p=enc(user=ME)), _dm(4900, "boa")), [], "a mensagem era sua")
+    trabalho = {"channel": "C1", "tipo": "canal", "thread_ts": enc()["ts"], "ts": f"{AGORA - 90000:.6f}", "text": "looking into it"}
+    igual(len(fala(minha("esse aqui", p=enc("Here are the new files")), _dm(4900, "boa"), minhas=[trabalho])), 1, "a thread em que você já trabalha")
+
+
+@teste
+def a_direta_diz_de_que_conversa_se_falava():
+    ler = lambda msgs: PD.Varredura(ME, lambda *a: [dict(m) for m in msgs], {}, agora=AGORA).rodar([{"id": "D1", "tipo": "dm", "label": "@Rui Campos", "latest": msgs[-1]["ts"], "user": "U0RUI"}], [], [], set())["voce"]
+    (x,) = ler([_dm(5000, "vai ficar pra quinta", eu=True, partilha=_enc(label="#aurora")), _dm(4000, "acho que sai rapidinho")])
+    igual((x["texto"], x["sobre"]["channel"], x["sobre"]["thread_ts"], x["sobre"]["de"], x["sobre"]["label"]), ("acho que sai rapidinho", "C1", "1780000000.000100", "Ana Prado", "#aurora"))
+    igual(ler([_dm(20000, "olha", eu=True, partilha=_enc()), _dm(4000, "bora almoçar?")])[0]["sobre"], None, "horas depois já é outro assunto")
+    igual(ler([_dm(4000, "bora almoçar?")])[0]["sobre"], None)
+
+
+@teste
+def pendencias_por_projeto():
+    import time
+    from unittest.mock import patch
+    from fio import porprojeto
+    p = lambda a, onde="", titulo="", texto="": {"assunto": a, "onde": onde, "titulo": titulo, "texto": texto}
+    pedidos = [p("C1:1.0", "#ext-aurora", "Logo", "Trocar\n o logo"), p("D2:5.0", "@Bia Nunes", "", "separa as páginas do app"), p("ps:1", texto="Comprar café")]
+    igual([x["assunto"] for x in porprojeto.faltam([*pedidos, pedidos[0], "x", {"assunto": 3}, p("")], {"ps:1": {}})], ["C1:1.0", "D2:5.0"], "uma vez cada, só o que falta")
+    igual(len(porprojeto.faltam([p(f"C{n}:1") for n in range(200)], {})), porprojeto.LOTE)
+    igual(porprojeto.linhas(porprojeto.faltam(pedidos, {}))[:42], "I1 · #ext-aurora · Logo: Trocar o logo\nI2 ")
+    igual(porprojeto.nome("  #Aurora  Docs "), "Aurora Docs")
+    igual(porprojeto.nome(None), "")
+    velho, seu = {"nome": "Antigo", "em": 1.0}, {"nome": "Nimbus", "em": time.time(), "seu": True}
+    igual(set(porprojeto.juntar({"a": velho, "b": seu}, {"c": {"nome": "", "em": time.time()}})), {"b", "c"}, "o antigo sai")
+    igual(porprojeto.juntar({"b": seu}, {"b": {"nome": "Aurora", "em": time.time()}})["b"]["nome"], "Nimbus", "o que você escolheu fica")
+    with _estado_local():
+        b = _ponte_sem_slack()
+        b._projetos_falhou, b._nome = 0.0, lambda: "Lara Souza"
+        dito = lambda: {a: x["nome"] for a, x in b.store.data["projeto_de"].items()}
+        with patch("fio.claude._run", return_value={"itens": [{"n": 1, "projeto": "Aurora"}, {"n": 2, "projeto": "Aurora"}, {"n": 9, "projeto": "X"}]}) as run:
+            b.separar_projetos(pedidos)
+            igual(dito(), {"C1:1.0": "Aurora", "D2:5.0": "Aurora", "ps:1": ""}, "o mesmo projeto em conversas diferentes; o que ele pulou fica sem projeto")
+            certo("PROJETOS: (nenhum ainda)" in run.call_args.args[1] and "I2 · @Bia Nunes · -: separa as páginas do app" in run.call_args.args[1], run.call_args.args[1])
+            b.separar_projetos(pedidos)
+            igual(run.call_count, 1, "não pergunta de novo")
+            certo(b.store.projeto_de("C1:1.0", "Nimbus") and not b.store.projeto_de("", "Nimbus"), "você muda")
+            b.separar_projetos([p("C3:1.0", "#geral", "", "aurora")])
+            certo("PROJETOS: Nimbus; Aurora" in run.call_args.args[1], "os nomes que já existem vão juntos, o seu primeiro")
+            b.store.projeto_de("C1:1.0", "", desfazer=True)
+            certo("C1:1.0" not in b.store.data["projeto_de"] and not b.ocupado, "desfazer volta a perguntar")
+            b.store.set_config({"claude_auto": False})
+            b.separar_projetos(pedidos)
+            igual(run.call_count, 2, "leitura automática desligada: só o nome do canal")
+            b.store.set_config({"claude_auto": True})
+            run.return_value = {"_erro": "deu errado"}
+            b.separar_projetos(pedidos)
+            b.separar_projetos(pedidos)
+            igual((run.call_count, "C1:1.0" in b.store.data["projeto_de"]), (3, False), "falhou: espera para tentar de novo")
+
+
+@teste
+def o_que_voce_ja_fez_fica_nas_concluidas():
+    from unittest.mock import patch
+    from fio import historico
+    from fio.store import Store
+    msgs = [_dm(9000, "essa aqui", partilha=_enc())]
+    raiz = "1780000000.000100"
+    done = {"channel": "C1", "tipo": "canal", "thread_ts": raiz, "ts": f"{AGORA - 100:.6f}", "text": "@Ana Prado done!"}
+    abertas, prontas = _achadas(msgs, minhas=[done])
+    igual((abertas, len(prontas)), ([], 1))
+    igual(len(_achadas([*msgs, _dm(50, "feito!", eu=True)])[1]), 1, "ou avisou na própria direta")
+    h = historico.da_oferta(prontas[0])
+    igual((h["texto"], h["quem"], h["autor"], h["conv"], h["prova"]["texto"], h["origem"]["texto"], h["feito_em"]),
+          ("@Rui Campos consegue mover as pastas?", "Rui Campos", "Ana Prado", "#aurora", "@Ana Prado done!", "essa aqui", AGORA - 100))
+    igual(_achadas(msgs, minhas=[done], historico={h["key"]: {**h, "reaberta": AGORA}}), ([{**abertas_x, "key": h["key"]} for abertas_x in _ofertas(msgs)], []), "reaberta: volta a ser oferta")
+    with _estado_local(), patch.object(historico.time, "time", lambda: AGORA):
+        s = Store()
+        certo(s.guardar_historico([h]) and not s.guardar_historico([h]), "guarda uma vez só")
+        s.dispensar(h["key"], desfazer=True)
+        certo(Store().data["historico"][h["key"]]["reaberta"], "reabrir")
+        certo(not s.guardar_historico([h]), "o mesmo aviso não fecha de novo")
+        certo(s.guardar_historico([{**h, "feito_em": AGORA + 60}]) and not s.data["historico"][h["key"]].get("reaberta"), "um aviso novo fecha")
+        # promessa entregue
+        s.data["pendencias"] = {"promessas": [{"key": "pr:C1:5.0", "texto": "mando amanhã", "channel": "C1", "ts": "5.0", "label": "#aurora", "mensagem": "mando amanhã cedo"}]}
+        s.dispensar("pr:C1:5.0")
+        igual(s.data["historico"]["pr:C1:5.0"]["texto"], "mando amanhã")
+        s.dispensar("pr:C1:5.0", desfazer=True)
+        certo("pr:C1:5.0" not in s.data["historico"], "desfazer tira do histórico")
+        # parar de acompanhar não apaga o que já foi feito
+        k = s.seguir("C2", "#nimbus", thread_ts="1.0")
+        s.data["seguidas"][k]["caderno"] = {"tarefas": [{"id": 1, "texto": "Trocar o logo", "dono": "eu", "status": "aberta", "itens": [{"id": 2, "texto": "Exportar", "feito": 1.0}]},
+                                                        {"id": 3, "texto": "Em aberto", "dono": "eu", "status": "aberta"}, {"id": 4, "texto": "Dela", "dono": "Bia", "status": "feita"}]}
+        s.data["feitos"][f"tar:{k}:t1"] = AGORA - 5
+        s.parar(k)
+        dela = [x for x in Store().data["historico"].values() if x.get("de") == k]
+        igual([(x["texto"], x["conv"], len(x["itens"]), x["feito_em"]) for x in dela], [("Trocar o logo", "#nimbus", 1, AGORA - 5)])
+        s.voltar_a_acompanhar(k)
+        certo(not [x for x in s.data["historico"].values() if x.get("de") == k], "Desfazer devolve a conversa, sem repetir")
+        # o que é velho sai, e o tamanho tem limite
+        igual(set(historico.juntar({"v": {"key": "v", "feito_em": AGORA - 90 * 86400}}, [{"key": f"n{n}", "feito_em": AGORA - n} for n in range(200)])),
+              {f"n{n}" for n in range(historico.MAXIMO)})
+
+
+@teste
+def pedido_respondido_vai_para_as_concluidas():
+    from fio import assumidas, historico
+    x = {"key": "aw:C1:1.0", "tipo": "mencao", "channel": "C1", "root": "1.0", "thread_ts": "1.0", "label": "#aurora", "de": "Bia Nunes", "de_id": "U0BIA", "texto": "manda o link?", "ultima_ts": "2.0"}
+    h = historico.da_resposta(x, {"ts": "3.0", "text": "aqui está"})
+    igual((h["key"], h["tipo"], h["quem"], h["texto"], h["prova"]["texto"], h["feito_em"]), ("re:aw:C1:1.0:2.0", "resposta", "Bia Nunes", "manda o link?", "aqui está", 3.0))
+    igual([assumidas.pede_algo(t) for t in ("bom dia", "kkkk", "manda o link", "viu isso?", "valeu!")], [False, False, True, True, False])
+
+
+@teste
+def pedido_tirado_da_fila_guarda_o_texto_e_o_assunto():
+    from fio import historico
+    from fio.store import Store
+    s = Store()
+    s.data.update(historico={}, feitos={})
+    sobre = {"channel": "C1", "thread_ts": "1.0", "ts": "1.5", "texto": "Here are the photos", "label": "#aurora"}
+    x = {"key": "aw:D1", "tipo": "dm", "channel": "D1", "label": "@Rui Campos", "de": "Rui Campos", "de_id": "U0RUI", "texto": "acho que sai rapidinho", "ultima_ts": "5.0", "sobre": sobre}
+    s.data["pendencias"] = {"voce": [x, {**x, "key": "aw:D2"}]}
+    s.dispensar("ok:aw:D1:5.0", titulo="Rui Campos")
+    h = s.data["historico"].get("re:aw:D1:5.0") or {}
+    igual(list(s.data["historico"]), ["re:aw:D1:5.0"], "só o que foi tirado")
+    igual((h["texto"], h["marcada"], h["sobre"], h["prova"], h["feito_em"]), ("acho que sai rapidinho", True, sobre, None, s.data["feitos"]["ok:aw:D1:5.0"]))
+    s.dispensar("ok:aw:D1:5.0", desfazer=True)
+    igual((s.data["historico"], s.data["feitos"]), ({}, {}), "reaberto, sai das concluídas")
+    # o que já tinha sido tirado antes desta versão entra na próxima varredura; o que você respondeu não vira "tirado"
+    igual([y["key"] for y in historico.marcadas([x], {"ok:aw:D1:5.0": 9.0})], ["re:aw:D1:5.0"])
+    igual(historico.marcadas([x], {"ok:aw:D1:4.0": 9.0}), [], "uma mensagem mais nova é outro pedido")
+    s.data["historico"] = {"re:aw:D1:5.0": historico.da_resposta(x, {"ts": "6.0", "text": "ok"})}
+    s.dispensar("ok:aw:D1:5.0", desfazer=True)
+    igual(len(s.data["historico"]), 1, "a resposta que você deu continua lá")
+
+
+@teste
+def abrir_a_oferta_pede_o_resumo_uma_vez():
+    from fio import claude
+    b = _ponte_sem_slack()
+    s = b.store
+    s.data["contextos"] = {}
+    x = {"key": "as:C1:1.0:2.0", "modo": "voltou", "channel": "C1", "root": "1.0", "ts": "2.0", "texto": "mais um arquivo", "quem": "Ana Prado", "disse": "done!", "label": "#aurora"}
+    s.data["pendencias"] = {"assumidas": [x]}
+    pedidos, lidas = [], []
+    msgs = [{"ts": f"{n}.0", "user": "U0ANA", "userName": "Ana Prado", "text": f"mensagem {n} fim"} for n in range(1, 61)]
+    b._call = lambda js, timeout=20: lidas.append(js) or {"ok": True, "messages": [dict(m) for m in msgs]}
+    b._preparar = lambda m: m
+    antes, claude.contexto_oferta = claude.contexto_oferta, lambda *a: pedidos.append(a) or {"titulo": "Subir o arquivo", "resumo": "Falta um arquivo."}
+    try:
+        b.contexto_oferta("as:outra")
+        igual((pedidos, lidas), ([], []), "oferta que não existe mais")
+        b.contexto_oferta(x["key"])
+        b.contexto_oferta(x["key"])
+        igual(len(pedidos), 1, "uma leitura só")
+        c = s.data["contextos"][x["key"]]
+        igual((c["titulo"], c["resumo"], b.ocupado), ("Subir o arquivo", "Falta um arquivo.", {}))
+        certo("mensagem 1 fim" in pedidos[0][3] and "mensagem 60 fim" in pedidos[0][3] and "mensagem 5 fim" not in pedidos[0][3], "o começo da thread e o fim dela")
+        certo("done!" in pedidos[0][2] and "mais um arquivo" in pedidos[0][2], "como o trabalho chegou")
+        s.data["contextos"] = {"as:velha": {"resumo": "x"}}
+        b._call = lambda js, timeout=20: {"ok": False}
+        b.contexto_oferta(x["key"])
+        igual(list(s.data["contextos"]), [x["key"]], "o resumo da oferta que já saiu não fica guardado")
+        certo(s.data["contextos"][x["key"]]["erro"] and len(pedidos) == 1 and not b.ocupado, "sem o Slack, não gasta o Claude")
+    finally:
+        claude.contexto_oferta = antes
+
+
+@teste
+def criar_so_a_tarefa_de_uma_oferta():
+    from fio.store import Store
+    s = Store()
+    s.data.update(historico={}, feitos={}, pessoais={}, contextos={})
+    x = {"key": "as:C1:1.0:2.0", "modo": "voltou", "channel": "C1", "root": "1.0", "ts": "2.0", "msg": "2.0", "texto": "Here are the photos", "quem": "Ana Prado", "quem_id": "U0ANA",
+         "disse": "done!", "label": "#aurora", "resposta": {"quem": "Rui Campos", "texto": "thursday", "prazo": "2027-01-04"}}
+    s.data["pendencias"] = {"assumidas": [x]}
+    s.tarefa_da_oferta(x["key"], "Here are the photos")
+    t = s.data["pessoais"]["local:" + x["key"]]
+    igual((t["texto"], t["prazo"], t["origem"]["ts"], t["origem"]["thread_ts"], t["origem"]["de"]), ("Here are the photos", "2027-01-04", "2.0", "1.0", "Ana Prado"))
+    certo(x["key"] in s.data["feitos"] and not s.data["seguidas"], "a oferta sai e a conversa não é acompanhada")
+    contexto = {"titulo": "Juntar os arquivos", "resumo": "A Ana mandou os arquivos.", "itens": ["Baixar as fotos", " ", "Atualizar o menu"], "prazo": "amanhã"}
+    s.completar_tarefa(x["key"], contexto)
+    t = s.data["pessoais"]["local:" + x["key"]]
+    igual((t["texto"], t["prazo"], t["resumo"], [(i["id"], i["texto"]) for i in t["itens"]]),
+          ("Juntar os arquivos", "2027-01-04", "A Ana mandou os arquivos.", [(1, "Baixar as fotos"), (2, "Atualizar o menu")]), "prazo que não é data não entra")
+    try:
+        s.tarefa_da_oferta(x["key"], "outra vez")
+        certo(False, "a mesma mensagem não vira duas tarefas")
+    except ValueError:
+        pass
+    s.dispensar(x["key"], desfazer=True)
+    s.tirar_tarefa_da_oferta(x["key"])
+    igual((s.data["pessoais"], s.data["feitos"]), ({}, {}))
+    # editou antes de o resumo chegar: o seu título e o seu prazo ficam
+    s.tarefa_da_oferta(x["key"], "Here are the photos")
+    s.planejar({"action": "tarefa_salvar", "key": "local:" + x["key"], "texto": "Ver as fotos da Ana", "prazo": None})
+    s.completar_tarefa(x["key"], {**contexto, "itens": ["Uma coisa só"]})
+    t = s.data["pessoais"]["local:" + x["key"]]
+    igual((t["texto"], t["prazo"], t["resumo"], t.get("itens")), ("Ver as fotos da Ana", None, "A Ana mandou os arquivos.", None))
+    # com o resumo já lido, nasce pronta
+    s.data.update(pessoais={}, feitos={}, contextos={x["key"]: {**contexto, "prazo": "2027-01-05"}})
+    s.tarefa_da_oferta(x["key"], "Here are the photos")
+    t = s.data["pessoais"]["local:" + x["key"]]
+    igual((t["texto"], t["prazo"], len(t["itens"]), "crua" in t), ("Juntar os arquivos", "2027-01-05", 2, False))
+
+
+@teste
+def parar_de_acompanhar_e_ficar_com_as_tarefas():
+    import time
+    from fio.store import Store
+    s = Store()
+    s.data.update(historico={}, feitos={}, pessoais={}, seguidas={}, andamento={}, adiados={})
+    k = s.seguir("C1", "#aurora", thread_ts="1.0")
+    origem = {"ts": "2.0", "de": "Ana Prado", "texto": "Here are the photos", "thread_ts": "1.0"}
+    tarefas = [{"id": 1, "texto": "Juntar os arquivos", "dono": "eu", "status": "aberta", "prazo": "2027-01-04", "origem": origem, "itens": [{"id": 2, "texto": "Baixar", "feito": 5.0, "fazendo": None}]},
+               {"id": 3, "texto": "Já fiz", "dono": "eu", "status": "feita", "feita_em": time.time(), "origem": origem},
+               {"id": 4, "texto": "Do Rui", "dono": "Rui Campos", "status": "aberta", "origem": origem}]
+    s.data["seguidas"][k].update(caderno={"tarefas": tarefas, "prox": 5}, analise={"resumo": "A Ana mandou os arquivos."})
+    comecou = time.time() - 60
+    s.data["andamento"] = {f"tar:{k}:t1": comecou}
+    s.ficar_com_tarefas(k)
+    certo(k not in s.data["seguidas"], "parou de acompanhar")
+    igual([(t["texto"], t["prazo"], t["resumo"], t["itens"][0]["feito"], t["origem"]["channel"], t["origem"]["thread_ts"]) for t in s.data["pessoais"].values()],
+          [("Juntar os arquivos", "2027-01-04", "A Ana mandou os arquivos.", 5.0, "C1", "1.0")], "só o que era seu e estava aberto")
+    igual(s.data["andamento"].get(next(iter(s.data["pessoais"]))), comecou, "continua em Fazendo")
+    certo(s.voltar_a_acompanhar(k), "desfaz")
+    igual((s.data["pessoais"], len(s.data["seguidas"][k]["caderno"]["tarefas"]), s.data["andamento"].get(f"tar:{k}:t1")), ({}, 3, comecou))
+    s.parar(k)
+    s.voltar_a_acompanhar(k)
+    igual(len(s.data["seguidas"]), 1, "parar sem ficar com as tarefas continua como era")
+
+
+@teste
+def a_volta_mostra_os_passos_ate_ler_tudo():
+    b = _ponte_sem_slack()
+    b.store.data["pendencias"] = {"atualizado": 123.0}
+    vistos = []
+    b.on_change = lambda: vistos.append((b.volta or {}).get("passo"))
+    b._na_volta("mencoes")
+    igual(vistos, [], "em dia, nada muda na tela")
+    b._comecar_volta()
+    igual((b.volta, b._quer_pendencias, b._procurar_mencao > 0), ({"passo": "seguidas", "n": 1, "de": 4, "lista": 123.0}, True, True))
+    b._na_volta("mencoes")
+    b._na_volta("pendencias")
+    igual((vistos, b.volta["n"]), (["mencoes", "pendencias"], 4))
+    b._faltou, b._quer_rapida = True, False
+    b._fechar_volta()
+    certo(b.volta and b._quer_rapida, "ficou conversa por ler: continua no próximo ciclo")
+    for _ in range(5):
+        b._fechar_volta()
+    igual(b.volta, None, "mas não para sempre")
+    b._comecar_volta()
+    b._fechar_volta()
+    igual(b.volta, None, "leu tudo")
+    import threading
+    b._ciclo, b._ciclo_lock = lambda: 1 / 0, threading.Lock()
+    b._comecar_volta()
+    try:
+        b.ciclo()
+    except ZeroDivisionError:
+        pass
+    igual(b.volta, None, "um erro não deixa a tela girando")
+
+
+@teste
+def o_que_so_mostraram_ou_voce_recusou_nao_vira_oferta():
+    solta = _enc(raw="Saiu a versão nova do site, pessoal!")
+    igual(_ofertas([_dm(900, "olha que legal", partilha=solta), _dm(800, "show", eu=True)]), [], "só mostrou")
+    igual(len(_ofertas([_dm(900, "consegue conferir isso?", partilha=solta)])), 1, "mostrou e pediu")
+    igual(_ofertas([_dm(900, "pega essa?", partilha=_enc()), _dm(800, "não consigo hoje", eu=True)]), [], "você disse que não dá")
+    igual(_ofertas([_dm(900, "pega essa?", partilha=_enc()), _dm(800, "sim", eu=True), _dm(100, "feito!", eu=True)]), [], "e avisou que terminou")
+    igual(_ofertas([_dm(900, "", partilha=_enc(raw=f"<@{ME}> consegue ver?"))]), [], "marca você: já está em Responder")
+    igual(_ofertas([_dm(900, "", partilha=_enc(user=ME))]), [], "a mensagem é sua")
+    igual(_ofertas([_dm(900, "olha", partilha=_enc())], tipo="grupo"), [], "num grupo pode ser para outra pessoa")
+    igual(len(_ofertas([_dm(900, "quem pega?", partilha=_enc()), _dm(800, "deixa comigo", eu=True)], tipo="grupo")), 1)
+
+
+@teste
+def o_que_voce_disse_que_ia_fazer_vira_oferta():
+    x, = _ofertas([_dm(900, "consegue revisar o guia da Aurora?"), _dm(800, "beleza, vou fazer", eu=True)])
+    igual((x["channel"], x["root"], x["modo"], x["texto"], x["disse"], x["label"]), ("D1", None, "assumiu", "consegue revisar o guia da Aurora?", "beleza, vou fazer", "@Rui Campos"))
+    igual(len(_ofertas([_dm(900, "resolve o link quebrado?"), _dm(800, "ok 👍", eu=True)])), 1, "o ok responde a um pedido")
+    for antes, eu in (("vamos almoçar?", "sim"), ("bom dia", "ok"), ("consegue ver?", "não vou conseguir"), ("consegue ver?", "vou fazer o quê?")):
+        igual(_ofertas([_dm(900, antes), _dm(800, eu, eu=True)]), [], antes + " / " + eu)
+    # numa thread de canal em que marcaram outra pessoa
+    raiz, ts = "1780000000.000100", f"{AGORA - 800:.6f}"
+    fio_ = [{**_dm(9000, "@Rui Campos consegue mover as pastas?"), "ts": raiz, "userName": "Ana Prado", "user": "U0ANA"}, {**_dm(800, "deixa comigo", eu=True), "ts": ts}]
+    minha = {"channel": "C1", "tipo": "canal", "label": "#aurora", "thread_ts": raiz, "ts": ts, "text": "deixa comigo"}
+    lidas, cache = [], {}
+    ler = lambda ch, th, *_: lidas.append((ch, th)) or fio_
+    for _ in range(2):
+        x, = _ofertas([], recentes=[], minhas=[minha], ler=ler, cache=cache)
+    igual((x["root"], x["texto"], x["quem"], x["disse"]), (raiz, "@Rui Campos consegue mover as pastas?", "Ana Prado", "deixa comigo"))
+    igual(lidas, [("C1", raiz)], "a thread é lida uma vez só")
+    for t in ("I'm on it", "tô fazendo isso", "eu resolvo", "I'll take care of it, will do", "me encargo"):
+        igual(len(_ofertas([], recentes=[], minhas=[{**minha, "text": t}], ler=ler)), 1, t)
+    for t in ("quem vai fazer?", "não vou fazer isso", "obrigado!", "feito", "click on it", "deixa comigo?"):
+        igual(_ofertas([], recentes=[], minhas=[{**minha, "text": t}], ler=ler), [], t)
+    igual(_ofertas([], recentes=[], minhas=[minha], ler=ler, promessas=[{"ts": ts}]), [], "com prazo já está em Prometi")
+
+
+@teste
+def oferta_gasta_pouco_do_slack():
+    msgs, lidas, cache = [_dm(900, "", partilha=_enc())], [], {}
+    ler = lambda *a: lidas.append(a) or [dict(m) for m in msgs]
+    r = lambda ts: [{"id": "D1", "tipo": "dm", "label": "@Rui Campos", "latest": ts, "user": "U0RUI"}]
+    for quando, latest in ((0, "a"), (60, "a"), (120, "b"), (400, "b"), (460, "b")):
+        latest = f"{AGORA - (900 if latest == 'a' else 0):.6f}"
+        igual(len(_ofertas(msgs, recentes=r(latest), cache=cache, ler=ler, agora=AGORA + quando)), 1)
+    igual(len(lidas), 2, "só quando a direta muda, e no máximo a cada 5 minutos")
+    cache["as:D1"]["regras"] = 1
+    _ofertas(msgs, recentes=r(f"{AGORA:.6f}"), cache=cache, ler=ler, agora=AGORA + 470)
+    igual(len(lidas), 3, "regras novas: relê uma vez o que já tinha lido")
+
+
+@teste
+def acompanhar_a_oferta_conta_ao_claude_como_o_trabalho_chegou():
+    from unittest.mock import patch, Mock
+    from fio import assumidas, claude, nucleo
+    from fio.store import Store
+    x = {"modo": "passou", "quem": "Rui Campos", "nota": "resolve isso aí?", "disse": "sim", "ts": "1780000000.0", "texto": "move the folders", "com": None, "resposta": None}
+    dito = assumidas.para_o_claude(x, "Lara", "30/12")
+    certo(all(t in dito for t in ("Rui Campos encaminhou esta conversa para Lara", "resolve isso aí?", "“sim”", "passou a ser de Lara")), dito)
+    certo("Lara assumiu" in assumidas.para_o_claude({"modo": "assumiu", "disse": "deixa comigo"}, "Lara", "30/12"), "devia valer")
+    vistos = []
+    with patch.object(claude, "_run", lambda system, prompt, schema, **kw: vistos.append((system, prompt)) or {"titulo": "x"}):
+        claude.ler_conversa("Lara", "#aurora", "", "", "#1 …", [], primeira=True, passada=dito)
+        claude.ler_conversa("Lara", "#aurora", "", "", "#1 …", [], primeira=True)
+    igual(["Como chegou a Lara" in s and dito in p for s, p in vistos], [True, False])
+    with _estado_local():
+        s = Store()
+        s.data["pendencias"] = {"assumidas": [{**x, "key": "as:C1:1.0:2.0", "channel": "C1", "root": "1.0", "label": "#aurora"}]}
+        n = nucleo.Nucleo.__new__(nucleo.Nucleo)
+        n.store, n.bridge, n._push, n._resultado, n.bandeja = s, Mock(), Mock(), Mock(), None
+        faz = lambda **m: n._mensagem(json.dumps({"action": "assumida", "key": "as:C1:1.0:2.0", **m}))
+        faz(seguir=False)
+        certo(not n.bridge.pedir_seguir.called and "as:C1:1.0:2.0" in Store().data["feitos"], "o Não fica guardado")
+        faz(desfazer=True)
+        igual(Store().data["feitos"], {})
+        with patch.dict(os.environ, {"FIO_SEM_PONTE": ""}):
+            faz(seguir=True)
+        igual(n.bridge.pedir_seguir.call_args.args[0], "C1")
+        igual(n.bridge.pedir_seguir.call_args.kwargs["passada"], x)
+        s.seguir("C1", "#aurora", thread_ts="1.0", passada=x)
+        igual(Store().data["seguidas"]["C1:1.0"]["passada"], x)
 
 
 def main() -> int:

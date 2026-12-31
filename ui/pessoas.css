@@ -141,3 +141,18 @@
   .evento-pessoa time{grid-column:2}
   .evento-pessoa .tx2{grid-column:2}
 }
+/* filtros, projeto e resumo da página de alguém (pessoafiltros.js) */
+.cab-frentes{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px 14px;margin:26px 0 10px}
+.cab-frentes h3.rotulo-fio{margin:0}
+.cab-frentes .resumo-fila{margin:3px 0 0}
+.pessoa .filtros{margin-bottom:14px}
+.projeto-pessoa{margin:0 0 22px}
+.projeto-pessoa>.cab-quadro{margin-bottom:2px}
+.projeto-pessoa+.projeto-pessoa{padding-top:16px;border-top:1px solid var(--line)}
+.projeto-pessoa .frente{margin-left:41px}
+.projeto-pessoa .frente .fh .av{display:none}
+.projeto-pessoa .frente .fc{padding-left:0}
+.projeto-pessoa>.cab-quadro+.frente{padding-top:0}
+.projeto-frente{color:var(--muted)}
+@container (max-width:560px){ .projeto-pessoa .frente{margin-left:0} .cab-frentes .controles-fila{width:100%} }
+.cab-frentes .agrupar span{display:inline}

@@ -287,6 +287,18 @@
     if (ta) t += (t ? "\n" : "") + ta;
     return t;
   }
+  // as mensagens do Slack que esta encaminhou (ou cujo link ela colou): de onde são, e o que dizem
+  function partilhadas(x) {
+    const out = [];
+    for (const a of x.attachments || []) {
+      const l = a && (a.is_share || a.is_msg_unfurl) && /\/archives\/([A-Z0-9]+)\/p(\d{10})(\d{6})/.exec(a.from_url || "");
+      if (!l) continue;
+      const th = /[?&]thread_ts=([\d.]+)/.exec(a.from_url);
+      out.push({ channel: a.channel_id || l[1], ts: a.ts || l[2] + "." + l[3], thread_ts: th ? th[1] : null, user: a.author_id || null,
+                 de: a.author_name || "", text: corta(a.text || a.fallback || "", 600), label: a.channel_name ? "#" + a.channel_name : null });
+    }
+    return out.length ? { partilha: out.slice(0, 5) } : {};
+  }
   function useful(x) {
     return x && x.type === "message" && textOf(x) &&
       (x.subtype == null || x.subtype === "thread_broadcast" || x.subtype === "file_share");
@@ -303,6 +315,7 @@
       avatar: avatarCache[x.user] || null,
       text: canais(textos[i]),   // "<#C…|>" vira "<#C…|releases>": a ponte escreve "#releases"
       bot: !!(x.bot_id || x.subtype === "bot_message") || x.user === "USLACKBOT",   // app (GitHub, CI, alerta)
+      ...partilhadas(x),
       reply_count: x.reply_count || 0,
       thread_ts: x.thread_ts && x.thread_ts !== x.ts ? x.thread_ts : null,
       permalink: permalink(channel, x.ts, x.thread_ts),

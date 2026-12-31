@@ -51,10 +51,17 @@ pediu, falta responder, fazendo, feito). Clique em *Fazendo* para marcar que
 começou e na bolinha ao lado do título para concluir. O que está com outras pessoas aparece apagado,
 sem contar para você. Dentro do Slack a tela abre por urgência, e as tarefas do mesmo
 pedido (ou da mesma thread) ficam num cartão só, onde está a mais urgente. O botão
-*Conversa* ou *Urgência*, no alto, troca o jeito de organizar. Filtre por palavras do
+no alto troca o jeito de organizar: *Por urgência*, *Por projeto* ou *Por conversa*. As concluídas seguem o mesmo jeito.
+Filtre por palavras do
 pedido, da pessoa ou da conversa, com ou sem acentos. Clique no título para ver a origem, o histórico e as ações disponíveis.
 Em janelas estreitas ou com o painel fechado, os detalhes aparecem na própria lista.
 
+- **Por projeto** junta num quadro o que é do mesmo cliente ou produto, mesmo em threads, canais e conversas diretas
+  diferentes. O Claude diz de que projeto é cada pendência a partir do nome da conversa, do assunto e de uma linha do
+  texto; cada uma é perguntada uma vez, só com essa tela aberta e a leitura automática ligada. Sem ele, vale o nome do
+  canal. O que não é de projeto nenhum fica em *Sem projeto*. Se ele errar, abra o cartão e clique no nome do projeto
+  (ou use o botão direito) para mudar: a sua escolha fica. No pé do quadro, *2 concluídas* mostra ali mesmo o que já foi
+  feito naquele projeto.
 - **Responder** distingue os pedidos de hoje dos anteriores. Menções na mesma
   thread aparecem juntas, a mais recente primeiro. Uma mensagem encontrada
   pelo grupo e pela busca aparece uma vez. Clique na mensagem para ir até ela
@@ -90,6 +97,40 @@ o Claude.
 Um pedido e a tarefa que saiu dele são uma pendência só, com a etapa *Falta
 responder*. Concluir encerra os dois. *Já respondi* tira só o aviso de resposta e
 mantém a tarefa.
+
+### O que parece ter ficado com você
+
+Às vezes o trabalho chega sem ninguém marcar você: um colega encaminha uma conversa em
+que foi marcado, fala depois de outra mensagem de lá ("viu o último ali?"), ou você
+responde "deixa comigo" numa thread que o Fio não acompanha. Também conta o pedido novo que
+chega numa thread em que você já tinha avisado que terminou, e o pedido que você leva a um
+colega ("isso vai ficar pra quinta"). Se o colega já respondeu por vocês ("a gente
+entrega na segunda"), a resposta e o prazo aparecem junto.
+Nesses casos aparece **Parece que você assumiu**, no alto de Pendências e em Meu dia.
+Clique no cartão para saber do que se trata sem sair dali: um resumo do Claude e as
+mensagens que levaram a isso, na ordem; clicar numa delas abre aquela mensagem no Slack.
+**Acompanhar** pede ao Claude para anotar as suas tarefas e continuar lendo o que chegar
+naquela conversa. **Criar tarefa** faz só a tarefa, com o título, os itens e o prazo que o
+Claude tira de uma única leitura, sem acompanhar nada. **Não** tira da lista. Se você já
+acompanha a conversa e quer só a tarefa, clique nela com o botão direito e escolha
+**Parar de acompanhar e manter a tarefa**. É só uma oferta: não conta como pendência, e sem o seu clique o Claude não
+lê nada. Se você já avisou na conversa que terminou, ela vai direto para as concluídas.
+
+### Saber se a lista está em dia
+
+Ao abrir o Fio, ou quando o computador volta de um descanso, a faixa **Lendo o que chegou
+no Slack** mostra o que está sendo lido e de que horas é o que você ainda vê. Ela some
+quando tudo foi lido. Depois, ao lado das abas, fica há quanto tempo o Slack foi lido, ou
+qual conversa o Claude está lendo naquele momento.
+
+### Rever o que já foi feito
+
+No pé de Pendências, **Concluídas** mostra o que você fez com os mesmos cartões do que
+está em aberto. Clique em um para ver o pedido, os itens, o resumo da conversa e como
+terminou, sem reabrir nada; **Reabrir** traz a tarefa de volta. Entram as tarefas que você
+ou o Claude concluiu, as promessas entregues, os pedidos que você respondeu e o que te
+passaram e você avisou que terminou. O que não é de uma conversa acompanhada fica por 60
+dias.
 
 ### Marcar as partes de um trabalho
 
@@ -314,7 +355,11 @@ lista de conversas diretas até **Pessoas** na lateral ou clique em **Adicionar
 
 Em **Pessoas → Todas**, clique no nome de alguém em **Minha equipe**. Na ficha,
 **Entregas e pedidos nos canais** reúne os compromissos em aberto e as respostas
-que a pessoa deve ou aguarda. Essa seção aparece quando há itens em aberto.
+que a pessoa deve ou aguarda, num quadro por projeto, com um resumo de cada assunto.
+Os filtros mostram só o que ela precisa responder, as tarefas, o que prometeu, o que
+aguarda ou o que já entregou, e **Todos os projetos** deixa um projeto só na tela. O
+botão ao lado troca para *Por urgência*, e o ícone de pasta corrige o projeto.
+Abrir a ficha busca na hora o que a pessoa acabou de escrever.
 Quando algo foi resolvido fora do Slack, marque você: **Marcar como entregue**,
 **Já respondeu** ou **Já recebeu**. Nada é enviado no Slack, e *Desfazer* volta
 atrás.
@@ -441,8 +486,8 @@ rever a introdução, abra os Ajustes na janela do Fio.
 **Linux**: do pacote (`fio-<versão>-linux.tar.gz`, na página de versões do GitHub):
 
 ```bash
-tar -xzf fio-0.7.0-linux.tar.gz
-cd fio-0.7.0-linux
+tar -xzf fio-0.7.1-linux.tar.gz
+cd fio-0.7.1-linux
 ./instalar.sh
 ```
 
@@ -653,6 +698,8 @@ tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em
 | `fio/calendario.py` | suas reuniões, a partir do que o app Google Calendar do Slack mostra |
 | `fio/store.py` | estado em `~/.local/share/fio/state.json` |
 | `fio/tema.py` | temas Claro e Grafite e integração com o Zed |
+| `fio/historico.py` | o que já foi feito e não está no caderno de uma conversa acompanhada |
+| `fio/assumidas.py` | o trabalho que te passaram sem marcar, ou que você disse que ia fazer: só oferece acompanhar |
 | `fio/itens.py` | os itens de uma tarefa: marcar, ordenar, reescrever e tirar |
 | `fio/pessoais.py` | validação de tarefas locais e da mensagem de origem |
 | `fio/rotinas.py` | rotinas: que dia cai cada uma, o aviso na hora, a thread do dia e a mensagem escrita a pedido |
@@ -674,6 +721,9 @@ tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em
 | `ui/js/horarios.js` | limites do dia, segundo fuso e preferências de exibição |
 | `ui/js/pessoais.js` | editor, foco diário e vínculo com a mensagem |
 | `ui/js/agora.js` | fila unificada, quadros por conversa com as etapas, filtros, detalhes, conclusão e histórico |
+| `ui/js/concluidas.js` | as concluídas, com o mesmo cartão das abertas |
+| `ui/js/porprojeto.js` | os quadros por projeto e a mudança de projeto na mão |
+| `ui/js/pessoafiltros.js` | a ficha de alguém: filtros, projeto e resumo |
 | `ui/js/itens.js` | o cartão aberto de um trabalho e os itens dele: marcar, arrastar, adicionar |
 | `ui/js/adiados.js` | escolha de data, retorno, avisos de prazo e adiamento em lote |
 | `ui/js/telas.js` | navegação, fechar o dia, seu jeito, ajustes, boas-vindas |

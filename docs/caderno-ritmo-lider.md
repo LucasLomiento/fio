@@ -181,16 +181,81 @@ não acompanhada oferece "Acompanhar com o Claude".
 
 - Tarefa sua (do caderno ou criada por você) pode ter `itens: [{id, texto, feito, fazendo, novo?, prova?, nao_por?, origem?, seu?}]`
   e `tirados` (`fio/itens.py`). Os números saem da mesma contagem das tarefas: para o Claude, `  T6 · parte de T5 · texto (feita)`.
-- **Leitura** (regras 4): `tarefas_novas[].itens` cria as partes (só com duas ou mais, só nas suas); `itens_novos: [{tarefa, texto,
+- **Leitura** (regras 5): `tarefas_novas[].itens` cria as partes (só com duas ou mais, só nas suas); `itens_novos: [{tarefa, texto,
   msg}]` acrescenta a um trabalho aberto ou feito; `tarefas_conferidas` tem uma linha por parte aberta. O Claude marca partes, com a
   mensagem que prova; nunca conclui um trabalho que tem itens. Na releitura, `trabalhos: [{id, texto, partes:[{id, texto}]}]` junta
-  tarefas soltas do mesmo trabalho (`_juntar`), sem perder o que já estava marcado e sem misturar prazos diferentes.
+  tarefas soltas do mesmo trabalho (`_juntar`), sem perder o que já estava marcado e sem misturar prazos diferentes. Nenhum
+  item pode ser uma lista: na tarefa que já tem itens, a releitura divide o que junta várias coisas, no lugar (`_partir`).
 - **Reabrir** (`_mais_uma`): um item novo num trabalho concluído só o traz de volta se a mensagem ainda não tinha sido lida ou é de
   depois da conclusão. As partes de antes ficam feitas; a chave sai de `feitos`, `adiados` e `dia.resolvidas` (`store.tarefa_voltou`).
 - **Na janela**: `{action:'item', key, op, …}` com `op` = `novo{texto}`, `marcar{item, feito?, fazendo?}`, `ordem{ids}`,
   `texto{item, texto}`, `tirar{item}`, `voltar{item}` ou `visto`. A tela (`ui/js/itens.js`) muda na hora e o estado chega depois; durante um
   arrasto nada é redesenhado. Seu texto e sua ordem valem nas leituras seguintes; o que você tirou não volta por um pedido antigo.
 - Quem conclui é a bolinha do título. Com tudo marcado ela fica verde e o cartão continua na fila.
+
+## 3b3. "Parece que você assumiu" (30/12/2026)
+
+- `fio/assumidas.py`, chamado no fim da varredura, sem Claude. Duas origens: `modo:'passou'` (numa direta ou grupo, alguém encaminhou uma
+  mensagem em que ele mesmo está marcado, ou pediu algo junto; o seu "sim" é opcional) e `modo:'assumiu'` ("deixa comigo", "tô fazendo",
+  "I'm on it" numa thread de canal; ou isso, ou um "sim", logo depois de um pedido numa direta). Frase com prazo já é promessa.
+- `modo:'apontou'`: depois de te passar uma conversa, a pessoa fala de outra mensagem ("olhou a última lá, sem o q3?"). O Fio lê o canal e a
+  thread daquela conversa uma vez (cache `as:ap:<canal>:<ts>`) e fica com a mensagem que tem as mesmas palavras raras ("q3"), a mais nova;
+  sem palavra em comum, só se ela disse "o último" e ele pede algo.
+- `modo:'voltou'`: pedido novo numa thread em que você já tinha dito que terminou ("done!"), sem marcar você (com marcação, está em Responder). As
+  threads vêm das suas mensagens e do histórico; até 8, dos últimos 7 dias, relidas a cada 10 min no primeiro dia e depois a cada hora (cache
+  `vo:<canal>:<raiz>`). Não oferece quando outra pessoa já fez ou disse que faz. `resposta:{quem, texto, prazo}` é o que um colega respondeu por vocês.
+- `modo:'levou'`: você encaminhou um pedido a um colega e falou de quando vão fazer ("fica pra quinta"), ou é de uma thread em que você já
+  trabalha. Pedir que ele faça, ou ele dizer que faz, não conta. `com` = o colega. Com um `voltou` da mesma thread, vira uma oferta só.
+- O "Não" vale para tudo o que já estava naquela thread; um pedido posterior volta a ser oferta.
+- `D.pendencias.voce[].sobre = {channel, thread_ts, ts, de, texto, label}`: numa direta, a mensagem de outra conversa de que se falava até 2 h antes.
+  O cartão diz "sobre #canal", e o projeto da direta é o daquela conversa (`assuntoDe`).
+- `D.pendencias.assumidas = [{key:'as:<canal>:<raiz>:<ts>', modo, channel, root|null, ts, texto, quem, quem_id, avatar, nota, disse, label}]`, até 5,
+  dos últimos 2 dias. Some quando você acompanha, diz que não ou recusa na conversa; se avisa que está pronto, vai para o histórico. Mensagem solta num canal não entra
+  (acompanhar seria o canal inteiro).
+- Gasto: uma `conversations.history` por direta que mudou, no máximo a cada 5 min, dentro do orçamento da varredura (cache `as:<canal>`).
+- Abrir o cartão (`abrirOferta`) manda `{action:'contexto_oferta', key}`: `bridge.contexto_oferta` lê a thread (a primeira e as 39 últimas) e uma
+  chamada do Haiku devolve `D.contextos[key] = {titulo, resumo, t}` ou `{erro, erro_t}`, guardado até a oferta sair. Com a leitura automática
+  desligada, só no botão. `falasOferta` monta as falas com `disse_ts`, `nota_ts`, `msg`, `resposta.ts` e `direta` (o canal da direta).
+- `{action:'assumida', key, tarefa:true, texto}`: só a tarefa pessoal, de chave `local:<key da oferta>` e campo `oferta`. Sem resumo ainda, nasce
+  `crua` (a mensagem no lugar do título) e `pessoais.completar` põe título, itens, prazo e `resumo` quando ele chega; editar a tarefa tira a marca.
+- `{action:'ficar_com_tarefas', chave}`: para de acompanhar e copia as suas tarefas abertas do caderno para as pessoais (`store.ficar_com_tarefas`);
+  `voltar_a_acompanhar` desfaz os dois.
+- `{action:'assumida', key, seguir}` ou `{…, desfazer:true}`. Ao acompanhar, `seguida.passada = {modo, quem, nota, disse, ts, texto, com, resposta}` vai em toda leitura como
+  "Como chegou a …" (`claude.ler_conversa(passada=…)`): sem isso o Claude daria a tarefa a quem foi marcado.
+
+## 3b4. Histórico e concluídas (30/12/2026)
+
+- `D.historico = {key: {key, tipo:'passou'|'apontou'|'assumiu'|'resposta'|'prometi'|'tarefa', texto, channel, thread_ts, conv, quem, autor, origem, prova,
+  itens?, feito_em, reaberta?}}` (`fio/historico.py`): 60 dias, até 150. Só o que não tem caderno: ofertas que você avisou que terminou (`as:`), pedidos
+  respondidos (`re:<pedido>:<ts>`; conversa solta não entra), promessas (`pr:`) e as feitas de uma conversa que você parou de acompanhar (`hist:`).
+- Reabrir é `{action:'dispensar', key, desfazer:true}`; a `as:` fica com `reaberta` e volta a ser oferta até você avisar de novo que terminou.
+- O pedido tirado da fila com um clique (`ok:<pedido>:<ts>`) entra como `re:<pedido>:<ts>` com `marcada:true` e `sobre`, na hora
+  (`store.dispensar`) e na varredura (`historico.marcadas`, para o que foi tirado antes disso existir). Reabrir usa a chave `ok:`.
+- `ui/js/concluidas.js` junta isso às tarefas feitas e monta itens com `fechado:{t, prova, voltar…}`; `linhaFila` e `detalheFila` desenham os dois casos.
+
+## 3b4b. Em dia com o Slack (30/12/2026)
+
+- `D.volta = {passo:'seguidas'|'mencoes'|'recentes'|'pendencias', n, de, lista}` do momento em que o Slack conecta (ou mais de 10 min sem ciclo) até
+  a varredura não deixar nada por ler; `null` em dia. `lista` é a hora da lista que ainda está na tela. Nessa volta todos os passos rodam, a
+  janela recebe o que cada um trouxe, e a varredura lê até 15 conversas por vez (8 no resto do tempo), por no máximo 6 ciclos.
+- `voltaHTML` (faixa), `claudeLendo` e, dentro do Slack, `sinalFaixa` ao lado das abas.
+
+## 3b5. Por projeto (30/12/2026)
+
+- `UI.quadros`: `false` (urgência), `true` (conversa) ou `'projeto'`; em `localStorage['fio.quadros']`, `0`, `1` e `2`. As concluídas usam o
+  mesmo agrupamento (`concluidasFila`); por urgência, continuam por dia.
+- `D.projeto_de = {assunto: {nome, em, seu?}}` (`fio/porprojeto.py`), com assunto = `canal:thread`, `canal:mensagem` fora de thread, ou a chave da
+  tarefa anotada no Fio. Nome vazio = não é de projeto nenhum. 120 dias, até 800.
+- Ordem do que vale (`projetoDe`, ui/js/porprojeto.js): o projeto das suas notas, `projeto_de` (o seu não é trocado pelo Claude) e, sem resposta, o nome do
+  canal sem as palavras comuns ("ext-aurora-docs" → Aurora). Nomes com as mesmas palavras são o mesmo projeto (`idProjeto`).
+- `{action:'separar_projetos', itens:[{assunto, onde, titulo, texto}]}`: a janela manda, com essa tela aberta, até 60 assuntos sem resposta. Uma chamada
+  ao Haiku por vez (`D.ocupado.projetos`), com os nomes que já existem; falha espera 5 min; nada com a leitura automática desligada ou em pausa.
+- No pé do quadro, `feitasDoQuadro` repete as concluídas do projeto. Lá a chave é `no-quadro:<chave>` (a de verdade em `i.original`), para abrir uma
+  sem abrir a outra; reabrir usa a chave de verdade (`fechado.voltar`).
+- Na página de alguém (`ui/js/pessoafiltros.js`), cada frente vira um item (`itemDaFrente`) e usa as mesmas contas. O pedido ao Haiku só sai depois que
+  o Claude leu a página (`entender_pessoa`), com o título e o resumo. `localStorage['fio.pessoa.ordem']`: `projeto` (padrão) ou `urgencia`.
+  `{action:'ver_pessoa', id}` atualiza aquela pessoa ao abrir a página, se o último dado tem mais de 1 min.
+- `{action:'projeto_de', assunto, projeto}` ou `{…, desfazer:true}`; nas suas notas, `projeto_da_nota`.
 
 ## 3c. Pedir ao Claude (22/12/2026)
 

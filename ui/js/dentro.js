@@ -83,7 +83,7 @@ document.addEventListener('click',e=>{
 
 // ---------- o visual ----------
 // Um cartão por grupo, uma cor por tipo e a foto de quem pediu. Em Meu dia, o que fazer de um lado e a agenda do outro.
-UI.quadros=localStorage.getItem('fio.quadros')==='1';   // aqui a lista começa por urgência
+UI.quadros=({'1':true,'2':'projeto'})[localStorage.getItem('fio.quadros')]||false;   // aqui a lista começa por urgência
 colunasQuadros=n=>Math.max(1,Math.min(2,n,Math.floor(($('.home')?.clientWidth||$('#main').clientWidth)/760)));
 const NADA_SEU=T`Você`;
 // quem aparece na linha: quem pediu ou, no que você aguarda, de quem é a vez
@@ -111,11 +111,11 @@ function trilha(i){
 }
 function metaLinha(i,canal=true,passos=false){
   const quem=quemDaLinha(i), espero=i.tipo==='outros', foto=quem?avatar(fotoDe(i,quem),quem,'xs'):'', direta=i.x?.tipo==='dm' || i.alvo.channel?.startsWith('D') || i.onde?.startsWith('@');
-  const onde=i.kind==='pessoal'?T`Tarefa pessoal`:i.c?.notas?(canal?i.onde:i.projetoNoTitulo?'':i.projeto):canal && !direta?i.onde:'';
+  const onde=i.lugar!==undefined?i.lugar:i.kind==='pessoal'?(i.origem?.conv && i.onde)||T`Tarefa pessoal`:i.c?.notas?(canal?i.onde:i.projetoNoTitulo?'':i.projeto):canal && !direta?i.onde:i.x?.sobre?T`sobre ${lugarSobre(i.x.sobre)}`:'';
   const selo=(t,cor='',av='')=>`<span class="selo ${cor}">${av}${esc(t)}</span>`;
-  const selos=[fazendoDesde(i)?selo(T`Fazendo`,'tarefas'):'', i.pedido?selo(T`Falta responder`,'precisa'):'',
+  const selos=i.fechado?[]:[fazendoDesde(i)?selo(T`Fazendo`,'tarefas'):'', i.pedido?selo(T`Falta responder`,'precisa'):'',
     !espero?'':i.avisado?selo(T`Hora de conferir`,'warn',foto):selo(quem?T`Aguardando ${primeiroNome(quem)}`:T`Aguardando`,'',foto)];
-  const trabalho=ehTrabalho(i), notas=(i.notas||[]).filter(n=>n && !(passos && i.duvida && n===T`de qual projeto?`)).map(n=>`<span${n===T`bloqueante`?' class="warn"':''}>${esc(n)}</span>`);
+  const trabalho=ehTrabalho(i)||!!i.fechado, notas=(i.notas||[]).filter(n=>n && !(passos && i.duvida && n===T`de qual projeto?`)).map(n=>`<span${n===T`bloqueante`?' class="warn"':''}>${esc(n)}</span>`);
   // o trabalho mostra o andamento; os passos dele são os itens, no cartão aberto
   if(trabalho) return `<span class="meta-fila"><span class="quem-fila">${foto}${esc(etapasDe(i)[0].t)}</span>${onde?`<span class="canal-fila">${esc(onde)}</span>`:''}${miniProgresso(i)}${selos.join('')}${notas.join('')}${passos?escolhaProjeto(i):''}</span>`;
   return `<span class="meta-fila">${passos?'':selos.join('')}${onde?`<b>${esc(onde)}</b>`:''}${passos?trilha(i):`<span class="quem-fila">${espero?'':foto}${esc(etapasDe(i)[0].t)}</span>`}${notas.join('')}</span>`;
@@ -127,10 +127,10 @@ function semMeuNome(t){
 }
 function linhaCartao(i,{quadro=false,ir=false}={}){
   const k=registrar(i.kind==='cobrar'?'cobrar':TIPO_ITEM[i.tipo],i), ativa=!ir && UI.expandido===k;
-  const marca=ehTrabalho(i)?bolinha(i):peca(i);
+  const marca=i.fechado?bolinhaFeita(i):ehTrabalho(i)?bolinha(i):peca(i);
   const comPrazo=i.pi.cls && i.rotulo===i.pi.txt, quando=comPrazo?i.pi.curto||i.rotulo:i.rotulo===T`sem prazo`?'':i.rotulo;
   const foco=i.prioridade?`<span class="foco-marca" role="img" title="${T`Foco de hoje`}" aria-label="${T`Foco de hoje`}">${ICON.flag}</span>`:'';
-  return `<div class="item-fila${ativa?' ativa':''}" data-item="${esc(k)}">
+  return `<div class="item-fila${ativa?' ativa':''}${i.fechado?' fechada':''}" data-item="${esc(k)}">
     <div class="linha-fila" ${ir?`data-ir-item="${esc(k)}"`:'data-it="escolher"'}>${marca}<div class="corpo-fila">
       <button class="texto-fila" ${ir?'':`aria-expanded="${ativa}"`}><span>${esc(semMeuNome(i.tituloFila||i.texto))}${seloNovos(i)}</span>${
         i.topico?`<span class="previa-fila">${esc(semAssunto(i.texto,i.topico))}</span>`:''}</button>${metaLinha(i,!quadro,!ir)}</div>
@@ -248,7 +248,7 @@ renderInicio=M=>{
       <p class="resumo-fila">${d.minhas.length+d.esperas.length?contagemFila([...d.minhas,...d.esperas]):''}</p>
       ${sugestao.titulo===T`Fechar o dia`?'':`<button class="btn ghost sm" data-sel="dia">${ICON.moon} ${T`Fechar o dia`}</button>`}</header>
     <div class="colunas-dia"><div>
-      ${proximoPasso(d,sugestao)}${rotinasDoDia()}
+      ${proximoPasso(d,sugestao)}${rotinasDoDia()}${ofertasHTML()}
       ${grupos.map(g=>cartao(esc(g.nome),g.itens,'lista:agora',corGrupo(g.nome))).join('')}
     </div><div>
       <section class="agenda-dia cartao">${relogiosDia(d)}${diaEscolhido()?outroDia(diaEscolhido()):`<p class="frase-dia">${esc(fraseAgenda(d))}</p>
@@ -262,6 +262,14 @@ renderInicio=M=>{
 function fraseAgenda(d){ return fraseDia({...d,atrasadas:0,hoje:0}); }
 
 // ---------- a faixa de cima ----------
+// Se o Fio está em dia: lendo o Slack (a linha embaixo das abas), o Claude numa conversa, ou há quanto tempo leu.
+function sinalFaixa(){
+  const s=(ponto,t,cls='')=>`<span class="sinal-fio${cls}" title="${esc(t)}">${ponto}<span>${esc(t)}</span></span>`, gira='<span class="spin"></span>';
+  if(!D.slack_ok) return conferindo()?s(gira,T`Conferindo o Slack…`):s('<span class="dot err"></span>',T`Slack desconectado`,' warn');
+  if(slackSemResposta()) return s('<span class="dot warn"></span>',T`Slack sem resposta desde ${D.ultimo_ciclo>agora()-86400?hhmm(D.ultimo_ciclo):rel(D.ultimo_ciclo)}`,' warn');
+  if(claudeLendo()) return s(gira,claudeLendo());
+  return voltaSlack() || !D.ultimo_ciclo?'':s('<span class="dot ok"></span>',T`Slack lido ${haQuanto(D.ultimo_ciclo)}`);
+}
 const faixa=document.createElement('header');
 faixa.id='faixa';
 $('#main').before(faixa);
@@ -279,10 +287,11 @@ function pintarFaixa(){
   const recado=avisoClaude()||avisoAtualizacao(D.atualizacao);
   const html=`<div class="linha-faixa"><nav aria-label="Fio">${aba('',T`Meu dia`)}${aba('lista:agora',T`Pendências`,n(minhas.length,atrasadas))}${
       aba('lista:rotinas',T`Rotinas`,n(rot.length,rot.some(r=>r.atrasada)))}${aba('pessoas',T`Pessoas`)}</nav>
+    ${sinalFaixa()}
     <button class="btn ghost sm" data-act="nova-tarefa" title="${T`Nova tarefa`}">${ICON.plus}<span>${T`Nova tarefa`}</span></button>
     ${botaoConsulta()}
     <button class="btn ghost sm" data-sel="ajustes" title="${T`Ajustes`}" aria-label="${T`Ajustes`}"${aqui('ajustes')}>${ICON.gear}</button></div>
-    ${recado?`<div class="recado">${recado}</div>`:''}`;
+    ${voltaHTML()}${recado?`<div class="recado">${recado}</div>`:''}`;
   if(faixa._html===html) return;
   const foco=document.activeElement?.closest?.('#faixa') && [...faixa.querySelectorAll('button')].indexOf(document.activeElement);
   faixa.innerHTML=faixa._html=html;

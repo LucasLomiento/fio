@@ -113,6 +113,18 @@ def _leve(m: dict) -> dict:
     return {k: m.get(k) for k in ("ts", "user", "userName", "avatar", "text", "eu", "thread_ts", "reagi")}
 
 
+def _sobre(msgs: list[dict], depois: list[dict]) -> Optional[dict]:
+    """A mensagem de outra conversa de que vocês falavam: "acho que sai rapidinho" sozinho não diz do quê."""
+    for m in reversed(msgs):
+        if m.get("partilha") and depois and _f(m["ts"]) <= _f(depois[-1]["ts"]):
+            p = m["partilha"][-1]
+            if _f(depois[0]["ts"]) - _f(m["ts"]) > 2 * 3600:
+                return None
+            return {"channel": p["channel"], "thread_ts": p.get("thread_ts") or p["ts"], "ts": p["ts"], "de": p.get("de") or "", "de_id": p.get("user"),
+                    "texto": (p.get("text") or "")[:400], "label": p.get("label")}
+    return None
+
+
 def _cobrancas(msgs: list[dict]) -> int:
     n, ant = 0, None
     for m in msgs:
@@ -595,9 +607,12 @@ class Varredura:
         self.agora = agora or time.time()
         self.orcamento = orcamento
         self.lidas = 0
+        self.faltou = False   # o orçamento acabou com coisa por ler
+        self.lidas_dm: dict[str, list[dict]] = {}   # as diretas que esta varredura já leu (assumidas.py aproveita)
 
     def _pode(self) -> bool:
         if self.lidas >= self.orcamento:
+            self.faltou = True
             return False
         self.lidas += 1
         return True
@@ -703,6 +718,7 @@ class Varredura:
                         and self._pode()):
                     msgs = self.ler(ch, None, f"{agora - SETE_DIAS:.6f}", 20)
                     if msgs is not None:
+                        self.lidas_dm[ch] = msgs
                         self.cache[ck] = self._resumo_dm(msgs, r["latest"])
             c = self.cache.get(ck)
             if not c:
@@ -737,7 +753,7 @@ class Varredura:
                              "de_id": ult.get("user"), "avatar": ult.get("avatar") or r.get("avatar"),
                              "texto": ult.get("text"), "n": _cobrancas(depois), "contexto": c.get("contexto") or [],
                              "pessoas": sorted({d.get("userName") or "?" for d in depois}),
-                             "label": r.get("label"), "titulo": None, "permalink": None})
+                             "label": r.get("label"), "titulo": None, "permalink": None, "sobre": c.get("sobre")})
             elif c.get("eu_ultimo") and c.get("minha"):
                 mi = c["minha"]
                 idade = agora - _f(mi["ts"])
@@ -833,5 +849,5 @@ class Varredura:
                 "minha": _leve(pessoas[-1]) if eu_ultimo else None,
                 "depois": [{**_leve(m), "mencionaMe": m.get("mencionaMe"), "respondi": m.get("respondi"),
                             "paraOutros": bool(_CHAMA.search(m.get("raw") or ""))} for m in depois][-10:],
-                "reagi": bool(depois) and bool(depois[-1].get("reagi")),
+                "reagi": bool(depois) and bool(depois[-1].get("reagi")), "sobre": _sobre(msgs, depois),
                 "contexto": [_leve(m) for m in pessoas[-8:]]}

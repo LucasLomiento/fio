@@ -164,7 +164,7 @@ function buscarNoFio(fila){
       incluir(r.nome,T`Rotina · ${r.destino.nome} · ${quandoRotina(r)}`,`data-sel="rotina:${esc(r.id)}"`);
     }
     for(const t of tarefasConcluidas(q)){
-      incluir(t.texto,T`Concluída · ${quandoCurto(D.feitos[t.key])}`,`data-act="achar-concluida" data-key="${esc(t.key)}"`);
+      incluir(t.texto,T`Concluída · ${quandoCurto(t.fechado.t)}`,`data-act="achar-concluida" data-key="${esc(t.key)}"`);
     }
   }
   resultados.sort((a,b)=>Number(b.direto)-Number(a.direto));
@@ -183,9 +183,7 @@ function irAoResultado(tipo,key){
   const concluida=tipo==='achar-concluida';
   if(concluida) selecionar('lista:tarefas',{buscaFila:q,verConcluidas:true});
   else selecionar('lista:adiados');
-  const botao=$$(concluida?'.concluida-fila [data-desfazer]':'.linha-adiado [data-readiar]')
-    .find(el=>(el.dataset.desfazer||el.dataset.readiar)===key);
-  const linha=botao?.closest('.concluida-fila,.linha-adiado');
+  const linha=concluida?linhaAtual(key):$$('.linha-adiado [data-readiar]').find(el=>el.dataset.readiar===key)?.closest('.linha-adiado');
   if(!linha){toast(T`O item mudou. Confira a lista atualizada.`);return;}
   linha.scrollIntoView({block:'nearest'});
   linha.classList.add('achado-ativo');
@@ -415,10 +413,11 @@ function renderStatus(){
   const apr=(D.ocupado||{}).__estilo;
   // a barra repinta a cada leitura e a cada 30 s: o link ou botão dela com o foco continua com ele
   const S=$('#status'), a=document.activeElement, foco=S.contains(a) && a.matches('[data-act],[data-sel],[data-x]') ? a : null;
-  const h=`<b>${T`Atividade`}</b><span class="ev">${apr?`<span>${T`Aprendendo o seu jeito de escrever: ${esc(apr)}…`}</span>`:ev?`<span>${esc(ev.texto)}</span> · ${rel(ev.t)}`:T`Nenhuma atividade recente`}</span>
+  const h=`<b>${T`Atividade`}</b><span class="ev">${apr?`<span>${T`Aprendendo o seu jeito de escrever: ${esc(apr)}…`}</span>`:claudeLendo()?`<span class="spin"></span> <span>${esc(claudeLendo())}</span>`:ev?`<span>${esc(ev.texto)}</span> · ${rel(ev.t)}`:T`Nenhuma atividade recente`}</span>
     ${botaoConsulta()}
     <span class="r">${avisoAtualizacao(D.atualizacao)}
     ${semResposta?`<span title="${T`O Fio não está conseguindo ler o Slack. Confira a internet ou a VPN.`}"><span class="dot warn"></span>${T`Slack sem resposta desde ${D.ultimo_ciclo>agora()-86400?hhmm(D.ultimo_ciclo):rel(D.ultimo_ciclo)}`}</span>`
+      :voltaSlack()?`<span><span class="spin"></span> ${T`Lendo o Slack…`} ${T`${D.volta.n} de ${D.volta.de}`}</span>`
       :D.slack_ok?`<span title="${T`O Slack está conectado ao Fio`}"><span class="dot ok"></span>${ult?T`Slack lido ${haQuanto(D.ultimo_ciclo)}`:T`Slack conectado`}</span>`
       :`<span><span class="dot err"></span>${T`Slack desconectado`}</span><a tabindex="0" role="link" data-sel="ajustes">${T`Como conectar`}</a>`}
     ${avisoClaude()?avisoClaude()
