@@ -88,8 +88,24 @@ function loginSlack(){
   return {estado:'warn',texto:LOGIN_SLACK(),botao:`<button class="btn sm primary" data-act="slack">${T`Mostrar o Slack`}</button>`};
 }
 const LOGIN_SLACK=()=>T`Entre na sua conta na janela do Slack. É só na primeira vez, mesmo que você já use o Slack neste computador.`;
+// Ao abrir o Fio (ou quando o computador acorda), ele lê o que chegou no Slack enquanto isso. Diz o que está lendo e de quando
+// é o que ainda está na tela: sem isso, a lista de antes parece a de agora.
+const PASSOS_VOLTA={seguidas:T`Conversas que você acompanha`,mencoes:T`Suas menções`,recentes:T`Conversas recentes`,pendencias:T`Mensagens diretas e pedidos`};
+function voltaSlack(){ return D.slack_ok && !slackSemResposta() && D.volta || null; }
+function voltaHTML(){
+  const v=voltaSlack();
+  if(!v) return '';
+  const velha=v.lista && agora()-v.lista>120?T`o que você vê é de ${quandoCurto(v.lista)}`:'';
+  return `<div class="volta-slack" role="status"><span class="spin"></span><span class="tx"><b>${T`Lendo o que chegou no Slack…`}</b>
+    <small>${esc([PASSOS_VOLTA[v.passo],velha].filter(Boolean).join(' · '))}</small></span><small>${T`${v.n} de ${v.de}`}</small><i style="width:${Math.round(v.n/v.de*100)}%"></i></div>`;
+}
+// a conversa que o Claude está lendo agora, sozinho ou porque você pediu
+function claudeLendo(){
+  const k=Object.keys(D.ocupado||{}).find(k=>D.ocupado[k]==='lendo' && D.seguidas?.[k]), c=k && D.seguidas[k];
+  return !c?'':c.notas?T`O Claude está lendo as suas notas`:T`O Claude está lendo ${curto(label(c.name||''),28)}`;
+}
 function avisoConexao(){
-  if(D.slack_ok) return '';
+  if(D.slack_ok) return voltaHTML();
   if(conferindo()) return conferindoHTML();
   if(D.slack_fase==='login'){
     const l=loginSlack();
@@ -131,6 +147,7 @@ function acaoItem(key, acao, el){
   if(acao==='concluir'){ concluirItem(key, it); return; }
   if(acao==='fazendo'){ marcarFazendo(i); return; }
   if(acao==='item'){ acaoDoItem(key,el); return; }
+  if(acao==='mudar-projeto'){ abrirMenu(el,menuProjetos(i),T`De que projeto é?`); return; }
   if(acao==='projeto'){
     const projeto=el.dataset.projeto;
     send({action:'projeto_da_nota',chave:i.chave,id:i.id,projeto});
@@ -161,7 +178,7 @@ function resolverVarios(keys, titulo, msg){
 }
 // onde o item foi parar: as concluídas ficam no pé de Pendências, em Tudo
 function verConcluidas(){
-  if(naFila(UI.sel) && $('.concluida-fila')) return [];
+  if(naFila(UI.sel) && $('.item-fila.fechada')) return [];
   return [{t:T`Ver concluídas`,fn:()=>{
     selecionar('lista:agora',{buscaFila:'',verConcluidas:true});
     $('.concluidas-fila')?.scrollIntoView({block:'start'});
@@ -169,6 +186,7 @@ function verConcluidas(){
 }
 function desfazer(key){
   send({action:'dispensar',key,desfazer:true}); if(D.feitos) delete D.feitos[key];
+  if(D.historico?.[key]) D.historico[key].reaberta=agora();   // o que te passaram volta a ser oferta na próxima busca
   // O item volta com o lembrete que tinha ao ser resolvido.
   const lembrete=D.dia?.resolvidas?.find(r=>r.key===key)?.lembrete;
   if(D.dia&&D.dia.resolvidas) D.dia.resolvidas=D.dia.resolvidas.filter(r=>r.key!==key);
@@ -246,17 +264,19 @@ function renderDia(M,selecao=selecaoDoDia()){
   const enviadas=P().atualizado && P().atualizado<h0?null:P().minhas_hoje;
   const resp=d.respondidas||[], resol=d.resolvidas||[];
   const tarFeitas=todasTarefas().filter(t=>feito(t.key) && D.feitos[t.key]>=h0 && !resol.some(r=>r.key===t.key));
+  const entregues=Object.values(D.historico||{}).filter(h=>h.key.startsWith('as:') && !h.reaberta && h.feito_em>=h0);
   const fila=filaAgora(), outros=fila.filter(i=>i.tipo==='outros');
   const {abertas,itens,ate,vencidas,aVencer,chave}=loteDoDia(fila,selecao);
   const confirmar=M.querySelector('.adiar-lote[data-confirmar]')?._lote===chave;
   const fechados=[...resp.map(r=>({t:r.t,txt:r.titulo,tipo:T`Resposta`})),
     ...resol.map(r=>({t:r.t,txt:r.titulo,tipo:T`Resolvida`,key:r.key})),
+    ...entregues.map(h=>({t:h.feito_em,txt:curto(textoPlano(h.texto),120),tipo:T`Tarefa concluída`,key:h.key})),
     ...tarFeitas.map(t=>({t:D.feitos[t.key],txt:t.texto,tipo:T`Tarefa concluída`,key:t.key}))].sort((a,b)=>b.t-a.t);
   const n=abertas.length, ras=listaRascunhos().length;
   const quantidade=(v,s,p)=>v+' '+(v===1?s:p);
   const balanco=[];
   if(resp.length) balanco.push(quantidade(resp.length,T`resposta`,T`respostas`));
-  const resolvidas=resol.length+tarFeitas.length;
+  const resolvidas=resol.length+tarFeitas.length+entregues.length;
   if(resolvidas) balanco.push(quantidade(resolvidas,T`pendência resolvida`,T`pendências resolvidas`));
   if(enviadas) balanco.push(quantidade(enviadas,T`mensagem enviada`,T`mensagens enviadas`));
   const avisos=[];

@@ -415,6 +415,9 @@ function frasePausa(ate){ const hoje=new Date(ate*1000).toDateString()===new Dat
 function acaoExtra(a, t){
   const ds=t.dataset;
   if(a.startsWith('rotina-')){ acaoRotina(a,t); return; }
+  if(a==='abrir-oferta'){ abrirOferta(ds.k); return; }
+  if(a==='oferta-tarefa'){ tarefaDaOferta(ds.k); return; }
+  if(a==='contexto-oferta'){ pedirContexto(ds.k); renderMain(); return; }
   if(a.startsWith('consulta')){ acaoConsulta(a,t); return; }
   if(a==='buscar-q'){ const q=$('#q').value; limparFiltro(); abrirBusca(q); return; }
   if(a==='buscar-ir'){ const b=$('#bq'); BUSCA.t=0; abrirBusca(b?b.value:BUSCA.q); return; }

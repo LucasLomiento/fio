@@ -76,8 +76,8 @@ def enviadas() -> list[dict]:
         return json.loads(r.read())
 
 
-def injetar(channel: str, user: str, text: str, thread_ts: str | None = None) -> str:
-    body = json.dumps({"channel": channel, "user": user, "text": text, "thread_ts": thread_ts}).encode()
+def injetar(channel: str, user: str, text: str, thread_ts: str | None = None, anexos: list | None = None) -> str:
+    body = json.dumps({"channel": channel, "user": user, "text": text, "thread_ts": thread_ts, "attachments": anexos}).encode()
     req = urllib.request.Request(f"http://127.0.0.1:{FAKE}/_injetar", data=body,
                                  headers={"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=5) as r:
@@ -220,6 +220,75 @@ def rodar() -> int:
         ler_tudo()
     ok("pedido a mais: a concluída volta, com um item novo e o resto dado por feito", chave not in store.data["feitos"] and len(minhas()) == 1
        and [(bool(i["feito"]), bool(i.get("novo"))) for i in minhas()[0]["itens"]] == [(True, False)] * 3 + [(False, True)], str(minhas())[:400])
+
+    # 3d) encaminharam a você uma thread em que outra pessoa foi marcada: o Fio oferece, e o Claude só lê depois do clique
+    raiz = injetar("C0GERAL", "U0ANA01", "<@U0RUI01> consegue mover as pastas do guia?")
+    injetar("D0RUI01", "U0RUI01", "", anexos=[{"is_share": True, "author_id": "U0ANA01", "author_name": "Ana Prado", "channel_id": "C0GERAL", "ts": raiz,
+            "text": "<@U0RUI01> consegue mover as pastas do guia?", "fallback": "[hoje] ana: consegue mover", "from_url": f"http://t/archives/C0GERAL/p{raiz.replace('.', '')}"}])
+    injetar("D0RUI01", "U0RUI01", "resolve isso aí?")
+    injetar("D0RUI01", "U0ME001", "sim")
+    ofertas = lambda: [x for x in (store.data.get("pendencias") or {}).get("assumidas") or [] if x["root"] == raiz]
+    base = len(chamadas())
+    (store.data.get("pend_cache") or {}).pop("as:D0RUI01", None)   # a mesma direta só é relida depois de 5 min
+    fim = time.time() + 40
+    while time.time() < fim and not ofertas():
+        b.pedir_recentes()
+        b.pedir_pendencias()
+        ciclo()
+        time.sleep(0.5)
+    x = (ofertas() or [{}])[0]
+    ok("a thread que te passaram vira uma oferta, sem o Claude", x.get("quem", "").startswith("Rui") and x.get("nota") == "resolve isso aí?" and x.get("disse") == "sim"
+       and not any(c.get("tipo") == "caderno" and "mover as pastas" in str(c) for c in chamadas()[base:]), str(x)[:300])
+
+    # 3e) ele fala de outra mensagem do mesmo canal, que não marca ninguém; o que você avisa que terminou vai para as concluídas
+    outra = injetar("C0GERAL", "U0ANA01", "Could you please take the q3 numbers out of the report?")
+    injetar("D0RUI01", "U0RUI01", "olhou a última lá, sem o q3?")
+    injetar("C0GERAL", "U0ME001", "<@U0ANA01> done!", raiz)
+    (store.data.get("pend_cache") or {}).pop("as:D0RUI01", None)
+    acha = lambda: next((x for x in (store.data.get("pendencias") or {}).get("assumidas") or [] if x["root"] == outra), {})
+    entregue = lambda: next((h for h in store.data["historico"].values() if h["thread_ts"] == raiz), {})
+    fim = time.time() + 40
+    while time.time() < fim and not (acha() and entregue()):
+        b.pedir_recentes()
+        b.pedir_pendencias()
+        ciclo()
+        time.sleep(0.5)
+    ok("viu o último ali: acha a mensagem no canal", acha().get("modo") == "apontou" and "q3" in acha().get("texto", ""), str(acha())[:200])
+    ok("o que já foi entregue fica nas concluídas", "done" in ((entregue().get("prova") or {}).get("texto") or "") and not ofertas(), str(entregue())[:200])
+
+    # 3e2) depois do seu "pronto", pedem mais uma coisa na mesma thread, sem marcar você, e o colega responde por vocês
+    injetar("C0GERAL", "U0ANA01", "Here are the new photos. Please put them on the last page too", raiz)
+    injetar("C0GERAL", "U0RUI01", "We'll send it on thursday.", raiz)
+    for ck in [k for k in store.data.get("pend_cache") or {} if k.startswith("vo:")]:
+        store.data["pend_cache"].pop(ck)   # a mesma thread só é relida depois de 10 min
+    fim = time.time() + 40
+    while time.time() < fim and not ofertas():
+        b.pedir_recentes()
+        b.pedir_pendencias()
+        ciclo()
+        time.sleep(0.5)
+    x = (ofertas() or [{}])[0]
+    ok("pedido novo depois do seu pronto vira oferta, com o prazo que o colega deu", x.get("modo") == "voltou" and "photos" in x.get("texto", "")
+       and "thursday" in (x.get("resposta") or {}).get("texto", "") and (x.get("resposta") or {}).get("prazo"), str(x)[:300])
+
+    b.contexto_oferta(x.get("key", ""))
+    contexto = (store.data.get("contextos") or {}).get(x.get("key")) or {}
+    ok("abrir a oferta traz o resumo do Claude", bool(contexto.get("resumo") and contexto.get("titulo")) and not b.ocupado, str(contexto)[:200])
+
+    store.tarefa_da_oferta(x.get("key", ""), "crua")
+    t = store.data["pessoais"].get("local:" + x.get("key", "")) or {}
+    ok("criar só a tarefa: com o título do Claude, sem acompanhar a conversa", t.get("texto") == contexto.get("titulo") and t.get("resumo")
+       and "C0GERAL:" + raiz not in store.data["seguidas"], str(t)[:200])
+
+    # 3f) por projeto: o Claude diz de que projeto é cada pendência, uma vez só
+    lista = [{"assunto": "C0GERAL:" + outra, "onde": "#geral", "titulo": "", "texto": "tirar os números velhos do relatório da Aurora"},
+             {"assunto": "D0RUI01:1.0", "onde": "@Rui Campos", "titulo": "", "texto": "separa as páginas da aurora?"},
+             {"assunto": "D0RUI01:2.0", "onde": "@Rui Campos", "titulo": "", "texto": "almoço amanhã?"}]
+    b.separar_projetos(lista)
+    b.separar_projetos(lista)
+    ditos = [(store.data["projeto_de"].get(x["assunto"]) or {}).get("nome") for x in lista]
+    ok("o mesmo projeto em canais diferentes", ditos == ["Aurora", "Aurora", ""], str(ditos))
+    ok("e só pergunta uma vez", len([x for x in chamadas() if x.get("tipo") == "projetos"]) == 1)
 
     # 4) rajada de mensagens: nenhuma leitura durante a rajada, uma só depois
     kp = next(k for k in seg if k.startswith("C0AURO1"))

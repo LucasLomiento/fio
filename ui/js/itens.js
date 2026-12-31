@@ -14,12 +14,14 @@ function itensEmTexto(i){
 // Os que o Claude pôs e você ainda não viu. Abrir o cartão conta como ver, mas o selo fica até ele fechar.
 function itensNovos(i){ return (i.itens||[]).filter(x=>x.novo || (UI.itensNovos?.key===i.key && UI.itensNovos.ids.includes(x.id))); }
 function seloNovos(i){
-  const n=itensNovos(i).filter(x=>!x.feito).length;
+  const n=i.fechado?0:itensNovos(i).filter(x=>!x.feito).length;
+  // criada agora de "Parece que você assumiu": o título e os itens ainda estão chegando
+  if(i.oferta && D.ocupado?.['of:'+i.oferta]) return ` <span class="spin" role="status" title="${T`O Claude está lendo a conversa…`}"></span>`;
   return n?`<span class="tag-novo">${n===1?T`1 item novo`:T`${n} itens novos`}</span>`:'';
 }
 function verItens(key){
   const novos=(tarefaViva(key)?.itens||[]).filter(x=>x.novo);
-  if(!novos.length){ if(UI.itensNovos?.key!==key) UI.itensNovos=null; return; }
+  if(!novos.length || feito(key)){ if(UI.itensNovos?.key!==key) UI.itensNovos=null; return; }
   UI.itensNovos={key,ids:novos.map(x=>x.id)};
   for(const x of novos) delete x.novo;
   send({action:'item',key,op:'visto'});
@@ -36,7 +38,7 @@ function miniProgresso(i){ return i.itens?.length?`<span class="mini-itens${tudo
 function progressoItens(i){
   if(!i.itens?.length) return '';
   const pronto=tudoFeito(i);
-  return `<div class="prog-itens${pronto?' tudo':''}">${barraItens(i)}<span>${textoProgresso(i)}${pronto?T` · tudo pronto, marque a bolinha para concluir`:''}</span></div>`;
+  return `<div class="prog-itens${pronto?' tudo':''}">${barraItens(i)}<span>${textoProgresso(i)}${pronto&&!i.fechado?T` · tudo pronto, marque a bolinha para concluir`:''}</span></div>`;
 }
 const PEGA='<svg viewBox="0 0 10 16" aria-hidden="true"><circle cx="2.5" cy="3" r="1.4"/><circle cx="7.5" cy="3" r="1.4"/><circle cx="2.5" cy="8" r="1.4"/><circle cx="7.5" cy="8" r="1.4"/><circle cx="2.5" cy="13" r="1.4"/><circle cx="7.5" cy="13" r="1.4"/></svg>';
 function campoItem(valor,rotulo){
@@ -78,7 +80,7 @@ function detalheTrabalho(i,{inline,msg,resumo,historico,falta,outras,abrir}){
     ${i.pedido?`<button class="btn sm primary" data-it="abrir">${ICON.thread} ${i.alvo.thread?T`Responder na thread`:T`Responder`}</button>
       <button class="btn ghost sm" data-it="respondido" title="${T`Tira só o aviso de resposta. A tarefa continua.`}">${ICON.check} ${T`Já respondi`}</button>`:''}
     <button class="btn sm btn-fazendo" data-it="fazendo" aria-pressed="${fazendo}" title="${fazendo?T`Voltar para a fazer`:T`Marcar que você começou`}"><span class="dot"></span>${T`Fazendo`}</button>
-    ${botaoFoco(i)}<button class="btn ghost sm" data-it="adiar">${ICON.clock} ${T`Adiar`}</button>
+    ${botaoFoco(i)}<button class="btn ghost sm" data-it="adiar">${ICON.clock} ${T`Adiar`}</button>${botaoProjeto(i)}
     ${lembrar?`<button class="btn ghost sm" data-lembrar="${esc(i.key)}" title="${T`Lembrar no sino da barra`}">${ICON.sino} ${T`Lembrar`}</button>`:''}
     ${pessoal?`<button class="btn ghost sm" data-it="editar-tarefa">${ICON.pen} ${T`Editar`}</button>`:''}${i.pedido?'':abrir}</div>`;
   return `<div class="det-fila trabalho${inline?' interno':''}" data-item="${esc(i.key)}">

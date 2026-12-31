@@ -13,7 +13,7 @@ import threading
 import time
 from typing import Any
 
-from . import caderno, idioma, itens, pendencias, pessoais, rotinas, sistema
+from . import caderno, historico, idioma, itens, pendencias, pessoais, porprojeto, rotinas, sistema
 from .idioma import T
 
 DATA_DIR = sistema.pasta_dados()
@@ -42,6 +42,9 @@ _VAZIO = {
     "pendencias": {},
     "pend_cache": {},  # o que a varredura já leu (não vai para a janela)
     "adiados": {},     # chave -> {ate, titulo, n, ts}  (ts da mensagem adiada)
+    "historico": {},   # chave -> o que já foi feito fora dos cadernos (ver fio/historico.py)
+    "projeto_de": {},  # assunto -> {nome, em, seu?}: de que projeto é cada pendência (ver fio/porprojeto.py)
+    "contextos": {},   # oferta de "Parece que você assumiu" -> {titulo, resumo, t}: o que o Claude contou ao abrir o cartão
     "andamento": {},   # chave -> quando você marcou "Fazendo" (a etapa do meio nos quadros)
     "avisados": {},    # chave -> quando avisei (lembrete de promessa, volta de adiado)
     "dia": {},         # {data, respondidas:[{titulo,t}]}  (para "Fechar o dia")
@@ -325,7 +328,7 @@ class Store:
         return channel in s or (bool(thread_ts) and self.chave(channel, thread_ts) in s)
 
     def seguir(self, channel: str, name: str, thread_ts: str | None = None,
-               titulo: str | None = None) -> str | None:
+               titulo: str | None = None, passada: dict | None = None) -> str | None:
         """Começa a acompanhar; devolve a chave, ou None se já acompanhava."""
         with self._lock:
             k = self.chave(channel, thread_ts)
@@ -336,16 +339,28 @@ class Store:
                 "last_ts": 0, "analise": None, "atualizado": 0, "novas": 0,
                 "mensagens": [], "chat": [], "rascunho": None, "lido_ts": 0,
                 "adicionado": time.time(), "pendentes": [], "caderno": None, "lido_claude_em": 0,
+                **({"passada": passada} if passada else {}),
             }
             self.evento(T("Acompanhando {nome}", nome=name) + (" (thread)" if thread_ts else ""), k)
             self.save()
             return k
 
+    def guardar_historico(self, novas: list[dict]) -> bool:
+        with self._lock:
+            h = historico.juntar(self.data["historico"], novas)
+            if h is not None:
+                self._gravar({"historico": h})
+            return h is not None
+
+    _ficaram: tuple = (None, set())
+
     def parar(self, k: str):
         with self._lock:
+            self._ficaram = (None, set())
             c = self.data["seguidas"].pop(k, None)
             if c:
-                antes = {campo: dict(self.data.get(campo) or {}) for campo in ("feitos", "adiados", "avisados")}
+                self.data["historico"] = historico.juntar(self.data["historico"], historico.da_conversa(k, c, self.data["feitos"])) or self.data["historico"]
+                antes = {campo: dict(self.data.get(campo) or {}) for campo in ("feitos", "adiados", "avisados", "andamento")}
                 self.evento(T("Parou de acompanhar {nome}", nome=c.get('name', k)))
                 # acompanhar de novo começa um caderno novo: a tarefa 1 de lá não pode nascer "feita"
                 self._limpar_feitos(self.data)
@@ -357,6 +372,73 @@ class Store:
                 self._parada = (k, c, {campo: {x: v for x, v in marcas.items() if x not in self.data[campo]}
                                        for campo, marcas in antes.items()})
             self.save()
+
+    def guardar_projetos(self, novos: dict):
+        with self._lock:
+            self.data["projeto_de"] = porprojeto.juntar(self.data["projeto_de"], novos)
+            self.save()
+
+    def guardar_contexto(self, key: str, contexto: dict):
+        """O resumo de uma oferta. Sai quando a oferta sai."""
+        with self._lock:
+            abertas = {x.get("key") for x in self.data["pendencias"].get("assumidas") or []} | {key}
+            self._gravar({"contextos": {**{k: v for k, v in self.data["contextos"].items() if k in abertas}, key: contexto}})
+
+    def tarefa_da_oferta(self, key: str, texto: str | None):
+        """"Criar tarefa" em "Parece que você assumiu". ValueError se a mensagem já tem uma."""
+        with self._lock:
+            x = next((x for x in self.data["pendencias"].get("assumidas") or [] if x["key"] == key), None)
+            if not x:
+                raise ValueError(T("Tarefa não encontrada."))
+            t = pessoais.da_oferta(x, texto, self.data["contextos"].get(key), self.data["pessoais"])
+            self._gravar({"pessoais": {**self.data["pessoais"], t["key"]: t}, "feitos": {**self.data["feitos"], key: time.time()}})
+
+    def completar_tarefa(self, key: str, contexto: dict):
+        """O resumo chegou depois de você criar a tarefa."""
+        with self._lock:
+            t = next((t for t in self.data["pessoais"].values() if t.get("oferta") == key), None)
+            if t and not t.get("resumo"):
+                self._gravar({"pessoais": {**self.data["pessoais"], t["key"]: pessoais.completar(t, contexto)}})
+
+    def tirar_tarefa_da_oferta(self, key: str):
+        with self._lock:
+            fica = {k: t for k, t in self.data["pessoais"].items() if t.get("oferta") != key}
+            if len(fica) < len(self.data["pessoais"]):
+                self._gravar({"pessoais": fica})
+
+    def ficar_com_tarefas(self, k: str):
+        """Para de acompanhar a conversa e deixa as suas tarefas abertas dela na lista, como tarefas suas."""
+        with self._lock:
+            c = self.data["seguidas"].get(k)
+            if not c or c.get("notas"):
+                return
+            novas, foco = {}, list(self._dia().get("prioridades", []))
+            for t in (c.get("caderno") or {}).get("tarefas") or []:
+                if t.get("dono") != "eu" or caderno.feita(k, t, self.data["feitos"]):
+                    continue
+                nova, antes = pessoais.do_caderno(k, c, t), caderno.chave_tarefa(k, t)
+                novas[nova["key"]] = nova
+                for campo in ("adiados", "andamento"):
+                    if antes in self.data[campo]:
+                        self.data[campo] = {**self.data[campo], nova["key"]: self.data[campo][antes]}
+                if antes in foco:
+                    foco.append(nova["key"])
+            self.data["pessoais"] = {**self.data["pessoais"], **novas}
+            self.data["dia"] = {**self.data["dia"], "prioridades": foco}
+            self.parar(k)
+            self._ficaram = (k, set(novas))
+
+    def projeto_de(self, assunto: str, nome, desfazer=False) -> bool:
+        """Você disse de que projeto é um assunto (vazio: de nenhum). desfazer: volta a valer o que o Claude disser."""
+        if not isinstance(assunto, str) or not assunto or len(assunto) > 200:
+            return False
+        if desfazer:
+            with self._lock:
+                self.data["projeto_de"].pop(assunto, None)
+                self.save()
+        else:
+            self.guardar_projetos({assunto: {"nome": porprojeto.nome(nome), "em": time.time(), "seu": True}})
+        return True
 
     def projeto_da_nota(self, k: str, tid, projeto, duvida=None) -> bool:
         """Você disse de que projeto é uma tarefa das suas notas (vazio: de nenhum). duvida: os nomes, para voltar a perguntar."""
@@ -372,7 +454,8 @@ class Store:
                 t.pop("projeto", None)
             if isinstance(duvida, list) and duvida:
                 t["duvida"] = [str(p)[:60] for p in duvida[:3]]
-            for x in (c.get("analise") or {}).get("tarefas") or []:   # a janela mostra a visão, não o caderno
+            a = c.get("analise") or {}
+            for x in [*(a.get("tarefas") or []), *(a.get("feitas") or [])]:   # a janela mostra a visão, não o caderno
                 if x.get("id") == tid:
                     x.pop("duvida", None)
                     x["projeto"] = t.get("projeto")
@@ -389,6 +472,9 @@ class Store:
                 return False
             _, c, marcas = parada
             self.data["seguidas"][k] = c
+            if self._ficaram[0] == k:   # as tarefas voltam a ser as do caderno dela
+                self.data["pessoais"] = {x: t for x, t in self.data["pessoais"].items() if x not in self._ficaram[1]}
+            self.data["historico"] = {x: v for x, v in self.data["historico"].items() if v.get("de") != k}
             for campo, itens in marcas.items():
                 self.data[campo] = {**itens, **self.data[campo]}
             self.evento(T("Acompanhando {nome}", nome=c.get("name", k)) + (" (thread)" if c.get("thread_ts") else ""), k)
@@ -663,8 +749,23 @@ class Store:
             mudancas = {"feitos": feitos}
             if desfazer:
                 feitos.pop(chave, None)
+                if chave.startswith("ok:") and (self.data["historico"].get("re:" + chave[3:]) or {}).get("marcada"):
+                    mudancas["historico"] = {k: v for k, v in self.data["historico"].items() if k != "re:" + chave[3:]}
+                if chave in self.data["historico"]:
+                    h = dict(self.data["historico"])
+                    x = h.pop(chave)
+                    if chave.startswith("as:"):   # volta a ser oferta, e o "pronto" que você já tinha dito não conta mais
+                        h[chave] = {**x, "reaberta": time.time()}
+                    mudancas["historico"] = h
             else:
                 feitos[chave] = time.time()
+                promessa = chave.startswith("pr:") and next(
+                    (x for x in self.data["pendencias"].get("promessas") or [] if x.get("key") == chave), None)
+                guarda = [historico.da_promessa(promessa, feitos[chave])] if promessa else []
+                if chave.startswith("ok:"):
+                    guarda += historico.marcadas(self.data["pendencias"].get("voce") or [], {chave: feitos[chave]})
+                if guarda:
+                    mudancas["historico"] = historico.juntar(self.data["historico"], guarda) or self.data["historico"]
                 if titulo:
                     r = {"key": chave, "titulo": titulo, "t": feitos[chave]}
                     # o Desfazer do "Fechar o dia" devolve o lembrete que o item tinha
@@ -713,7 +814,7 @@ class Store:
                 if chave.startswith(pre):
                     c = seg.get(conversa(chave[len(pre):])) or {}
                     return bool((c.get("analise") or {}).get("pendente_resposta") or c.get("esperando"))
-            if chave.startswith(("ok:", "eq:")):
+            if chave.startswith(("ok:", "eq:", "as:")):
                 return not isinstance(quando, (int, float)) or quando > velho
             for pre in ("tar:", "ag:"):
                 if chave.startswith(pre):

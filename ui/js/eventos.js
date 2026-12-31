@@ -226,12 +226,12 @@ function seguirConversa(ch){
   toast(T`O Claude está lendo ${r?r.label:T`a conversa`}`); renderTop(); renderRight();
 }
 
-const SELETOR='[data-bv],[data-bvesc],[data-ti],[data-mi],[data-emoji],[data-mencao],[data-it],[data-act],[data-sel],[data-abrir],[data-sec],[data-todas],'+
+const SELETOR='[data-bv],[data-bvesc],[data-ti],[data-mi],[data-emoji],[data-mencao],[data-it],[data-act],[data-sel],[data-abrir],[data-sec],[data-todas],[data-feitas],'+
   '[data-ir-item],[data-descartar],[data-desadiar],[data-readiar],[data-desfazer],[data-seguir],[data-seguir-thread],[data-fav],[data-noslack],[data-rtab],[data-mact],[data-reacao],'+
   '[data-ver],[data-baixar],[data-arqslack],[data-fecharlb],[data-edsalvar],[data-edcancelar],[data-fer],[data-claude],[data-enviar],[data-rmanx],'+
   '[data-av],[data-tar],[data-lembrar],[data-pend],[data-ask],[data-parar],[data-analisar],[data-resumir],[data-estilo],[data-cfg],[data-texto],[data-tema],[data-idioma],[data-exp],'+
   '[data-antigas],[data-recarregar],[data-thread],[data-url],[data-canal],[data-pi],#team,'+
-  '[data-reler],[data-reabrir],[data-tirar],[data-dm],[data-resumo-pessoa],[data-entender],[data-pequipe],[data-seguir-frente],[data-x]';
+  '[data-oferta],[data-reler],[data-reabrir],[data-tirar],[data-dm],[data-resumo-pessoa],[data-entender],[data-pequipe],[data-seguir-frente],[data-x]';
 function favoritar(ch){
   const sim=!(D.favoritos||[]).includes(ch);
   send({action:'favorito', id:ch, sim});
@@ -257,6 +257,7 @@ document.addEventListener('click', e=>{
   // linhas das listas
   if(ds.it){ e.stopPropagation(); const row=t.closest('[data-item]'); if(row) acaoItem(row.dataset.item, ds.it, t); return; }
   // ações gerais
+  if(ds.oferta){ responderOferta(ds.oferta,!!ds.sim); return; }
   if(ds.act){
     const a=ds.act;
     if(a==='voltar') voltar();
@@ -283,6 +284,8 @@ document.addEventListener('click', e=>{
     else if(a==='agora-dia') $('.agora-dia')?.scrollIntoView({block:'center'});
     else if(a==='nova-tarefa') abrirEditorTarefa();
     else if(a==='agrupar-fila') organizarFila(t);
+    else if(a==='ordem-pessoa') menuOrdemPessoa(t);
+    else if(a==='projeto-pessoa') menuProjetoPessoa(t);
     else if(a==='concluidas'){ UI.verConcluidas=t.getAttribute('aria-expanded')!=='true'; renderMain(); }
     else if(a==='pal') abrirPal();
     else if(a==='pal-pessoas') abrirPal('pessoas');
@@ -314,7 +317,8 @@ document.addEventListener('click', e=>{
   }
   if(ds.abrir){ if(t.classList.contains('bres')) limparFiltro(); abrirChat(ds.abrir, {thread:ds.thread||null, msg:ds.msg||null}); return; }
   if(ds.sec){ alternarSecao(t); return; }
-  if(ds.todas){ UI.todas[ds.todas]=true; renderSide(); if(ds.todas.startsWith('feitas:')) renderRight(); if(ds.todas.startsWith('quadro:')) renderMain(); return; }
+  if(ds.feitas){ alternarFeitas(ds.feitas); return; }
+  if(ds.todas){ UI.todas[ds.todas]=true; renderSide(); if(ds.todas.startsWith('feitas:')) renderRight(); if(ds.todas.startsWith('quadro:')||ds.todas==='concluidas') renderMain(); return; }
   if(ds.irItem){ irItem(ds.irItem); return; }
   if(ds.descartar){ descartarRascunho(ds.descartar); return; }
   if(ds.desadiar){ desadiar(ds.desadiar); return; }

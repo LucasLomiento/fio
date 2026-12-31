@@ -376,6 +376,7 @@ function frentesDe(uid){
     // o título do Claude é da conversa acompanhada; uma thread de um canal acompanhado inteiro tem o assunto dela
     const exata=c && (c.k===(g.fonte||fk) || !g.thread);
     const raiz=g.thread && c ? (c.mensagens||[]).find(m=>m.ts===g.thread) : null;
+    if(!g.resumo && exata && c.analise?.resumo) g.resumo=curto(c.analise.resumo,240);
     g.titulo=g.assunto || (exata && c.analise && c.analise.titulo) || g.tituloThread || (raiz && curto(textoPlano(raiz.text),80)) || null;
     g.onde=g.fontes ? [...new Set(g.fontes.map(f=>String(f.channel).startsWith('D')?T`mensagem direta`:ondeFrente(f)))].join(' · ') : ondeFrente(g);
     // a espera dela é da conversa: só vira a etapa quando há uma entrega aberta (com duas, cada uma diria
@@ -527,7 +528,7 @@ function frenteHTML(g, pn, pess){
   const av=g.conv ? avatarConversa(g.conv) : {url:null, tipo:g.tipo==='dm'?'dm':String(g.channel||'').startsWith('D')?'dm':'canal'};
   const onde=[g.titulo?g.onde:'', g.thread&&!(g.fontes?.length>1)?'thread':'', g.conv?T`o Claude acompanha`:''].filter(Boolean).join(' · ');
   let x=`<div class="frente${g.feita?T` feita`:''}"><div class="cab-frente"><button class="fh" ${attrAlvo(al)}>${avatar(av.url, g.onde, '', av.tipo)}
-    <span class="tx"><b>${esc(g.titulo||g.onde)}</b>${onde?`<small>${esc(onde)}</small>`:''}</span></button>${seguir}</div><div class="fc">${g.resumo?`<p class="resumo-frente">${esc(g.resumo)}</p>`:''}`;
+    <span class="tx"><b>${esc(g.titulo||g.onde)}</b>${onde?`<small>${esc(onde)}</small>`:''}</span></button>${seguir}${botaoProjetoFrente(g)}</div><div class="fc">${g.resumo?`<p class="resumo-frente">${esc(g.resumo)}</p>`:''}`;
   const sozinha=g.entregas.filter(e=>!e.feita).length===1;
   x+=g.entregas.map(e=>entregaHTML(e, g, pn, sozinha, pess)).join('');
   // o que não é entrega: quem espera resposta dela, e o que ela espera (quando não cabe numa entrega só)
@@ -595,7 +596,7 @@ function entendendoHTML(uid, abertas){
   return cfg().claude_auto===false || pausaClaude() ? `<div class="busy-line">${bt(T`Resumir por assunto`)}</div>` : '';
 }
 function renderPessoa(M, uid){
-  if(liderOn() && naEquipe(uid)) entenderPessoa(uid);
+  if(liderOn() && naEquipe(uid)){ verPessoa(uid); entenderPessoa(uid); }
   const lendo=!!D.ocupado?.['pe:'+uid];
   if(UI.lendoPessoa===uid && !lendo && !dadosDe(uid)?.entendido?.erro) toast(T`Pronto: o Claude atualizou a lista`);
   UI.lendoPessoa=lendo?uid:null;
@@ -624,15 +625,15 @@ function renderPessoa(M, uid){
   if(membro && !d) x+=trabalhando(T`O Fio está lendo os canais em que vocês dois estão`,T`Leva alguns minutos.`);
   // frentes: cada conversa com as entregas dela e a etapa de cada uma
   const frs=frentesDe(uid), abertas=frs.filter(g=>!g.feita);
-  const nAbertas=abertas.reduce((n,g)=>n+Math.max(1, g.entregas.filter(e=>!e.feita).length), 0);
-  if(abertas.length) x+=`<h3 class="rotulo-fio">${T`Entregas e pedidos nos canais`} <span>${nAbertas}</span></h3>`;
+  if(frs.length){ projetosDaPessoa(uid,frs); x+=filtrosPessoaHTML(uid,i.nome,frs); }
   else if(!p?.minhas.length && !p?.dela.length && p?.recente && !membro){
     x+=`<p class="muted">${T`Última mensagem direta ${esc(haQuanto(p.recente))}.`}</p>`;
   }
   const pess={nome:i.nome, avatar:i.avatar};
   if(membro) x+=entendendoHTML(uid, abertas.length);
-  x+=abertas.map(g=>frenteHTML(g, pn, pess)).join('');
-  const feitas=frs.filter(g=>g.feita);
+  if(frs.length) x+=separandoHTML(membro);
+  const soFeitas=fichaPessoa(uid).tipo==='feitas', feitas=soFeitas||fichaPessoa(uid).tipo!=='tudo'?[]:frs.filter(g=>g.feita && noProjetoAberto(uid,g));
+  x+=frentesHTML(uid, soFeitas?frs:abertas, i.nome, pn, pess);
   if(feitas.length) x+=`<h3 class="rotulo-fio">${T`Entregues nos últimos 7 dias`} <span>${feitas.reduce((n,g)=>n+g.entregas.length,0)}</span></h3>${feitas.map(g=>frenteHTML(g, pn, pess)).join('')}`;
   if(membro){
     // resumo da semana (Claude por clique)

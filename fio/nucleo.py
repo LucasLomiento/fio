@@ -267,17 +267,49 @@ class Nucleo:
             ch = msg.get("channel")
             if ch:
                 self._pedir_seguir(ch, msg.get("ts"), msg.get("thread_ts"), msg.get("name"), bool(msg.get("silencioso")))
+        elif a == "assumida":
+            # "Parece que você assumiu isto": acompanhar, com o que a conversa não mostra, ou não (com volta)
+            x = next((x for x in (self.store.data.get("pendencias") or {}).get("assumidas") or [] if x["key"] == msg.get("key")), None)
+            if msg.get("tarefa"):   # só a tarefa: o Claude lê uma vez, para o título e os itens, e não acompanha
+                try:
+                    self.store.tarefa_da_oferta(msg.get("key", ""), msg.get("texto"))
+                    if self.bridge and self.store.config()["claude_auto"]:
+                        _bg(self.bridge.contexto_oferta, msg["key"])
+                except (OSError, ValueError) as e:
+                    self._resultado({"acao": "dispensar", "ok": False, "error": str(e) if isinstance(e, ValueError) else T("Não consegui salvar a alteração no computador.")})
+                self._push()
+                return
+            if msg.get("desfazer"):
+                self.store.tirar_tarefa_da_oferta(msg["key"])
+            if x and msg.get("seguir"):
+                passada = {c: x.get(c) for c in ("modo", "quem", "nota", "disse", "ts", "texto", "com", "resposta")}
+                self._pedir_seguir(x["channel"], x["root"], x["root"], x.get("label"), passada=passada)
+            if x or msg.get("desfazer"):
+                self.store.dispensar(msg["key"], desfazer=bool(msg.get("desfazer")))
+            self._push()
+        elif a == "contexto_oferta":   # abriu o cartão: do que se trata, sem ter de reler a thread
+            if self.bridge:
+                _bg(self.bridge.contexto_oferta, msg.get("key", ""))
         elif a == "parar":
             if (self.store.get(msg.get("channel", "")) or {}).get("notas"):
                 self.store.set_config({"notas": False})   # senão o próximo ciclo voltaria a ler as suas notas
             self.store.parar(msg.get("channel", ""))
             self._push()
+        elif a == "separar_projetos":
+            if self.bridge:
+                _bg(self.bridge.separar_projetos, msg.get("itens"))
+        elif a == "projeto_de":
+            if self.store.projeto_de(msg.get("assunto"), msg.get("projeto"), bool(msg.get("desfazer"))):
+                self._push()
         elif a == "projeto_da_nota":
             if self.store.projeto_da_nota(msg.get("chave", ""), msg.get("id"), msg.get("projeto"), msg.get("duvida")):
                 self._push()
         elif a == "placar":
             if self.bridge:
                 self.bridge.definir_placar(msg.get("dados"))
+        elif a == "ficar_com_tarefas":
+            self.store.ficar_com_tarefas(msg.get("chave", ""))
+            self._push()
         elif a == "voltar_a_acompanhar":
             if self.store.voltar_a_acompanhar(msg.get("chave", "")) and (self.store.get(msg.get("chave", "")) or {}).get("notas"):
                 self.store.set_config({"notas": True})
@@ -326,6 +358,8 @@ class Nucleo:
                 elif a == "dispensar":
                     self.store.dispensar(msg.get("key", ""), desfazer=bool(msg.get("desfazer")), titulo=msg.get("titulo"),
                                          lembrete=msg.get("lembrete"))
+                    if msg.get("desfazer") and str(msg.get("key")).startswith("as:") and self.bridge:
+                        self.bridge.pedir_pendencias()   # volta a ser oferta já
                 else:
                     self.store.adiar_varios(msg.get("itens", [msg]))
             except (OSError, ValueError) as e:
@@ -518,6 +552,9 @@ class Nucleo:
         elif a == "resumo_pessoa":
             if self.bridge and msg.get("id"):
                 _bg(self.bridge.resumo_pessoa, msg["id"])
+        elif a == "ver_pessoa":
+            if self.bridge and msg.get("id"):
+                self.bridge.ver_pessoa(msg["id"])
         elif a == "entender_pessoa":
             if self.bridge and msg.get("id"):
                 _bg(self.bridge.entender_pessoa, msg["id"], bool(msg.get("clique")))
@@ -936,12 +973,12 @@ class Nucleo:
             return {**resultado, "error": T("Não consegui confirmar o lembrete. Confira o sino da barra.")}
         return {"acao": "lembrar", "ok": True}
 
-    def _pedir_seguir(self, channel, ts=None, thread_ts=None, nome=None, silencioso=False):
+    def _pedir_seguir(self, channel, ts=None, thread_ts=None, nome=None, silencioso=False, passada=None):
         # a ponte descobre se é thread, dá nome e analisa no próximo ciclo (adiantado)
         if self.bridge and os.environ.get("FIO_SEM_PONTE") != "1":
-            self.bridge.pedir_seguir(channel, ts=ts, thread_ts=thread_ts, silencioso=silencioso)
+            self.bridge.pedir_seguir(channel, ts=ts, thread_ts=thread_ts, silencioso=silencioso, passada=passada)
         else:
-            self.store.seguir(channel, nome or channel, thread_ts=thread_ts)
+            self.store.seguir(channel, nome or channel, thread_ts=thread_ts, passada=passada)
             self._na_ui(self._push)
 
     def _refresh_now(self):
@@ -973,6 +1010,7 @@ class Nucleo:
         data = self.store.snapshot()
         data["teamName"] = (self.store.data.get("me") or {}).get("teamName")
         data["ocupado"] = dict(self.bridge.ocupado) if self.bridge else {}
+        data["volta"] = self.bridge.volta if self.bridge else None   # pondo a lista em dia com o Slack, passo a passo
         # sem o Slack: ainda conferindo (o Fio acabou de abrir) ou a conta por entrar. Nada disso é "desconectado"
         data["slack_fase"] = ("" if data.get("slack_ok") or not self.bridge else "conferindo" if not self.bridge.conferiu
                               else "login" if self.bridge.sem_login else "")

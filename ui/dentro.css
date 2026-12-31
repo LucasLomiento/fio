@@ -162,8 +162,13 @@ button.etapa:hover{background:color-mix(in srgb,var(--tom,var(--fg)) 26%,transpa
 .dentro .cab-quadro .av{width:28px;height:28px}
 /* as partes penduradas no título: a linha desce do ícone e passa por cada círculo */
 .dentro .quadro .item-fila+.item-fila{border-top:0}
+/* cada projeto tem a sua cor, sempre a mesma */
+.dentro .av.projeto{--cor:hsl(var(--matiz) 66% 63%);background:color-mix(in srgb,var(--cor) 24%,transparent);color:color-mix(in srgb,var(--cor) 50%,var(--fg));font-weight:700}
 .dentro .quadro .item-fila::before{left:calc(var(--recuo-cartao) + 13.5px);top:-7px;background:color-mix(in srgb,var(--fg) 22%,var(--bg))}
-.dentro .quadro .item-fila:is(:last-child,:has(+.outras-quadro))::before{height:22px}
+.dentro .quadro .item-fila:is(:last-child,:has(+:is(.outras-quadro,.feitas-quadro)))::before{height:22px}
+.dentro .feitas-quadro{padding-bottom:12px;border-top:1px solid var(--borda-cartao)}
+.dentro .feitas-quadro>.btn{margin:12px 0 0 var(--recuo-cartao)}
+.dentro .feitas-quadro>[data-feitas]+.item-fila::before{top:22px}
 .dentro .quadro .linha-fila{padding-block:10px}
 .dentro .quadro .item-fila:last-child .linha-fila{padding-bottom:15px}
 .dentro .quadro .linha-fila .texto-fila{font-size:14.5px;font-weight:500}
@@ -174,6 +179,14 @@ button.etapa:hover{background:color-mix(in srgb,var(--tom,var(--fg)) 26%,transpa
 .dentro .quadro .linha-fila>.forma{background:none}
 /* a página de alguém da equipe: um cartão por assunto, com as entregas dele separadas por uma linha */
 .dentro .pessoa .frente{margin:0 0 14px;padding:12px var(--recuo-cartao) 16px;background:var(--fundo-cartao);border:1px solid var(--borda-cartao);border-radius:12px}
+.dentro .pessoa .projeto-pessoa{margin-bottom:18px;padding:0 0 4px;background:var(--fundo-cartao);border:1px solid var(--borda-cartao);border-radius:12px}
+.dentro .pessoa .projeto-pessoa .cab-quadro{padding-bottom:4px}
+.dentro .pessoa .projeto-pessoa .frente{margin:0 var(--recuo-cartao) 0 calc(var(--recuo-cartao) + 39px);padding:8px 0 16px;background:none;border:0;border-radius:0}
+.dentro .pessoa .projeto-pessoa>.cab-quadro+.frente{padding-top:0}
+.dentro .pessoa .projeto-pessoa .frente+.frente{border-top:1px solid var(--borda-cartao);padding-top:14px}
+.dentro .filtros button[data-tipo-pessoa]:not([data-tipo-pessoa="tudo"])::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--tom,var(--ok))}
+.filtros [data-tipo-pessoa="precisa"]{--tom:var(--precisa)} .filtros [data-tipo-pessoa="tarefas"]{--tom:var(--tarefas)}
+.filtros [data-tipo-pessoa="prometeu"]{--tom:var(--prometeu)} .filtros [data-tipo-pessoa="outros"]{--tom:var(--outros)}
 .dentro .pessoa .frente .ent+.ent{margin-top:12px;padding-top:12px;border-top:1px solid var(--borda-cartao)}
 .dentro .outras-quadro{padding:10px var(--recuo-cartao) 12px;border-top:1px solid var(--borda-cartao)}
 
@@ -346,3 +359,16 @@ button.vez-cartao:hover,.modelo-cartao summary:hover{background:color-mix(in srg
 .dentro .cab-conexoes{margin-bottom:8px}
 /* as horas, na letra do Slack */
 .dentro :is(.et .w,.evento-pessoa time,.referencia-contato .quando,.referencia-contato time,.rsm-i .d){font-family:inherit}
+.dentro .oferta{grid-template-columns:26px minmax(0,1fr) auto;gap:12px;padding:13px var(--recuo-cartao)}
+.dentro .oferta+.oferta{border-top-color:var(--borda-cartao)}
+.dentro .texto-oferta>span{font-size:15px;line-height:1.4;font-weight:600}
+@media (max-width:640px){ .dentro .oferta{grid-template-columns:26px minmax(0,1fr)} }
+.dentro .marcar-fila.feita::before,.dentro .marcar-fila.feita:is(.tarefas,.prometeu)::before{background:var(--ok);border-color:var(--ok)}
+.dentro .marcar-fila.feita .ic,.dentro .marcar-fila.feita:is(.tarefas,.prometeu) .ic{color:var(--fundo-cartao,var(--bg))}
+.dentro .concluidas-fila .cartao{margin-bottom:8px}
+/* em dia com o Slack? */
+#faixa .volta-slack{margin:12px 0 0;background:color-mix(in srgb,var(--tarefas) 12%,transparent)}
+#faixa .volta-slack>i{background:var(--tarefas)}
+.sinal-fio{display:inline-flex;align-items:center;gap:7px;min-width:0;margin-right:6px;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.sinal-fio>span:last-child{overflow:hidden;text-overflow:ellipsis} .sinal-fio.warn{color:var(--warn)}
+@media (max-width:980px){ .sinal-fio>span:last-child{display:none} }

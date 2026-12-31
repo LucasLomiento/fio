@@ -448,7 +448,7 @@ def entregar_agendadas():
 
 
 def injetar(dados):
-    """POST /_injetar {channel, user, text, thread_ts?}: alguém escreve agora (testes do ritmo)."""
+    """POST /_injetar {channel, user, text, thread_ts?, attachments?}: alguém escreve agora (testes do ritmo)."""
     ch, u, txt, th = dados.get("channel"), dados.get("user"), dados.get("text"), dados.get("thread_ts")
     if ch == "D0EU001":   # a conversa com você mesmo só existe quando um teste escreve nela
         CHANNELS.setdefault(ch, {"id": ch, "is_im": True, "user": "U0ME001"})
@@ -456,9 +456,11 @@ def injetar(dados):
         return {"ok": False, "error": "channel_not_found"}
     if u not in USERS:
         return {"ok": False, "error": "user_not_found"}
-    if not isinstance(txt, str) or not txt:
+    if not isinstance(txt, str) or not (txt or dados.get("attachments")):
         return {"ok": False, "error": "no_text"}
     x = m(ts_novo(ch), u, txt, ch)
+    if dados.get("attachments"):
+        x["attachments"] = dados["attachments"]
     if th:
         th = f"{float(th):.6f}"
         x["thread_ts"] = th

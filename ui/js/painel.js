@@ -5,7 +5,7 @@ function renderRight(){
   if(!usaPainel() || movendo) return;
   const ch=chatAberto(), pessoa=UI.sel?.startsWith('p:')?UI.sel.slice(2):null;
   const fila=naFila(UI.sel);
-  const item=fila?filaVisivel.find(i=>i.key===UI.itemAgora):null;
+  const item=fila?filaVisivel.find(i=>i.key===UI.itemAgora)||[...fechadasVisiveis,...feitasNosQuadros].find(i=>i.key===UI.itemAgora):null;
   const R=$('#rbody'), tabs=$('#tabs'), th=UI.thread && UI.rtab==='thread';
   let titulo=T`Hoje`, acao='', corpo;
   const trocar=(id,txt)=>`<button class="btn sm ghost" data-rtab="${id}">${txt}</button>`;

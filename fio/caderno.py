@@ -38,7 +38,7 @@ FEITAS_NO_CADERNO = 10
 ABERTAS_NO_CADERNO = 40   # o Claude vê no máximo tantas abertas (as mais recentes)
 PARADA = 30 * 86400       # tarefa aberta sem nenhum sinal há tanto tempo sai do caderno
 
-REGRAS = 4                # versão das regras de leitura (sobe quando o que se anota muda)
+REGRAS = 5                # versão das regras de leitura (sobe quando o que se anota muda)
 
 TIPOS_MEUS = ("pediram", "prometi", "minha")
 # de outra pessoa: "pedi" = você pediu; "outros" = entre outras pessoas ("equipe" = o nome antigo)
@@ -508,8 +508,10 @@ def _juntar(cad, x, k, feitos, andamento, agora):
     meus = {t["id"]: t for t in cad["tarefas"] if t.get("dono") == "eu"}
     alheias = {t["id"] for t in cad["tarefas"]} - set(meus)
     t = meus.get(x.get("id"))
-    if not t or t.get("itens") or feita(k, t, feitos):
+    if not t or feita(k, t, feitos):
         return
+    if t.get("itens"):
+        return _partir(cad, t, x.get("partes"))
     prazo, juntas, dadas = t.get("prazo"), [], []
     tirados = [palavras(y["item"]["texto"]) for y in t.get("tirados") or []]
     for p in x["partes"] if isinstance(x.get("partes"), list) else []:
@@ -545,6 +547,31 @@ def _juntar(cad, x, k, feitos, andamento, agora):
     cad["tarefas"] = [o for o in cad["tarefas"] if o["id"] not in fora]
 
 
+def _partir(cad, t, dadas):
+    """Numa lista que já existe a releitura só divide a parte que junta várias coisas ("Migrar o conteúdo (guias, API e
+    blog)"), no lugar dela. O que você escreveu e o que já está feito ficam como estão."""
+    grupos = {}
+    ja = [palavras(i["texto"]) for i in t["itens"]] + [palavras(y["item"]["texto"]) for y in t.get("tirados") or []]
+    for p in dadas if isinstance(dadas, list) else []:
+        txt = partes.limpo(p.get("texto")) if isinstance(p, dict) else ""
+        w = palavras(txt)
+        if not any(len(x) > 2 for x in w) or w in ja:
+            continue
+        i = next((i for i in t["itens"] if i["id"] == p.get("id")), None) or next(
+            (i for i in t["itens"] if w < palavras(i["texto"])), None)
+        if i and not i.get("feito") and not i.get("seu"):
+            ja.append(w)
+            grupos.setdefault(i["id"], []).append(txt)
+    lista = []
+    for i in t["itens"]:
+        lista.append(i)
+        textos = grupos.get(i["id"], [])
+        if len(textos) > 1 and len(t["itens"]) + len(textos) <= partes.MAX_ITENS:
+            i["texto"] = textos[0]
+            lista += [_numerado(cad, x, origem=i.get("origem"), nao_por=i.get("nao_por")) for x in textos[1:]]
+    t["itens"] = lista
+
+
 def visao(cad: dict, k: str, me_id: Optional[str], base: dict) -> dict:
     """O "analise" que a janela entende: suas tarefas, o que você espera dos outros, decisões, feitas."""
     meus = [t for t in cad.get("tarefas", []) if t.get("dono") == "eu" or (me_id and t.get("dono_id") == me_id)]
@@ -563,10 +590,13 @@ def visao(cad: dict, k: str, me_id: Optional[str], base: dict) -> dict:
               for t in cad.get("tarefas", []) if t.get("tipo") in ("outros", "equipe") and t.get("status") == "aberta"
               and not (me_id and t.get("dono_id") == me_id) and t.get("dono") != "eu"]
     feitas = sorted((t for t in cad.get("tarefas", []) if t.get("status") == "feita" and t.get("prova")),
-                    key=lambda t: -(t.get("feita_em") or 0))[:8]
+                    key=lambda t: -(t.get("feita_em") or 0))
+    feitas = [t for n, t in enumerate(feitas) if n < 8 or t in meus]   # as suas aparecem todas em Concluídas
     return {**base, "tarefas": tarefas, "aguardando_de": aguardando, "outros": outros,
             "feitas": [{"id": t["id"], "texto": t["texto"], "dono": t.get("dono"), "prova": t.get("prova"),
-                        "feita_em": t.get("feita_em")} for t in feitas],
+                        "feita_em": t.get("feita_em"), "tipo": t.get("tipo"), "para": t.get("para"), "prazo": t.get("prazo"), "origem": t.get("origem"),
+                        **({"projeto": t["projeto"]} if t.get("projeto") else {}),
+                        **({"itens": partes.da_janela(t)} if t.get("itens") else {})} for t in feitas],
             "decisoes": (cad.get("decisoes") or [])[-6:], "assunto": cad.get("assunto") or ""}
 
 

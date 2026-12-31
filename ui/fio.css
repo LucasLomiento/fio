@@ -875,11 +875,8 @@ mark{background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--fg);b
 .passo-pessoal{white-space:pre-line;overflow-wrap:anywhere}
 .ver-pessoal{background:none;padding:0;border:none;text-align:left;cursor:pointer;overflow-wrap:anywhere}
 .ver-pessoal:hover{color:var(--action);text-decoration:underline;text-underline-offset:3px}
-.concluidas-fila{margin:24px 0 4px -8px}
-.concluidas-fila button .ic{transform:rotate(-90deg)} .concluidas-fila button[aria-expanded=true] .ic{transform:none}
-.concluida-fila{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:start;gap:10px;padding:10px 0 6px 10px;overflow-wrap:anywhere}
-.concluida-fila .ic{margin-top:3px;color:var(--ok)}
-.concluida-fila small{display:block;font-size:12.5px;margin-top:2px}
+.concluidas-fila{margin:24px 0 4px} .concluidas-fila>[data-act=concluidas]{margin-left:-8px}
+.concluidas-fila>[data-act=concluidas] .ic{transform:rotate(-90deg)} .concluidas-fila>[aria-expanded=true] .ic{transform:none}
 /* Horários locais */
 .cab-agenda{min-height:34px;display:flex;align-items:center;justify-content:space-between;margin-top:22px;flex-wrap:wrap;gap:7px}
 .cab-agenda h3{margin:0;font-size:18px;font-weight:600;letter-spacing:-.02em}

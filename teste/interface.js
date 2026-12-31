@@ -241,13 +241,13 @@
   ok(UI.quadros && $$('.quadro').length===2 && $('.cab-quadro b').textContent==='Portal' && $('.cab-quadro small').textContent.startsWith('#aurora') &&
     $$('.quadro')[0].querySelectorAll('.item-fila').length===5,'Pendências abre com um quadro por conversa');
   clicar('[data-act="agrupar-fila"]');
-  $$('#menu button')[1].click();
+  $$('#menu button')[0].click();
   ok(!UI.quadros && !$('.quadro') && $('.grupo-fila .rotulo-fio').textContent.includes('Atrasadas') && localStorage.getItem('fio.quadros')==='0' &&
     $('#rbody [data-item]').dataset.item===UI.itemAgora,'a lista por urgência mantém a seleção');
   ok($$('.grupo-fila').some(g=>g.querySelectorAll('.item-fila').length>1) && !$('.grupo-fila .etapas') &&
     $$('.grupo-fila .texto-fila').every(l=>l.querySelector('small')),'na lista por urgência, todas as linhas mostram a conversa e nenhuma as etapas');
-  clicar('[data-act="agrupar-fila"]'); clicar('#menu button');
-  ok(UI.quadros && $$('.quadro').length===2,'voltar aos quadros por conversa');
+  clicar('[data-act="agrupar-fila"]'); $$('#menu button')[2].click();
+  ok(UI.quadros===true && $$('.quadro').length===2,'voltar aos quadros por conversa');
   filtrar('#busca-fila','orcamento');
   ok($$('.item-fila').length===1 && document.activeElement.id==='busca-fila','filtro sem acento preserva foco');
   $('#busca-fila').setSelectionRange(1,6,'backward');
@@ -591,6 +591,167 @@
   clicar('#rbody .titulo-trabalho .marcar-fila'); await esperar(730);
   ok(feito(K1) && !nimb().some(i=>i.key===K1),'a bolinha conclui'); clicar('#toast [data-ti]');
   delete t1.itens; D.feitos={}; D.andamento={}; UI.itensNovos=null; UI.quadros=true; render(D);
+  // ---------- "Parece que você assumiu" ----------
+  D.pendencias={...D.pendencias,assumidas:[
+    {key:'as:C7:1.0:2.0',modo:'passou',channel:'C7',root:'1.0',ts:'1783500000.0',texto:'@Rui consegue mover <b>as pastas</b>?',quem:'Rui Campos',quem_id:'U2',nota:'resolve?',disse:'sim',label:'#aurora'},
+    {key:'as:D3::5.0',modo:'assumiu',channel:'D3',root:null,ts:'1783500100.0',texto:'revisa o guia?',quem:'Bia Nunes',quem_id:'U3',nota:'',disse:'vou fazer',label:'@Bia Nunes'}]}; render(D);
+  const pilha=()=>$$('#main .oferta'), contaAntes=$('.resumo-fila').textContent;
+  ok(pilha().length===2 && pilha()[0].textContent.includes('Rui te passou esta conversa') && pilha()[0].textContent.includes('<b>as pastas</b>') && pilha()[1].textContent.includes('Você respondeu “vou fazer”') &&
+    !filaAgora().some(i=>i.key.startsWith('as:')),'o que parece ter ficado com você aparece no alto, sem contar como pendência');
+  pilha()[1].querySelector('[data-oferta]:not([data-sim])').click();
+  ok(pilha().length===1 && mensagens.at(-1).action==='assumida' && mensagens.at(-1).seguir===false && $('.resumo-fila').textContent===contaAntes,'Não tira da lista');
+  clicar('#toast [data-ti]');
+  ok(pilha().length===2 && mensagens.at(-1).desfazer===true,'e dá para desfazer');
+  pilha()[0].querySelector('[data-sim]').click();
+  ok(pilha().length===1 && mensagens.at(-1).seguir===true && mensagens.at(-1).key==='as:C7:1.0:2.0','Acompanhar pede ao Claude para ler');
+  clicar('[data-sel="lista:prometeu"]'); ok(!pilha().length,'só em Tudo'); clicar('[data-sel="lista:agora"]');
+  // pediram mais uma coisa depois do seu "pronto", ou você levou o pedido a um colega: com o que ele respondeu e o prazo
+  { const amanha=diaLocal(new Date(Date.now()+86400e3)), base={channel:'C7',ts:'1783500000.0',texto:'Please add these files',quem:'Ana Prado',quem_id:'U1',label:'#aurora'};
+    D.feitos={}; D.pendencias.assumidas=[{...base,key:'as:C7:8.0:1',modo:'voltou',root:'8.0',disse:'done!',nota:'',resposta:{quem:'Rui Campos',texto:'we deliver <b>tomorrow</b>',prazo:amanha}},
+      {...base,key:'as:C7:9.0:1',modo:'levou',root:'9.0',disse:'',nota:'fica pra quinta',com:'Rui Campos',resposta:null}]; render(D);
+    ok(pilha()[0].textContent.includes('Ana pediu depois que você terminou') && $('.resposta-oferta',pilha()[0]).textContent.includes('Rui respondeu: “we deliver <b>tomorrow</b>”') && $('.resposta-oferta>b',pilha()[0]).textContent==='amanhã' &&
+      pilha()[1].textContent.includes('Você levou este pedido a Rui') && !$('.resposta-oferta',pilha()[1]),'pedido novo depois do seu pronto: quem pediu, a resposta do colega e o prazo'); }
+  { // o cartão conta do que se trata ali mesmo: o resumo do Claude e cada fala, que abre a própria mensagem
+    const x={key:'as:C7:8.0:1',modo:'voltou',channel:'C7',root:'8.0',ts:'1783500000.0',msg:'1783500000.0',texto:'Please use <b>these</b> photos\nand update the menu',quem:'Ana Prado',quem_id:'U1',label:'#aurora',
+      disse:'done!',disse_ts:'1783490000.0',nota:'fica pra quinta',nota_ts:'1783503000.0',com:'Rui Campos',direta:'D2',resposta:{quem:'Rui Campos',ts:'1783502000.0',texto:'we deliver tomorrow',prazo:diaLocal(new Date(Date.now()+86400e3))}};
+    D.pendencias.assumidas=[x]; D.contextos={}; render(D);
+    const cartao=()=>$('#main .oferta'), falas=()=>$$('.origem-fila',cartao()), enviadas=()=>mensagens.filter(m=>m.action==='contexto_oferta').length, antes=enviadas(), sel=UI.sel;
+    clicar('#main .texto-oferta');
+    ok(UI.sel===sel && $('.texto-oferta',cartao()).getAttribute('aria-expanded')==='true' && $('.lendo-oferta',cartao()) && enviadas()===antes+1 && mensagens.at(-1).key===x.key,'clicar abre o cartão no lugar e pede o resumo ao Claude');
+    ok(falas().map(f=>f.dataset.msg).join()==='1783490000.0,1783500000.0,1783502000.0,1783503000.0' && falas()[1].dataset.abrir==='C7' && falas()[1].dataset.thread==='8.0' && falas()[3].dataset.abrir==='D2' && !falas()[3].dataset.thread,
+      'as falas vêm na ordem em que aconteceram, e cada uma abre a própria mensagem');
+    ok(falas()[1].textContent.includes('Please use <b>these</b> photos\nand update the menu') && falas()[0].textContent.includes('terminou') && falas()[3].textContent.includes('para Rui'),'com o texto inteiro e quem falou com quem');
+    ok($('.texto-oferta small>b',cartao()).textContent==='amanhã' && !$('.resposta-oferta',cartao()),'o prazo que o colega deu continua no alto do cartão');
+    D.ocupado={}; D.contextos={[x.key]:{titulo:'Juntar os <i>arquivos</i> da Aurora',resumo:'Você já tinha terminado. A Ana pediu mais arquivos.',t:agora()}}; render(D);
+    ok($('.texto-oferta>span',cartao()).textContent==='Juntar os <i>arquivos</i> da Aurora' && $('.resumo-oferta',cartao()).textContent.includes('A Ana pediu') && !$('.lendo-oferta',cartao()),'o resumo chega sozinho, e o título diz o que falta');
+    clicar('#main .texto-oferta'); ok(!$('.abre-oferta') && $('.resposta-oferta',cartao()),'clicar de novo fecha');
+    clicar('#main .texto-oferta'); ok($('.resumo-oferta') && enviadas()===antes+1,'aberto outra vez, não gasta outra leitura'); clicar('#main .texto-oferta');
+    D.contextos={[x.key]:{erro:'Sem resposta',erro_t:1}}; D.config={...D.config,claude_auto:false}; render(D); clicar('#main .texto-oferta');
+    ok(enviadas()===antes+1 && $('.abre-oferta .warn').textContent==='Sem resposta','com a leitura automática desligada, abrir não chama o Claude');
+    clicar('[data-x="contexto-oferta"]'); ok(enviadas()===antes+2 && $('.lendo-oferta'),'o botão chama');
+    D.config={...D.config,claude_auto:true}; D.ocupado={}; D.contextos={}; UI.ofertaAberta=null; }
+  { // "Criar tarefa": só a tarefa, sem acompanhar a conversa; o Claude completa quando chegar
+    const x={key:'as:C7:8.0:1',modo:'voltou',channel:'C7',root:'8.0',ts:'1783500000.0',msg:'1783500000.0',texto:'Please use <b>these</b> photos',quem:'Ana Prado',quem_id:'U1',label:'#aurora',disse:'done!',nota:'',
+      resposta:{quem:'Rui Campos',texto:'we deliver tomorrow',prazo:diaLocal(new Date(Date.now()+86400e3))}}, K='local:'+x.key, antes=[D.pessoais,D.contextos,D.ocupado];
+    D.pessoais={}; D.contextos={}; D.ocupado={}; D.pendencias.assumidas=[x]; render(D);
+    const linha=()=>$(`.item-fila[data-item="${K}"]`), criar=()=>clicar('[data-x="oferta-tarefa"]');
+    criar();
+    ok(!$('.ofertas') && mensagens.at(-1).action==='assumida' && mensagens.at(-1).tarefa===true && !mensagens.at(-1).seguir && linha().textContent.includes('Please use <b>these</b> photos') && linha().textContent.includes('amanhã') && $('.spin',linha()),
+      'Criar tarefa põe só a tarefa na lista, com o prazo, e mostra que o Claude está lendo');
+    clicar('#toast [data-ti]'); ok(!linha() && $('.oferta') && mensagens.at(-1).desfazer===true && !D.pessoais[K],'desfazer tira a tarefa e devolve a oferta');
+    D.ocupado={}; D.contextos={[x.key]:{titulo:'Juntar os arquivos',resumo:'A Ana mandou os arquivos.',itens:['Baixar as fotos','Atualizar o menu'],prazo:'2030-05-10'}}; render(D); criar();
+    ok(D.pessoais[K].texto==='Juntar os arquivos' && D.pessoais[K].itens.length===2 && D.pessoais[K].prazo==='2030-05-10' && !$('.spin',linha()),'com o resumo já lido, a tarefa nasce pronta');
+    escolherItem(K); const det=$('.det-fila.trabalho'); ok(det.textContent.includes('A Ana mandou os arquivos.') && det.textContent.includes('Baixar as fotos'),'e guarda o resumo da conversa'); UI.expandido=null;
+    D.feitos={}; render(D); const n=mensagens.length; criar(); ok(mensagens.slice(n).every(m=>m.action!=='assumida'),'a mesma mensagem não vira duas tarefas');
+    [D.pessoais,D.contextos,D.ocupado]=antes; }
+  { // parar de acompanhar e ficar com a tarefa
+    const t=filaAgora().find(i=>i.kind!=='pessoal' && ehTrabalho(i) && D.seguidas?.[i.chave] && !D.seguidas[i.chave].notas);
+    if(t){ UI.quadros=true; render(D); registrar('tarefa',t); const op=itensPendencia(t.key).find(x=>x.t==='Parar de acompanhar e manter a tarefa'); op?.fn();
+      ok(op && mensagens.at(-1).action==='ficar_com_tarefas' && mensagens.at(-1).chave===t.chave,'o menu da tarefa para de acompanhar e fica com ela');
+      clicar('#toast [data-ti]'); ok(mensagens.at(-1).action==='voltar_a_acompanhar','e dá para desfazer'); } }
+  D.pendencias.assumidas=[]; D.feitos={}; render(D); ok(!$('.ofertas'),'sem nada, sem seção');
+  { // ---------- pondo a lista em dia com o Slack: a tela diz o que está lendo e de quando é a lista ----------
+    const antes=[D.volta,D.ultimo_ciclo,D.slack_ok,D.ocupado,D.seguidas];
+    D.slack_ok=true; D.ultimo_ciclo=0; D.volta={passo:'mencoes',n:2,de:4,lista:agora()-7200}; render(D);
+    const v=()=>$('.volta-slack');
+    ok(v().textContent.includes('Lendo o que chegou no Slack') && v().textContent.includes('Suas menções · o que você vê é de ') && v().textContent.includes('2 de 4') && $('i',v()).style.width==='50%','ao abrir, diz que está lendo, o passo e de quando é a lista');
+    D.volta={passo:'pendencias',n:4,de:4,lista:agora()-5}; render(D); ok(!v().textContent.includes('o que você vê'),'a lista de agora não ganha a hora');
+    D.volta=null; D.ultimo_ciclo=agora(); render(D); ok(!v(),'em dia, o aviso some');
+    const k=Object.keys(D.seguidas).find(k=>!D.seguidas[k].notas);
+    if(k){ D.ocupado={[k]:'lendo'}; render(D); ok(document.body.textContent.includes('O Claude está lendo '),'e diz quando o Claude lê uma conversa'); }
+    [D.volta,D.ultimo_ciclo,D.slack_ok,D.ocupado,D.seguidas]=antes; render(D); }
+  { // ---------- o pedido que você tirou da fila fica em Concluídas com o texto e o projeto ----------
+    const antes=[D.historico,D.feitos,D.projeto_de]; const t=agora()-60;
+    D.feitos={'ok:aw:D3:5.0':t}; D.projeto_de={'C7:8.0':{nome:'Aurora',em:1}};
+    D.historico={'re:aw:D3:5.0':{key:'re:aw:D3:5.0',tipo:'resposta',marcada:true,texto:'acho que sai rapidinho',channel:'D3',thread_ts:null,conv:'@Bia Nunes',quem:'Bia Nunes',origem:{ts:'5.0',de:'Bia Nunes',uid:'U3',texto:'acho que sai rapidinho'},
+      sobre:{channel:'C7',thread_ts:'8.0',ts:'8.5',de:'Ana Prado',de_id:'U1',texto:'Please add these files',label:'#aurora'},feito_em:t,prova:null}}; render(D);
+    const i=todasFechadas().find(i=>i.key==='re:aw:D3:5.0');
+    ok(i && i.texto==='acho que sai rapidinho' && projetoDe(i)==='Aurora' && i.fechado.voltar.includes('ok:aw:D3:5.0'),'tirado da fila, guarda o texto, o projeto de que falavam e como reabrir');
+    const det=document.createElement('div'); det.innerHTML=detalheFechado(i,true);
+    ok(det.textContent.includes('Você tirou da fila') && det.textContent.includes('Please add these files'),'o cartão diz o que aconteceu e do que se falava');
+    [D.historico,D.feitos,D.projeto_de]=antes; render(D); }
+  { // ---------- a direta que fala de outra conversa: diz qual, e é do projeto dela ----------
+    const antes=[D.pendencias,D.projeto_de,UI.quadros,D.recentes], voce=(x={})=>({key:'aw:D3',tipo:'dm',channel:'D3',thread_ts:null,root:null,desde:String(agora()-600),ultima_ts:String(agora()-600),de:'Bia Nunes',de_id:'U3',
+      texto:'acho que sai rapidinho',n:1,contexto:[{ts:'1',text:'vamos ver o painel da Nimbus?'},{ts:'2',text:'acho que sai rapidinho'}],label:'@Bia Nunes',titulo:null,...x});
+    const sobre={channel:'C7',thread_ts:'9.0',ts:'9.5',de:'Ana Prado',de_id:'U1',texto:'Please use <b>these</b> photos',label:'#aurora-docs'}, no=()=>filaAgora().find(i=>i.key==='aw:D3');
+    D.projeto_de={'C7:9.0':{nome:'Aurora',em:1}}; D.pendencias={...D.pendencias,voce:[voce({sobre})]}; render(D);
+    ok(no().meta.includes('sobre #aurora-docs') && projetoDe(no())==='Aurora' && detalheFila(no(),true).includes('Vocês falavam disto') && detalheFila(no(),true).includes('&lt;b&gt;these'),'a direta diz de que conversa se falava e mostra a mensagem');
+    mudarProjeto(no(),'Nimbus');
+    ok(projetoDe(no())==='Nimbus' && D.projeto_de['C7:9.0'].nome==='Aurora','mudar o projeto dela não muda o da conversa citada');
+    D.projeto_de={}; UI._separou=null; let pediu=mensagens.length; UI.quadros='projeto'; selecionar('lista:agora'); renderMain();
+    const pedido=()=>mensagens.slice(pediu).find(m=>m.action==='separar_projetos')?.itens||[];
+    ok(pedido().some(x=>x.assunto==='C7:9.0' && x.onde==='#aurora-docs' && x.texto.includes('these')),'sem projeto ainda, a pergunta é sobre a conversa citada');
+    D.pendencias={...D.pendencias,voce:[voce()]}; UI._separou=null; pediu=mensagens.length; render(D); renderMain();
+    ok(pedido().some(x=>x.assunto.startsWith('D3:') && x.texto==='acho que sai rapidinho (vamos ver o painel da Nimbus?)'),'sem citação, vai junto o que foi dito logo antes');
+    [D.pendencias,D.projeto_de,UI.quadros,D.recentes]=antes; UI._separou=null; $('#toast').classList.remove('on'); render(D);
+  }
+  { // ---------- concluídas: o mesmo cartão, que abre sem reabrir a tarefa ----------
+    const antes={historico:D.historico,seguidas:D.seguidas,feitos:D.feitos,verConcluidas:UI.verConcluidas}, t0=agora();
+    D.historico={x:{key:'as:C7:1.0:2.0',tipo:'passou',texto:'@Rui consegue mover <b>as pastas</b>?',autor:'Ana Prado',quem:'Rui Campos',channel:'C7',thread_ts:'1.0',conv:'#aurora',disse:'sim',
+        origem:{ts:String(t0-9000),de:'Rui Campos',uid:'U2',texto:'resolve isso aí?'},feito_em:t0-60,prova:{ts:String(t0-60),texto:'@Ana Prado done!'}},
+      y:{key:'re:aw:C1:9.0',tipo:'resposta',texto:'manda o link?',quem:'Bia Nunes',channel:'C1',thread_ts:null,conv:'#geral',origem:{ts:String(t0-9100),de:'Bia Nunes',uid:'U3',texto:'manda o link?'},feito_em:t0-50,prova:null},
+      z:{key:'as:C7:3.0:4.0',tipo:'passou',texto:'reaberta',quem:'Rui',channel:'C7',thread_ts:'3.0',origem:{},feito_em:t0-40,reaberta:t0-30}};
+    D.historico=Object.fromEntries(Object.values(D.historico).map(h=>[h.key,h]));
+    D.seguidas={C5:{channel:'C5',name:'#nimbus',mensagens:[],analise:{titulo:'Nimbus',resumo:'O resumo.',tarefas:[{id:1,texto:'Trocar o logo',tipo:'pediram',origem:{ts:String(t0-9999),de:'Rui Campos',texto:'troca o logo?'},
+        itens:[{id:2,texto:'Exportar',feito:t0-90},{id:3,texto:'Publicar',feito:null,novo:true}]}],
+      feitas:[{id:4,texto:'Mandar as horas',dono:'eu',tipo:'pediram',origem:{ts:String(t0-9999),de:'Rui Campos',texto:'horas?'},prova:{ts:String(t0-20),de:'Rui Campos',texto:'recebi, valeu'},feita_em:t0-20},{id:5,texto:'De outra pessoa',dono:'Bia',prova:{},feita_em:t0}]}}};
+    D.feitos={'tar:C5:t1':t0-10}; UI.verConcluidas=true; selecionar('lista:agora',{buscaFila:''}); render(D);
+    const linhas=()=>$$('.item-fila.fechada'), textos=()=>linhas().map(l=>$('.texto-fila>span',l).textContent);
+    ok(textos().join('|')==='Trocar o logo|Mandar as horas|manda o link?|@Rui consegue mover <b>as pastas</b>?','as concluídas de todo tipo, da mais nova para a mais antiga: '+textos().join('|'));
+    ok(linhas()[0].textContent.includes('1 de 2') && !linhas()[0].textContent.includes('novo') && linhas()[3].textContent.includes('Rui te passou') && !$('.item-fila.fechada .etapas'),'o cartão diz quem pediu e o andamento');
+    const nMsgs=mensagens.length, det=k=>{ escolherItem(k); return $('.det-fila.fechado')?.textContent||''; };
+    let d=det('as:C7:1.0:2.0');
+    ok(d.includes('Ana Prado') && d.includes('<b>as pastas</b>') && d.includes('Rui te passou: “resolve isso aí?”') && d.includes('Você respondeu “sim”') && d.includes('Feito: “@Ana Prado done!”'),'aberto, conta de onde veio e como terminou: '+d);
+    d=det('tar:C5:t1');
+    ok(d.includes('Exportar') && d.includes('Publicar') && d.includes('O resumo.') && $$('.det-fila.fechado .sub-item.feito').length===1 && !$('.det-fila.fechado [role=checkbox]') && mensagens.length===nMsgs,'os itens aparecem só para ler, sem reabrir nada');
+    ok(det('tar:C5:t4').includes('Feito: Rui “recebi, valeu”') && !!$('.det-fila.fechado [data-reabrir]'),'a que o Claude concluiu mostra a mensagem');
+    ok(!det('re:aw:C1:9.0').includes('Reabrir'),'pedido respondido não reabre');
+    clicar('[data-sel="lista:precisa"]'); ok(textos().join()==='manda o link?','em Responder, só os respondidos'); clicar('[data-sel="lista:agora"]');
+    linhas()[3].querySelector('.feita').click();
+    ok(mensagens.at(-1).action==='dispensar' && mensagens.at(-1).desfazer && linhas().length===3,'reabrir tira das concluídas');
+    { // ---------- por projeto: threads, canais e diretas do mesmo projeto num quadro só ----------
+      const guardado={seguidas:D.seguidas,historico:D.historico,feitos:D.feitos,pessoais:D.pessoais,pendencias:D.pendencias}, t=(id,texto,ts)=>({id,texto,tipo:'pediram',origem:{ts,de:'Rui Campos',texto}});
+      const conv=(channel,thread_ts,name,titulo,tarefas,mais={})=>({channel,thread_ts,name,titulo,mensagens:[],analise:{titulo,resumo:'',tarefas,feitas:[],outros:[],...mais}});
+      D.pendencias={voce:[],outros:[],promessas:[]}; D.feitos={}; D.projeto_de={'D5:7.0':{nome:'Aurora',em:t0}}; D.ocupado={};
+      D.pessoais={'ps:1':{key:'ps:1',texto:'Comprar <i>café</i>',criada:t0}};
+      D.seguidas={'C5:1.0':conv('C5','1.0','#ext-aurora-docs','Logo',[t(1,'Trocar o logo','1.0')],{outros:[{id:9,quem:'Bia Nunes',texto:'Revisar o logo'}],feitas:[{id:4,texto:'Mandar o logo antigo',dono:'eu',tipo:'pediram',origem:{ts:'1.5'},prova:{ts:String(t0-20)},feita_em:t0-20}]}),
+        'C5:2.0':conv('C5','2.0','#ext-aurora-docs','Busca',[t(1,'Arrumar a busca','2.0')]), D5:conv('D5',null,'@Rui Campos','',[t(1,'Separar o app','7.0')]), C6:conv('C6',null,'#nimbus','Nimbus',[t(1,'Mandar as horas','8.0')])};
+      D.historico={h:{key:'as:C9:1.0:2.0',tipo:'passou',texto:'trocar a capa',quem:'Rui Campos',channel:'C9',thread_ts:'1.0',conv:'#aurora-app',origem:{ts:String(t0-99)},feito_em:t0-10}};
+      const quantos=mensagens.length, quadros=(onde='.quadros')=>$$(onde+' .quadro').map(q=>$('.cab-quadro b',q).textContent+': '+$$('.texto-fila>span:first-child',q).map(x=>x.textContent).join(', '));
+      clicar('[data-act="agrupar-fila"]'); $$('#menu button')[1].click();
+      const abertas=()=>quadros('.agora>.quadros'), fechadas=()=>quadros('.concluidas-fila'), de=(n,l)=>l.find(x=>x.startsWith(n+': '))||'';
+      ok(UI.quadros==='projeto' && localStorage.getItem('fio.quadros')==='2' && $('.agrupar').textContent.trim()==='Projeto','a opção Por projeto fica guardada');
+      ok(abertas().length===3 && ['Trocar o logo','Arrumar a busca','Separar o app'].every(x=>de('Aurora',abertas()).includes(x)) && de('Nimbus',abertas())==='Nimbus: Mandar as horas' && $$('.agora>.quadros .quadro').some(q=>q.textContent.includes('Sem projeto') && q.textContent.includes('Comprar <i>café</i>')),
+        'threads e direta do mesmo projeto num quadro só: '+abertas().join(' | '));
+      const aurora=()=>$$('.agora>.quadros .quadro').find(q=>$('.cab-quadro b',q).textContent==='Aurora');
+      ok($('.cab-quadro small',aurora()).textContent==='3 conversas · 3 em aberto' && aurora().textContent.includes('Mensagem direta') && aurora().querySelector('.outras-quadro').textContent.includes('Revisar o logo'),'o quadro soma as conversas e o que está com outros: '+$('.cab-quadro small',aurora()).textContent);
+      ok(fechadas().length===1 && fechadas()[0]==='Aurora: trocar a capa, Mandar o logo antigo' && !$('.concluidas-fila .rotulo-fio'),'as concluídas seguem o mesmo agrupamento: '+fechadas().join(' | '));
+      const botao=()=>$('[data-feitas]',aurora()), dela=()=>$$('.feitas-quadro .item-fila',aurora());
+      ok($$('[data-feitas]').length===1 && botao().textContent.trim()==='2 concluídas' && !dela().length,'o projeto com coisa feita tem o botão no pé do quadro');
+      botao().click();
+      ok(botao().getAttribute('aria-expanded')==='true' && dela().map(l=>$('.texto-fila>span',l).textContent).join()==='trocar a capa,Mandar o logo antigo' && dela().every(l=>$('.feita',l)),'e mostra ali o que já foi feito');
+      const enviadas=mensagens.length; escolherItem('no-quadro:as:C9:1.0:2.0');
+      ok($$('.det-fila.fechado').length===1 && $('.det-fila.fechado').textContent.includes('trocar a capa') && $$('.item-fila.ativa').length===1 && mensagens.length===enviadas,'abrir uma não abre a mesma em Concluídas nem reabre nada');
+      render(D); ok(UI.itemAgora==='no-quadro:as:C9:1.0:2.0' && dela().length===2,'e continua aberta quando chega novidade');
+      botao().click(); ok(!dela().length && !$('.det-fila.fechado'),'o mesmo botão recolhe');
+      const pedido=mensagens.slice(quantos).filter(m=>m.action==='separar_projetos');
+      ok(pedido.length===1 && pedido[0].itens.some(i=>i.assunto==='C5:1.0' && i.onde==='#ext-aurora-docs' && i.titulo==='Logo') && !pedido[0].itens.some(i=>i.assunto==='D5:7.0'),'só o que falta vai para o Claude, uma vez: '+JSON.stringify(pedido).slice(0,300));
+      render(D); ok(mensagens.slice(quantos).filter(m=>m.action==='separar_projetos').length===1,'redesenhar não pede de novo');
+      D.ocupado={projetos:'separando'}; render(D); ok($('.separando')?.textContent.includes('separando por projeto'),'avisa que está separando'); D.ocupado={};
+      D.projeto_de['C6:8.0']={nome:'Aurora',em:t0}; render(D); ok(abertas().length===2 && de('Aurora',abertas()).includes('Mandar as horas'),'a resposta do Claude junta os quadros');
+      escolherItem('tar:C6:t1'); $('.det-fila [data-it="mudar-projeto"]').click();
+      ok($$('#menu button').map(b=>b.textContent).join('|')==='Aurora|Sem projeto' && $('#menu .cur').textContent==='Aurora','o menu tem os projetos da tela');
+      $$('#menu button')[1].click();
+      ok(mensagens.at(-1).action==='projeto_de' && mensagens.at(-1).assunto==='C6:8.0' && mensagens.at(-1).projeto==='' && !de('Aurora',abertas()).includes('Mandar as horas'),'mudar na mão vale na hora');
+      clicar('#toast [data-ti]'); ok(mensagens.at(-1).projeto==='Aurora' && de('Aurora',abertas()).includes('Mandar as horas'),'e dá para desfazer');
+      UI.quadros=true; render(D); ok(fechadas().length===2 && fechadas()[0].startsWith('#aurora-app: ') && fechadas()[1]==='Logo: Mandar o logo antigo','por conversa, um quadro para cada: '+fechadas().join(' | '));
+      UI.quadros=false; render(D); ok(!fechadas().length && $$('.concluidas-fila .rotulo-fio').length>0,'por urgência, por dia');
+      UI.quadros=true; localStorage.setItem('fio.quadros','1'); D.projeto_de={}; Object.assign(D,guardado); render(D);
+    }
+    D.historico=Object.fromEntries(Array.from({length:20},(_,n)=>['h'+n,{key:'as:C7:'+n+'.0:1',tipo:'passou',texto:'n'+n,quem:'Rui',channel:'C7',thread_ts:n+'.0',origem:{},feito_em:t0-n}])); D.feitos={}; render(D);
+    ok(linhas().length===15,'as 15 mais novas primeiro'); clicar('[data-todas="concluidas"]'); ok(linhas().length===21,'e o resto a um clique: '+linhas().length);
+    delete UI.todas.concluidas; UI.verConcluidas=antes.verConcluidas; delete antes.verConcluidas; Object.assign(D,antes); selecionar('lista:agora',{buscaFila:''}); render(D);
+  }
   // o ✓ da lista do Slack, sem abrir o Fio
   D.feitos={};
   const lista=t=>montarPlacar(filaAgora()).listas.find(l=>l.tipo===t)?.itens.filter(i=>i.channel==='C5')||[], doSlack=x=>window.__feito(JSON.stringify(x));
@@ -1181,12 +1342,12 @@
   await ate(()=>D.pessoais[pessoal.key].itens[0].feito && !D.pessoais[pessoal.key].itens[0].provisorio,'marcar o item é guardado');
   clicar('.marcar-fila'); await esperar(720);
   clicar('[data-act="concluidas"]');
-  ok(!tarefasAbertas().length && $('.concluida-fila'),'concluída fica no histórico');
+  ok(!tarefasAbertas().length && $('.item-fila.fechada'),'concluída fica no histórico');
   filtrar('#q','proposta lucia');
   ok(!$('#list [data-x="buscar-q"]') && $('.achado'),'busca local pelo próximo passo sem Slack');
   clicar('[data-act="achar-concluida"]');
-  ok($('.concluida-fila.achado-ativo') && !tarefasAbertas().length,'a busca encontra o histórico sem reabrir a tarefa');
-  clicar('.concluida-fila [data-desfazer]');
+  ok($('.item-fila.fechada.achado-ativo') && !tarefasAbertas().length,'a busca encontra o histórico sem reabrir a tarefa');
+  clicar('.item-fila.fechada .feita[data-desfazer]');
   filtrar('#busca-fila','');
   await ate(()=>tarefasAbertas().length===1,'reabrir do histórico');
   clicar('.texto-fila'); clicar('#rbody [data-it="editar-tarefa"]'); clicar('#excluir-tarefa');
@@ -1775,6 +1936,36 @@
       ficha({...cru,entendido:{lidos:[],erro:'sem conexão',erro_t:agora()}}); renderMain();
       ok($('#main [data-entender]')?.textContent.includes('Tentar de novo'),'se falhou, dá para tentar de novo');
     }
+    // filtros, projeto e resumo
+    { const chips=()=>Object.fromEntries($$('#main [data-tipo-pessoa]').map(b=>[b.dataset.tipoPessoa,Number($('span',b).textContent)])), quadros=()=>$$('#main .projeto-pessoa .cab-quadro b').map(b=>b.textContent), menu=()=>$('#menu')._itens.filter(x=>x.t);
+      const antesP=D.projeto_de, em=(ch,ts,texto,prazo,label)=>({...pr(ts,texto,undefined,prazo),key:'pr:'+ch+':'+ts,channel:ch,label});
+      const dados={promessas:[em('C9',p2,'Entrego o guia',dataEm(5),'#lumen'),em('C8',p3,'Subo os vídeos',dataEm(-1),'#nimbus-docs'),em('D0BIA01',p4,'Mando o texto da Lumen',dataEm(0),'@Bia Nunes')],
+        espera:[{key:'ao:C8:'+p5,channel:'C8',ts:p5,texto:'Tem os originais?',quem:'Ana Prado',label:'#nimbus-docs'}],
+        esperam:[{key:'aw:C9:'+p5,tipo:'mencao',channel:'C9',thread_ts:'7.0',de:'Ana Prado',de_id:'U1',texto:'Bia, e a capa?',ts:p5,ultima_ts:p5,desde:p5,n:1,label:'#lumen',contexto:[]}]};
+      D.projeto_de={['D0BIA01:'+p4]:{nome:'Lumen',em:1}}; UI.ordemPessoa='projeto'; UI.ficha=null; UI._viu=null; UI._separou=null;
+      const no=mensagens.length; ficha(dados); renderMain(); renderMain();
+      ok(mensagens.slice(no).filter(m=>m.action==='ver_pessoa' && m.id===bia).length===1,'abrir a página pede os dados novos dela uma vez');
+      ok(!mensagens.slice(no).some(m=>m.action==='separar_projetos'),'o projeto só é perguntado depois que o Claude leu a página');
+      ok(quadros().slice().sort().join()==='Lumen,Nimbus' && $$('#main .frente').length===4,'um quadro por projeto, com a direta no projeto certo: '+quadros());
+      const c=chips(); ok(c.tudo===4 && c.prometeu===3 && c.precisa===1 && c.outros===1 && !('tarefas' in c),'um filtro por tipo, só os que têm algo: '+JSON.stringify(c));
+      ok($('#main .cab-frentes .resumo-fila').textContent==='3 entregas · 1 atrasada · 1 para hoje · 1 pedido sem resposta','o resumo de tudo numa linha: '+$('#main .cab-frentes .resumo-fila').textContent);
+      ok($$('#main .frente [data-seguir-frente]').length>=2 && $$('#main .ent .acts [data-it="abrir"]').length===3 && $$('#main .ent .acts [data-it="resolver"]').length===3,'Ver conversa, Marcar como entregue e Acompanhar com o Claude continuam lá');
+      clicar('#main [data-tipo-pessoa="precisa"]');
+      ok($$('#main .frente').length===1 && $('#main .frente').textContent.includes('e a capa?') && $('#main [data-tipo-pessoa="precisa"]').getAttribute('aria-pressed')==='true','Responder: só o que esperam dela');
+      clicar('#main [data-tipo-pessoa="outros"]');
+      ok($$('#main .frente').length===1 && $('#main .frente').textContent.includes('Tem os originais?') && quadros().join()==='Nimbus','Aguardando: o que ela espera');
+      clicar('#main [data-tipo-pessoa="tudo"]'); clicar('#main [data-act="projeto-pessoa"]');
+      ok(menu().map(x=>x.t+' '+x.d).join()==='Todos os projetos 4,Nimbus 1,Lumen 3'||menu().length===3,'a lista de projetos: '+menu().map(x=>x.t+' '+x.d)); menu().find(x=>x.t==='Lumen').fn();
+      ok(quadros().join()==='Lumen' && chips().tudo===3 && !('outros' in chips()),'um projeto só, e os filtros contam o que há nele');
+      clicar('#main [data-act="projeto-pessoa"]'); menu()[0].fn(); clicar('#main [data-act="ordem-pessoa"]'); menu()[1].fn();
+      ok(!quadros().length && $$('#main .frente').length===4 && localStorage.getItem('fio.pessoa.ordem')==='urgencia' && $('#main .frente .projeto-frente').textContent.includes('Nimbus') && $('#main .frente').textContent.includes('Subo os vídeos'),'por urgência: a atrasada primeiro, com o nome do projeto');
+      clicar('#main .frente [data-projeto-frente]'); menu().find(x=>x.t==='Lumen').fn();
+      ok(mensagens.at(-1).action==='projeto_de' && mensagens.at(-1).projeto==='Lumen' && $('#main .frente .projeto-frente').textContent.includes('Lumen'),'dá para trocar o projeto ali mesmo');
+      const ks=[...dados.promessas.map(p=>p.key),'eq:'+bia+':aw:C9:'+p5+':'+p5,'eq:'+bia+':ao:C8:'+p5+':'+p5]; D.projeto_de={}; UI._separou=null; const n2=mensagens.length;
+      ficha({...dados,entendido:{t:agora(),lidos:ks,assuntos:[{titulo:'Guia da Lumen',resumo:'Sai na segunda.',entregas:[{texto:'Entregar o guia',prazo:dataEm(5),keys:[ks[0]]}],outros:[]}]}}); renderMain();
+      const quer=mensagens.slice(n2).find(m=>m.action==='separar_projetos')?.itens||[];
+      ok(quer.length===4 && quer.some(x=>x.titulo==='Guia da Lumen' && x.texto.includes('Sai na segunda.') && x.onde==='#lumen'),'depois de lida, o Claude diz o projeto com o título e o resumo: '+quer.length);
+      UI.ordemPessoa='projeto'; localStorage.removeItem('fio.pessoa.ordem'); UI.ficha=null; D.projeto_de=antesP; UI._separou=null; fecharMenu(); }
     // o resumo é de um dia: fica à parte, com a data
     ficha({resumo:{texto:'**Entregou:**\n- 08/12: guia',t:agora()-18*86400}},[tb(1,'Entregar a planilha',p1,{status:'feita',feita_em:Number(p2),prova:{ts:p2,de:'Bia Nunes',texto:'pronto'}})]);
     { const el=document.createElement('div'); el.innerHTML=painelPessoa(bia);

@@ -388,6 +388,15 @@ const msg = (t, txt, extra) => ({ type: "message", ts: t, user: "U0ANA01", text:
       [por(grupo.ts).text, hp(grupo.ts), chamadas.filter((x) => x[0] === "usergroups.list").length],
       [hp(unfurl.ts), (h.messages.find((x) => x.ts === unfurl.ts) || {}).mencionaMe], th && th.texto];
   }
+  // 13b) mensagem encaminhada: de que conversa é, quem escreveu e quem estava marcado
+  {
+    const de = { is_share: true, author_id: "U0ANA01", author_name: "Ana Prado", text: "<@U0RUI01> consegue mover as pastas?", fallback: "x" };
+    const { F } = carregar((m, p) => m === "conversations.history" ? historia([
+      msg(ts(-10), "", { attachments: [{ ...de, channel_id: "C1", ts: "1780000000.000100", from_url: "http://t/archives/C1/p1780000000000100?thread_ts=1779999999.000200&cid=C1" }] }),
+      msg(ts(-20), "olha", { attachments: [{ is_msg_unfurl: true, text: "oi", from_url: "http://t/archives/C2/p1780000000000300" }] }),
+      msg(ts(-30), "site", { attachments: [{ from_url: "https://x.com/archives/C3/p1780000000000300", title: "X" }] })], p) : ana(m));
+    r.partilha = (await F.ler("D1", null, ts(-1000), 20)).messages.map((x) => (x.partilha || []).map((y) => [y.channel, y.ts, y.thread_ts, y.user, y.text]));
+  }
   // 14) versão nova do agente na mesma página: a anterior solta os ouvintes e o observador
   {
     const ouvintes = {}, desligou = [];
