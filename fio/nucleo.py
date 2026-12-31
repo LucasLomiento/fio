@@ -310,6 +310,9 @@ class Nucleo:
         elif a == "ficar_com_tarefas":
             self.store.ficar_com_tarefas(msg.get("chave", ""))
             self._push()
+        elif a == "tarefa_certa":
+            if self.store.tarefa_certa(msg.get("key", ""), msg.get("motivo")):
+                self._push()
         elif a == "voltar_a_acompanhar":
             if self.store.voltar_a_acompanhar(msg.get("chave", "")) and (self.store.get(msg.get("chave", "")) or {}).get("notas"):
                 self.store.set_config({"notas": True})

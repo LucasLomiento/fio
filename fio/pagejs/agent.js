@@ -281,6 +281,11 @@
     let t = corpo(x);
     const files = (x.files || []).map((f) => f.title || f.name).filter(Boolean);
     if (files.length) t += (t ? "\n" : "") + "📎 " + files.join(", ");
+    // o áudio que o próprio Slack transcreveu (nem todo plano faz): o começo do que foi dito
+    for (const f of x.files || []) {
+      const tr = (f && f.transcription) || {}, dito = tr.status === "complete" && tr.preview && String(tr.preview.content || "").trim();
+      if (dito) t += "\n“" + corta(dito, 1500) + (tr.preview.has_more ? "…" : "") + "”";
+    }
     const anexos = (x.attachments || []).filter((a) => a && (!t || (!soDela && (a.is_share || a.is_msg_unfurl ||
       !(a.from_url || a.original_url || a.app_unfurl_url || a.is_app_unfurl)))));
     const ta = corta(anexos.map(textoAnexo).filter(Boolean).join("\n"), 2000);

@@ -18,7 +18,7 @@ from typing import Callable, Optional
 
 import datetime as dt
 
-from . import assumidas, caderno, calendario, claude, historico, pendencias, porprojeto, sistema
+from . import assumidas, caderno, calendario, claude, historico, itens as partes, pendencias, porprojeto, segredos, sistema
 from .cdp import CDP, CDPError
 from .chat import ChatMixin
 from .consulta import ConsultaMixin
@@ -1539,9 +1539,10 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
                 # a primeira diz do que a thread trata; o resto que interessa está no fim
                 msgs = msgs if len(msgs) <= 40 else [msgs[0], *msgs[-39:]]
                 r = claude.contexto_oferta(self._nome(), x.get("label") or "?", assumidas.para_o_claude(x, self._nome(), claude.quando_msg(x["ts"])),
-                                           claude._linhas([{**m, "text": str(m.get("text") or "")[:1200]} for m in msgs]))
+                                           claude._linhas([{**m, "text": segredos.esconder(str(m.get("text") or ""))[:1200]} for m in msgs]))
                 if r.get("resumo"):
-                    contexto = {"titulo": r.get("titulo") or "", "resumo": r["resumo"], "itens": r.get("itens") or [], "prazo": r.get("prazo"), "t": time.time()}
+                    contexto = {"titulo": r.get("titulo") or "", "resumo": r["resumo"], "itens": r.get("itens") or [], "prazo": r.get("prazo"),
+                                "incerto": partes.incerto(r.get("incerto")), "t": time.time()}
                     self.store.guardar_contexto(key, contexto)
                     self.store.completar_tarefa(key, contexto)
                     return
@@ -1581,7 +1582,7 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
             feitos = self.store.data.get("feitos") or {}
             msgs = sorted((m for m in msgs if float(m["ts"]) > limite), key=lambda m: float(m["ts"]))[-80:]
             linhas = [f"[{time.strftime('%d/%m %H:%M', time.localtime(float(m['ts'])))}] {m.get('label') or '?'}: "
-                      f"{(m.get('text') or '')[:400]}" for m in msgs]
+                      f"{segredos.esconder(m.get('text') or '')[:400]}" for m in msgs]   # antes do corte: meia chave não parece chave
             entregas = []
             for k, c in self.store.data["seguidas"].items():
                 for x in ((c.get("caderno") or {}).get("tarefas") or []):
@@ -1670,7 +1671,7 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
                 msgs = ler(ch, th, None if th or not tempos else f"{min(tempos) - 6 * 3600:.6f}", 40)
                 if msgs:
                     conversas.append(f"## {seus[0].get('label') or '?'}{' (thread)' if th else ''}\n"
-                                     + claude._linhas([{**m, "text": str(m.get("text") or "")[:600]} for m in msgs[-30:]]))
+                                     + claude._linhas([{**m, "text": segredos.esconder(str(m.get("text") or ""))[:600]} for m in msgs[-30:]]))
             if not conversas:   # sem o Slack, o Claude só repetiria a frase crua: não gasta com isso
                 self.store.data.setdefault("equipe_dados", {}).setdefault(uid, {})["entendido"] = {
                     **antes, "erro": T("Não consegui ler as mensagens no Slack agora. Tente de novo daqui a pouco."), "erro_t": time.time()}

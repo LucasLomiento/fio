@@ -104,7 +104,7 @@ button.etapa:hover{background:color-mix(in srgb,var(--tom,var(--fg)) 26%,transpa
 .trabalhando{--tom:var(--tarefas)} .trabalhando b{font-size:15px;font-weight:700} .trabalhando small{font-size:13px}
 .meta-fila .de-qual{flex-basis:100%;margin-top:2px}
 .selo:has(.av){display:inline-flex;align-items:center;gap:6px;padding-left:0}
-.dentro .prazo-fila{align-items:center;max-width:none;padding-top:0}
+.dentro .prazo-fila{align-items:center;max-width:none;padding-top:0} .dentro .mais-tarefa{align-self:center;margin-top:0}
 .dentro :is(.prazo-fila,.linha-rotina) .quando{font-size:12.5px;line-height:22px;font-weight:600;white-space:nowrap}
 .dentro :is(.prazo-fila,.linha-rotina) .quando:is(.late,.today){padding:0 8px;border-radius:6px;background:color-mix(in srgb,currentColor 15%,transparent)}
 .dentro .linha-rotina .quando.today{color:var(--warn)}

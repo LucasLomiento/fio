@@ -3,7 +3,11 @@
 // As frentes (equipe.js) com os mesmos filtros de Pendências e juntas por projeto. O projeto é o mesmo de lá: o que você
 // escolheu, o que o Claude disse (fio/porprojeto.py) ou o nome do canal.
 const TIPOS_PESSOA={tudo:T`Tudo`,precisa:T`Responder`,tarefas:T`Tarefas`,prometeu:T`Prometeu`,outros:T`Aguardando`,feitas:T`Entregues`};
-function fichaPessoa(uid){ return UI.ficha?.uid===uid?UI.ficha:(UI.ficha={uid,tipo:'tudo',projeto:null}); }
+function fichaPessoa(uid){ return UI.ficha?.uid===uid?UI.ficha:(UI.ficha={uid,tipo:'tudo',projeto:null,...cfg().vista?.fichas?.[uid]}); }
+function guardarFicha(f){
+  const {[f.uid]:_,...fichas}=cfg().vista?.fichas||{};
+  guardarVista({fichas:f.tipo==='tudo' && f.projeto===null?fichas:{...fichas,[f.uid]:{tipo:f.tipo,projeto:f.projeto}}});
+}
 function abertasDe(g){ return g.entregas.filter(e=>!e.feita); }
 // a frente do jeito que as contas de projeto (porprojeto.js) esperam um item
 function itemDaFrente(g){
@@ -77,19 +81,19 @@ function botaoProjetoFrente(g){
 }
 function pessoaAberta(){ return UI.sel?.startsWith('p:')?UI.sel.slice(2):null; }
 function menuOrdemPessoa(el){
-  const opcao=(t,ordem,ic)=>({t,ic,cls:(UI.ordemPessoa==='urgencia')===(ordem==='urgencia')?'cur':'',fn:()=>{ UI.ordemPessoa=ordem; localStorage.setItem('fio.pessoa.ordem',ordem); renderMain(); }});
+  const opcao=(t,ordem,ic)=>({t,ic,cls:(UI.ordemPessoa==='urgencia')===(ordem==='urgencia')?'cur':'',fn:()=>{ UI.ordemPessoa=ordem; guardarVista({pessoa:ordem}); renderMain(); }});
   abrirMenu(el,[opcao(T`Por projeto`,'projeto',ICON.pasta),opcao(T`Por urgência`,'urgencia',ICON.cal)],T`Organizar a página`);
 }
 function menuProjetoPessoa(el){
   const uid=pessoaAberta(); if(!uid) return;
   const f=fichaPessoa(uid), nome=infoPessoa(uid).nome, frentes=frentesDe(uid);
-  const opcao=(t,k,gs,ic)=>({t,ic,d:String(gs.reduce((s,g)=>s+contaFrente(g,'tudo',nome),0)||''),cls:f.projeto===k?'cur':'',fn:()=>{ f.projeto=k; f.tipo='tudo'; renderMain(); }});
+  const opcao=(t,k,gs,ic)=>({t,ic,d:String(gs.reduce((s,g)=>s+contaFrente(g,'tudo',nome),0)||''),cls:f.projeto===k?'cur':'',fn:()=>{ f.projeto=k; f.tipo='tudo'; guardarFicha(f); renderMain(); }});
   abrirMenu(el,[opcao(T`Todos os projetos`,null,frentes,ICON.list),'-',...quadrosProjeto(frentes.map(itemDaFrente)).map(q=>opcao(q.projeto||T`Sem projeto`,q.k,q.itens.map(i=>i.g),q.projeto?ICON.pasta:ICON.x))],T`Projeto`);
 }
 $('#main').addEventListener('click',e=>{
   const uid=pessoaAberta(), tipo=e.target.closest('[data-tipo-pessoa]')?.dataset.tipoPessoa, fk=e.target.closest('[data-projeto-frente]');
   if(!uid || (!tipo && !fk)) return;
-  if(tipo){ fichaPessoa(uid).tipo=tipo; renderMain(); $(`#main [data-tipo-pessoa="${tipo}"]`)?.focus({preventScroll:true}); return; }
+  if(tipo){ const f=fichaPessoa(uid); f.tipo=tipo; guardarFicha(f); renderMain(); $(`#main [data-tipo-pessoa="${tipo}"]`)?.focus({preventScroll:true}); return; }
   const g=frentesDe(uid).find(g=>g.fk===fk.dataset.projetoFrente);
   if(g) abrirMenu(fk,menuProjetos(itemDaFrente(g)),T`De que projeto é?`);
 });

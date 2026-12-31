@@ -60,7 +60,8 @@ const editorTarefa=$('#editor-tarefa');
 const dataTarefa=$('#tarefa-data'), horaTarefa=$('#tarefa-hora');
 let edicaoTarefa=null;
 // t sem key: uma tarefa nova já preenchida (a proposta do Claude). depois(key, dados): quando salvar
-function abrirEditorTarefa(t=null,origem=null,depois=null){
+// outroProjeto: já com o campo do nome do projeto aberto
+function abrirEditorTarefa(t=null,origem=null,depois=null,outroProjeto=false){
   const o=t?.origem||origem, velha=!!t?.key;
   edicaoTarefa={key:t?.key,origem:o,salvando:false,depois};
   $('#titulo-editor').textContent=velha?T`Editar tarefa`:T`Nova tarefa`;
@@ -69,7 +70,7 @@ function abrirEditorTarefa(t=null,origem=null,depois=null){
     <div class="trecho-tarefa">${esc(curto(textoPlano(o.texto),260))}</div>`:'';
   const titulo=$('#tarefa-texto');
   const fonte=textoPlano(o?.texto);
-  titulo.value=t?.texto||o?.assunto||fonte.match(/^\[([^\]]{3,120})\]/)?.[1]||curto(fonte,140);
+  titulo.value=(t?.alvo && tarefaViva(t.key)?.texto)||t?.texto||o?.assunto||fonte.match(/^\[([^\]]{3,120})\]/)?.[1]||curto(fonte,140);
   $('#tarefa-passo').value=t?.passo||'';
   const [data,hora]=(t?.prazo||'').split('T');
   dataTarefa.value=data; horaTarefa.value=hora||'';
@@ -77,11 +78,31 @@ function abrirEditorTarefa(t=null,origem=null,depois=null){
   $('#tarefa-foco').checked=velha && noFoco(t);
   $('#erro-tarefa').textContent='';
   $('#salvar-tarefa').textContent=velha?T`Salvar`:T`Criar tarefa`;
-  $('#excluir-tarefa').hidden=!velha||!!depois;
+  $('#excluir-tarefa').hidden=t?.kind!=='pessoal'||!!depois;   // a que o Claude anotou sai marcando como feita
   $('#excluir-tarefa').textContent=T`Excluir`;
+  montarProjetos(t);
   editorTarefa.showModal();
   $('.corpo-editor',editorTarefa).scrollTop=0;
+  if(outroProjeto){ escolhaDeProjeto.value='+'; escolhaDeProjeto.onchange(); return; }
   titulo.focus({preventScroll:true}); titulo.select();
+}
+// O projeto de uma tarefa nova é o Claude quem diz ("Automático"), a não ser que você escolha
+const escolhaDeProjeto=$('#tarefa-projeto'), projetoNovo=$('#tarefa-projeto-novo');
+function montarProjetos(t){
+  const atual=t?.alvo?projetoDe(t):null, id=atual===null?'*':idProjeto(atual), nomes=projetosConhecidos();
+  if(atual && !nomes.some(n=>n[0]===id)) nomes.push([id,atual]);
+  const opcao=(v,n)=>`<option value="${esc(v)}">${esc(n)}</option>`;
+  escolhaDeProjeto.innerHTML=(id==='*'?opcao('*',T`Automático`):'')+opcao('',T`Sem projeto`)+nomes.map(([,n])=>opcao('='+n,n)).join('')+opcao('+',T`Outro projeto…`);
+  $('#seta-projeto').innerHTML=ICON.chev;
+  escolhaDeProjeto.value=id==='*'?'*':id?'='+nomes.find(n=>n[0]===id)[1]:'';
+  projetoNovo.value=''; projetoNovo.hidden=true;
+  edicaoTarefa.item=t?.alvo?t:null; edicaoTarefa.projeto=escolhaDeProjeto.value;
+}
+escolhaDeProjeto.onchange=()=>{ projetoNovo.hidden=escolhaDeProjeto.value!=='+'; if(!projetoNovo.hidden){ projetoNovo.focus(); projetoNovo.scrollIntoView({block:'nearest'}); } };
+function guardarProjeto(e,key){
+  if(e.para===undefined) return;
+  const o=e.origem||{};
+  mudarProjeto(e.item||{key,texto:e.texto,alvo:{channel:o.channel,thread:o.thread_ts,msg:o.ts}},e.para,true);
 }
 function dataRapida(k,hoje=new Date()){
   if(!k) return '';
@@ -131,6 +152,9 @@ function enviarTarefa(excluir=false){
       }
     }
   }
+  const escolhido=escolhaDeProjeto.value, nomeNovo=projetoNovo.value.trim().replace(/\s+/g,' ');
+  if(!excluir && escolhido==='+' && !nomeNovo){ erro.textContent=T`Escreva o nome do projeto.`; projetoNovo.focus(); return; }
+  e.para=excluir||escolhido===e.projeto?undefined:escolhido==='+'?nomeNovo:escolhido.slice(1);
   erro.textContent='';
   e.salvando=true;
   $('#salvar-tarefa').disabled=$('#excluir-tarefa').disabled=true;
@@ -153,6 +177,7 @@ function resultadoPlanejamento(r){
   $('#salvar-tarefa').disabled=$('#excluir-tarefa').disabled=false;
   if(!r.ok){ $('#erro-tarefa').textContent=r.error; return; }
   editorTarefa.close();
+  if(r.acao==='tarefa_salvar') guardarProjeto(e,r.key);
   if(e.depois){ e.depois(r.key,{texto:e.texto,prazo:e.prazo}); return; }
   if(r.acao==='tarefa_excluir'){ toast(T`Tarefa excluída`,e.volta?.texto?[{t:T`Desfazer`,nome:e.volta.texto,fn:()=>send({action:'tarefa_salvar',...e.volta})}]:[]); return; }
   if(!e.key && (UI.sel==='lista:agora'||UI.sel==='lista:tarefas') && !UI.buscaFila){

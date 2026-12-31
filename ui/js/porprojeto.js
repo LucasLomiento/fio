@@ -119,12 +119,13 @@ function pedirProjetos(itens){
   UI._separou={marca,t:agora()};
   send({action:'separar_projetos',itens:[...faltam.values()].slice(0,60)});
 }
-function separandoHTML(aberta=UI.quadros===POR_PROJETO){
+// na primeira vez, a lista diz; depois, só o sinal ao lado das abas (claudeLendo), para nada pular a cada mensagem nova
+function separandoHTML(aberta=UI.quadros===POR_PROJETO && !Object.keys(D.projeto_de||{}).length){
   return aberta && D.ocupado?.projetos?`<p class="muted separando" role="status"><span class="spin"></span> ${T`O Claude está separando por projeto…`}</p>`:'';
 }
 
 // ---------- mudar de projeto ----------
-function mudarProjeto(i,nome){
+function mudarProjeto(i,nome,quieto){
   const assunto=assuntoProprio(i), antes=D.projeto_de?.[assunto], nota=i.c?.notas && i.chave;
   const trocar=projeto=>{ for(const t of [...(D.seguidas?.[i.chave]?.analise?.tarefas||[]),...(D.seguidas?.[i.chave]?.analise?.feitas||[])]) if(t.id===i.id) t.projeto=projeto||null; };
   const por=(projeto,desfazer)=>{
@@ -137,14 +138,19 @@ function mudarProjeto(i,nome){
   };
   const voltar=guardarVolta(i.texto,()=>por(nota?i.projeto||'':antes?.nome||'',!nota && !antes));
   por(nome);
-  toast(nome?T`Agora em ${nome}`:T`Agora sem projeto`,[{t:T`Desfazer`,fn:voltar}]);
+  if(!quieto) toast(nome?T`Agora em ${nome}`:T`Agora sem projeto`,[{t:T`Desfazer`,fn:voltar}]);
 }
-function menuProjetos(i){
-  const atual=idProjeto(projetoDe(i)), nomes=new Map();
+function projetosConhecidos(){   // [id, nome], em ordem alfabética
+  const nomes=new Map();
   for(const q of quadrosProjeto([...filaCompleta,...todasFechadas()])) if(q.projeto) nomes.set(q.k.slice(8),q.projeto);
   for(const n of projetosDitos()) if(!nomes.has(idProjeto(n))) nomes.set(idProjeto(n),n);
+  return [...nomes].sort((a,b)=>a[1].localeCompare(b[1]));
+}
+function menuProjetos(i){
+  const atual=idProjeto(projetoDe(i));
   const opcao=(nome,id)=>({t:nome||T`Sem projeto`,ic:nome?ICON.pasta:ICON.x,cls:id===atual?'cur':'',fn:()=>{ if(id!==atual) mudarProjeto(i,nome); }});
-  return [...[...nomes].sort((a,b)=>a[1].localeCompare(b[1])).map(([id,n])=>opcao(n,id)),'-',opcao('','')];
+  const novo=podeItens(i) && !i.fechado?[{t:T`Outro projeto…`,ic:ICON.plus,fn:()=>abrirEditorTarefa(i,null,null,true)}]:[];
+  return [...projetosConhecidos().map(([id,n])=>opcao(n,id)),'-',opcao('',''),...novo];
 }
 function botaoProjeto(i){
   return UI.quadros===POR_PROJETO?`<button class="btn ghost sm" data-it="mudar-projeto" title="${T`Mudar de projeto`}">${ICON.pasta} ${esc(projetoDe(i)||T`Sem projeto`)}</button>`:'';

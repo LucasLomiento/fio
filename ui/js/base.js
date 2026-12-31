@@ -21,8 +21,11 @@ const UI = {
   comp: {},                                        // caixas de escrever: 'main' | 'thread' -> estado
   itemAgora:null, expandido:null, buscaFila:'', buscaPessoas:'',
   agendaLista:localStorage.getItem('fio.agendaLista')!=='0',
-  ordemPessoa:localStorage.getItem('fio.pessoa.ordem')||'projeto',   // a página de alguém: um quadro por projeto, ou 'urgencia'
-  quadros:({'0':false,'2':'projeto'})[localStorage.getItem('fio.quadros')]??true,   // Pendências: true = um quadro por conversa, 'projeto', ou false = a lista por urgência
+  // como você deixou as listas (lerVista)
+  quadros:'projeto',                               // Pendências: 'projeto', true = um quadro por conversa, ou false = a lista por urgência
+  filtroFila:'agora',                              // a aba em que Pendências abre
+  ordemPessoa:'projeto',                           // a página de alguém: um quadro por projeto, ou 'urgencia'
+  filtroPessoas:'todas',
   focoVisto: Number(localStorage.getItem('fio.foco') || 0),
   passosEscondidos: localStorage.getItem('fio.passos') === '0',
   hist: [],                                        // de onde você veio: [{sel, thread}] (o botão Voltar)
@@ -97,6 +100,25 @@ function avancar(){
 }
 function guardar(){ if(UI.sel) localStorage.setItem('fio.sel', UI.sel); else localStorage.removeItem('fio.sel'); }
 function cfg(){ return (D && D.config) || {}; }
+// O jeito de ver as listas fica nos dados do Fio (config.vista), e não no localStorage: dentro do Slack ele some quando o
+// Slack fecha. Assim a janela e a tela do Slack abrem como você deixou, e o que muda numa vale na outra.
+const QUADROS={projeto:'projeto',conversa:true,urgencia:false};
+let vistaLida=null;
+function lerVista(){
+  const v=cfg().vista||{}, marca=JSON.stringify(v), primeira=vistaLida===null;
+  if(marca===vistaLida) return;
+  vistaLida=marca;
+  UI.quadros=QUADROS[v.quadros]??'projeto';
+  UI.filtroFila=naFila('lista:'+v.fila)?v.fila:'agora';
+  UI.ordemPessoa=v.pessoa==='urgencia'?'urgencia':'projeto';
+  UI.filtroPessoas=v.pessoas||'todas';
+  if(primeira && v.fila && naFila(UI.sel)) UI.sel='lista:'+UI.filtroFila;
+}
+function guardarVista(mudou){
+  const vista={...cfg().vista,...mudou};
+  D.config={...cfg(),vista}; vistaLida=JSON.stringify(vista);
+  send({action:'config',mudancas:{vista}});
+}
 function meId(){ return D && D.me && D.me.userId; }
 
 // Um campo recriado durante a sincronização mantém inclusive a seleção de trás para frente.

@@ -2554,6 +2554,7 @@ def agente_no_node_threads_nomes_menu_e_inicio():
     igual(v["threads"], [10, 2, 12], "a thread que passou das 10 vem na coleta seguinte")
     igual((list(v["leve"][0]), v["leve"][1:]), (["D1", "G1"], [{"C1": 2, "threads": 3}, 4]), "diretas, e marcações por canal e nas threads")
     igual(v["inteira"], [200, 30, 200], "a semana a cada 2 min, ou já quando a ponte pede")
+    igual(v["transcrito"], ["📎 audio_message.m4a\n“Oi, pode trocar as fotos?…”"], "o áudio que o Slack transcreveu")
     igual(v["movimentada"], [20, "m0", "📎 image.png", "📎 audio_message.m4a", 61, "📎 audio_message.m4a", 3],
           "as mais novas, mesmo com muita conversa na semana")
     igual(v["longa"], [81, "raiz", "resposta 250", 201, "resposta 250", 201, "raiz", "resposta 250", [True, False],
@@ -6280,6 +6281,109 @@ def abrir_a_oferta_pede_o_resumo_uma_vez():
 
 
 @teste
+def tarefa_incerta_avisa_ate_voce_confirmar_ou_mudar_o_titulo():
+    from fio.store import Store
+    s = Store()
+    s.data.update(historico={}, feitos={}, pessoais={}, contextos={})
+    x = {"key": "as:D1:2.0", "modo": "assumiu", "channel": "D1", "root": None, "ts": "2.0", "msg": "2.0", "texto": "📎 audio_message.m4a", "quem": "Ana Prado", "label": "@Ana Prado"}
+    s.data["pendencias"] = {"assumidas": [x]}
+    chave, motivo = "local:" + x["key"], "O pedido veio num áudio."
+    contexto = {"titulo": "Ver o que a Ana pediu no áudio", "resumo": "A Ana mandou um áudio.", "itens": [], "prazo": None, "incerto": motivo}
+    s.tarefa_da_oferta(x["key"], None)
+    s.completar_tarefa(x["key"], contexto)
+    v = lambda: s.data["pessoais"][chave]
+    igual((v()["texto"], v()["incerto"]), (contexto["titulo"], motivo))
+    salvar = lambda **m: s.planejar({"action": "tarefa_salvar", "key": chave, "texto": v()["texto"], "prazo": None, **m})
+    salvar(prazo="2027-01-05")
+    igual(v()["incerto"], motivo, "mudar só o prazo não confirma o título")
+    certo(s.tarefa_certa(chave) and "incerto" not in v(), "Está certo")
+    certo(s.tarefa_certa(chave, motivo) and v()["incerto"] == motivo, "desfazer")
+    salvar(texto="Trocar as fotos do guia")
+    igual((v()["texto"], "incerto" in v()), ("Trocar as fotos do guia", False), "o título agora é seu")
+    # com o título já seu, o resumo que chega depois não marca nada
+    s.data["pessoais"][chave] = {**v(), "crua": True, "resumo": ""}
+    salvar(texto="Outro título")
+    s.completar_tarefa(x["key"], contexto)
+    igual((v()["texto"], "incerto" in v(), v()["resumo"]), ("Outro título", False, "A Ana mandou um áudio."))
+    certo(not s.tarefa_certa("local:nada") and not s.tarefa_certa("tar:C9:t1"), "tarefa que não existe mais")
+    from fio import itens
+    igual([itens.incerto(x) for x in ("null", " Não. ", None, 3, "", "veio num  áudio")], ["", "", "", "", "", "veio num áudio"], "o Claude às vezes escreve o null")
+
+
+@teste
+def editar_a_tarefa_que_o_claude_anotou():
+    import time
+    from fio import caderno as C
+    from fio.store import Store
+    s = Store()
+    s.data.update(feitos={}, pessoais={}, dia={}, andamento={}, adiados={})
+    k, agora = "C1:1.0", time.time()
+    msg = lambda ts, t: {"ts": f"{agora + ts:.6f}", "user": "U0ANA", "userName": "Ana Prado", "text": t}
+    mapa = {1: msg(-900, "📎 audio_message.m4a"), 2: msg(-60, "o Rui confirmou o dia 11")}
+    cad = C.novo()
+    aplicar = lambda delta, **x: C.aplicar(cad, delta, mapa, k, s.data["feitos"], "U0EU", "Lara Souza", {}, **x)
+    nova = {"texto": "Ver o que a Ana pediu no áudio", "dono": "eu", "tipo": "pediram", "prazo": "2027-01-04", "msg": 1, "itens": [], "incerto": "Veio num áudio."}
+    aplicar({"tarefas_novas": [nova, {**nova, "texto": "Conferir o rodapé novo", "dono": "Ana Prado", "incerto": "x"}]})
+    igual([t.get("incerto") for t in cad["tarefas"]], ["Veio num áudio.", None], "só nas suas")
+    c = s.data["seguidas"][k] = {"channel": "C1", "thread_ts": "1.0", "name": "#aurora", "caderno": cad, "analise": C.visao(cad, k, "U0EU", {})}
+    certo("incerta: Veio num áudio." in C.texto(cad, k, {}, "Lara Souza"), "a leitura seguinte sabe que faltou")
+    chave, na_janela = f"tar:{k}:t1", lambda: c["analise"]["tarefas"][0]
+    igual(s.planejar({"action": "tarefa_salvar", "key": chave, "texto": " Trocar as fotos da capa ", "prazo": "2027-01-06", "passo": "Pedir as fotos", "prioridade": True}), chave)
+    t = cad["tarefas"][0]
+    igual((t["texto"], t["prazo"], t["passo"], "incerto" in t, s.data["dia"]["prioridades"]), ("Trocar as fotos da capa", "2027-01-06", "Pedir as fotos", False, [chave]))
+    igual((na_janela()["texto"], na_janela()["prazo"], na_janela()["passo"], na_janela()["incerto"]), ("Trocar as fotos da capa", "2027-01-06", "Pedir as fotos", None), "a tela muda na hora")
+    # relida do começo: o que é seu fica, e o nome antigo ainda reconhece a tarefa
+    aplicar({"tarefas_novas": [nova], "tarefas_alteradas": [{"id": 1, "texto": "Ver o áudio", "prazo": "2027-01-04", "dono": None}]}, relendo=True)
+    igual((len(cad["tarefas"]), t["texto"], t["prazo"]), (2, "Trocar as fotos da capa", "2027-01-06"))
+    certo("antes era “Ver o que a Ana pediu no áudio”" in C.texto(cad, k, {}, "Lara Souza"), "o Claude sabe o nome antigo")
+    # um prazo novo dito na conversa ainda vale; o título não
+    aplicar({"tarefas_alteradas": [{"id": 1, "texto": "Ver o áudio", "prazo": "2027-01-11", "dono": None}]})
+    igual((t["texto"], t["prazo"]), ("Trocar as fotos da capa", "2027-01-11"))
+    igual(C.visao(cad, k, "U0EU", {})["tarefas"][0]["passo"], "Pedir as fotos", "o próximo passo passa pela leitura")
+    # a conversa esclarece a incerta que você não mexeu
+    t.update(seu=[], incerto="Veio num áudio.")
+    aplicar({"tarefas_alteradas": [{"id": 1, "texto": "Trocar as fotos do guia", "prazo": None, "dono": None}]})
+    igual((t["texto"], "incerto" in t), ("Trocar as fotos do guia", False))
+    for ruim in ({"key": "tar:C1:1.0:t99", "texto": "x"}, {"key": chave, "texto": " "}, {"key": chave, "texto": "x", "prazo": "amanhã"}):
+        try:
+            s.planejar({"action": "tarefa_salvar", **ruim})
+            certo(False, f"não podia aceitar {ruim}")
+        except ValueError:
+            pass
+    igual(t["texto"], "Trocar as fotos do guia", "o que não passou não mexe em nada")
+    # sem conseguir gravar, volta tudo
+    antes, s.save = s.save, lambda *a, **k: False
+    try:
+        s.planejar({"action": "tarefa_salvar", "key": chave, "texto": "Não grava"})
+        certo(False, "tinha que falhar")
+    except OSError:
+        pass
+    finally:
+        s.save = antes
+    igual((t["texto"], na_janela()["texto"]), ("Trocar as fotos do guia",) * 2)
+    certo(s.tarefa_certa(chave, "Veio num áudio.") and na_janela()["incerto"] and s.tarefa_certa(chave) and not na_janela()["incerto"], "Está certo, numa tarefa de conversa")
+    s.data.update(seguidas={}, dia={})   # o arquivo é o mesmo dos outros testes
+    s.save()
+
+
+@teste
+def mensagem_so_com_arquivo_nao_conta_o_que_diz():
+    from fio import assumidas, caderno as C, claude
+    aviso = "(só o arquivo: o que ele diz não aparece aqui)"
+    audio, print_ = {"ts": "2.0", "userName": "Ana Prado", "text": "📎 audio_message.m4a"}, {"ts": "1.0", "userName": "Ana Prado", "text": "olha a tela nova\n📎 tela.png"}
+    for txt in (claude._linhas([print_, audio]), C.numerar([], [print_, audio])[1]):
+        igual((txt.count(aviso), txt.rstrip().endswith("audio_message.m4a " + aviso)), (1, True), txt)
+    certo(aviso not in claude._linhas([{**audio, "text": "📎 audio_message.m4a\n“Oi, pode trocar as fotos?”"}]), "o transcrito diz")
+    visto = {}
+    antes, claude._run = claude._run, lambda s, p, e, **k: visto.update(s=s, p=p, e=e) or {"resumo": "x"}
+    try:
+        claude.contexto_oferta("Lara Souza", "@Ana Prado", assumidas.para_o_claude({"modo": "assumiu", "disse": "amanhã eu faço"}, "Lara Souza", "ontem"), claude._linhas([audio]))
+    finally:
+        claude._run = antes
+    certo("incerto" in visto["e"]["required"] and "não de hoje" in visto["s"] and "veio logo antes dessa frase" in visto["p"], "o que o Claude recebe")
+
+
+@teste
 def criar_so_a_tarefa_de_uma_oferta():
     from fio.store import Store
     s = Store()
@@ -6315,6 +6419,17 @@ def criar_so_a_tarefa_de_uma_oferta():
     s.tarefa_da_oferta(x["key"], "Here are the photos")
     t = s.data["pessoais"]["local:" + x["key"]]
     igual((t["texto"], t["prazo"], len(t["itens"]), "crua" in t), ("Juntar os arquivos", "2027-01-05", 2, False))
+
+
+@teste
+def o_jeito_de_ver_as_listas_volta_ao_abrir():
+    from fio.store import Store
+    s = Store()
+    igual(s.config()["vista"], {}, "sem escolha, a tela usa o padrão dela")
+    vista = {"quadros": "urgencia", "fila": "tarefas", "fichas": {"U0BIA": {"tipo": "precisa", "projeto": None}}}
+    s.set_config({"vista": vista})
+    igual((Store().config()["vista"], Store().snapshot()["config"]["vista"]), (vista, vista))
+    s.set_config({"vista": {}})
 
 
 @teste

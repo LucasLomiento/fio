@@ -323,7 +323,7 @@ function linhaFila(i,quadro=false){
     <div class="linha-fila" data-it="escolher">${marca}<button class="texto-fila" ${arr} ${interna?`aria-expanded="${ativa}"`:`aria-pressed="${ativa}"`}>
     <span>${esc(i.tituloFila||i.texto)}${seloNovos(i)}</span>${i.topico?`<span class="previa-fila">${esc(semAssunto(i.texto,i.topico))}</span>`:''}${notas?`<small>${esc(notas)}</small>`:''}</button>
     <span class="prazo-fila">${foco}<span class="quando ${i.pi.cls}" title="${esc(i.rotulo)}">
-      ${i.pi.cls==='late'?`<span class="vencido">${T`Prazo vencido`}</span>`:''}${esc(prazo)}</span></span>
+      ${i.pi.cls==='late'?`<span class="vencido">${T`Prazo vencido`}</span>`:''}${esc(prazo)}</span>${botaoMais(i)}</span>
     ${quadro && !i.fechado?etapasFila(i):''}</div>
     ${interna?`<div class="abre-fila" ${ativa?'':'inert'}><div>${ativa?detalheFila(i,true):''}</div></div>`:''}</div>`;
 }
@@ -393,11 +393,11 @@ function correspondeItem(i,q){
 function organizarFila(el){
   const opcao=(t,quadros)=>({t,ic:quadros===POR_PROJETO?ICON.pasta:quadros?ICON.thread:ICON.cal,cls:UI.quadros===quadros?'cur':'',fn:()=>{
     UI.quadros=quadros;
-    localStorage.setItem('fio.quadros',quadros===POR_PROJETO?'2':quadros?'1':'0');
+    guardarVista({quadros:Object.keys(QUADROS).find(k=>QUADROS[k]===quadros)});
     renderMain(); renderRight();
     revelarItem(UI.itemAgora);
   }});
-  abrirMenu(el,[opcao(T`Por urgência`,false),opcao(T`Por projeto`,POR_PROJETO),opcao(T`Por conversa`,true)],T`Organizar pendências`);
+  abrirMenu(el,[opcao(T`Por projeto`,POR_PROJETO),opcao(T`Por urgência`,false),opcao(T`Por conversa`,true)],T`Organizar pendências`);
 }
 function gruposFila(itens,filtro){
   const grupos=new Map(), inicio=hoje0();
@@ -525,7 +525,7 @@ function falasOferta(x){
 function contextoOferta(x){
   const c=D.contextos?.[x.key]||{}, k=esc(x.key), falas=falasOferta(x);
   const resumo=D.ocupado?.['of:'+x.key]?`<p class="muted lendo-oferta" role="status"><span class="spin"></span> ${T`O Claude está lendo a conversa…`}</p>`
-    :c.resumo?`<p class="resumo-oferta">${esc(c.resumo)}</p>`
+    :c.resumo?`<p class="resumo-oferta">${esc(c.resumo)}</p>${c.incerto?`<p class="aviso-incerto">${esc(c.incerto)}</p>`:''}`
     :`${c.erro?`<p class="warn">${esc(c.erro)}</p>`:''}<button class="btn sm" data-x="contexto-oferta" data-k="${k}">${ICON.spark} ${c.erro?T`Tentar de novo`:T`Resumir com o Claude`}</button>`;
   return `<div class="abre-oferta"><div class="sub-fila">${T`Resumo`}</div>${resumo}
     <div class="sub-fila">${T`O que aconteceu`}</div>${falas.map(f=>mensagemOrigem(f.alvo,f.nome,f.foto,f.ts,f.texto.split('\n').map(textoPlano).join('\n').trim(),f.rotulo,f.nome===T`Você`?D.me?.nomeCompleto||f.nome:f.nome)).join('')}</div>`;
@@ -544,10 +544,10 @@ function ofertaHTML(x){
   const quem=x.quem||'', nome=primeiroNome(quem), direta=!x.root, onde=label(x.label||'');
   const r=x.resposta, prazo=r?.prazo?prazoInfo(r.prazo):null;
   const como=x.modo==='voltou'?T`${nome||T`Alguém`} pediu depois que você terminou`:x.modo==='levou'?T`Você levou este pedido a ${primeiroNome(x.com)||T`um colega`}`:x.modo==='passou'?T`${nome||T`Alguém`} te passou esta conversa`:x.modo==='apontou'?T`${nome||T`Alguém`} te falou desta conversa: “${curto(x.nota,60)}”`:direta?T`Você respondeu “${curto(x.disse,60)}”`:T`Você disse “${curto(x.disse,60)}”`;
-  const aberta=UI.ofertaAberta===x.key, titulo=D.contextos?.[x.key]?.titulo;
+  const aberta=UI.ofertaAberta===x.key, {titulo,incerto}=D.contextos?.[x.key]||{};
   return `<div class="oferta${aberta?' aberta':''}">${avatar(x.avatar||pessoaPorId(x.quem_id)?.avatar,quem||'?','xs')}
     <button class="texto-oferta" data-x="abrir-oferta" data-k="${esc(x.key)}" aria-expanded="${aberta}">
-      <span>${esc(titulo||curto(textoPlano(x.texto)||T`Mensagem encaminhada`,180))}</span>
+      <span>${esc(titulo||curto(textoPlano(x.texto)||T`Mensagem encaminhada`,180))}${titulo?seloIncerto(incerto):''}</span>
       <small>${esc([como,onde,quandoCurto(x.ts)].filter(Boolean).join(' · '))}${aberta && prazo?.txt?` · <b class="${prazo.cls}">${esc(prazo.txt)}</b>`:''}</small>
       ${r?.texto && !aberta?`<small class="resposta-oferta">${esc(T`${primeiroNome(r.quem)||T`Alguém`} respondeu: “${curto(textoPlano(r.texto),90)}”`)}${prazo?.txt?` <b class="${prazo.cls}">${esc(prazo.txt)}</b>`:''}</small>`:''}</button>
     <span class="acoes-oferta"><button class="btn sm primary" data-oferta="${esc(x.key)}" data-sim="1" title="${T`O Claude anota as suas tarefas e continua lendo o que chegar nesta conversa`}">${ICON.spark} ${T`Acompanhar`}</button>
@@ -570,7 +570,7 @@ function tarefaDaOferta(key){
   const ts=x.msg||x.ts, existente=tarefaDaMensagem(x.channel,ts);
   if(existente){ irTarefaExistente(existente); return; }
   const c=D.contextos?.[key], k='local:'+key, texto=c?.titulo||curto(textoPlano(x.texto)||T`Mensagem encaminhada`,140);
-  (D.pessoais||={})[k]={key:k,texto,prazo:c?.prazo||x.resposta?.prazo||null,passo:'',criada:agora(),oferta:key,resumo:c?.resumo||'',itens:c?.itens?.length>1?c.itens.map((texto,n)=>({id:n+1,texto,feito:null,fazendo:null})):[],
+  (D.pessoais||={})[k]={key:k,texto,prazo:c?.prazo||x.resposta?.prazo||null,passo:'',criada:agora(),oferta:key,resumo:c?.resumo||'',incerto:c?.resumo && c.incerto||'',itens:c?.itens?.length>1?c.itens.map((texto,n)=>({id:n+1,texto,feito:null,fazendo:null})):[],
     origem:{channel:x.channel,ts,thread_ts:x.root||null,conv:x.label||'',texto:x.texto,de:x.autor||x.quem,uid:x.autor?'':x.quem_id||''}};
   if(!c?.resumo && cfg().claude_auto!==false && !pausaClaude()) (D.ocupado??={})['of:'+key]='resumindo';
   (D.feitos||={})[key]=agora(); UI.ofertaAberta=null;

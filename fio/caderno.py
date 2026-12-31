@@ -117,6 +117,20 @@ def _quando(ts) -> str:
 _PRAZO = re.compile(r"(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?)?")
 
 
+def sem_fala(texto: str) -> str:
+    """Uma mensagem que é só um arquivo (um áudio, um print) chega ao Claude pelo nome dele. Dito assim, ele não supõe
+    que o áudio fala do pedido que veio antes."""
+    linhas = [x for x in texto.splitlines() if x.strip()]
+    if linhas and all(x.startswith("📎") for x in linhas):
+        return texto + " (só o arquivo: o que ele diz não aparece aqui)"
+    return texto
+
+
+def _nomes(t: dict) -> list[str]:
+    """O título de agora e, se você o trocou, o que o Claude tinha dado."""
+    return [x for x in (t["texto"], t.get("era")) if x]
+
+
 def _prazo(v) -> Optional[str]:
     """O prazo que o Claude devolveu, como a janela e os avisos entendem: "YYYY-MM-DD" ou "YYYY-MM-DDTHH:MM"
     na hora local (um "…Z" ou "…-03:00" é convertido). O que não é prazo vira None."""
@@ -175,6 +189,10 @@ def texto(cad: dict, k: str, feitos: dict, me_nome: str, zero: bool = False, sem
             if t.get("projeto"):
                 extra.append("projeto " + t["projeto"])
             extra.append("desde " + _data(t.get("criada")))
+            if t.get("era"):
+                extra.append("ele deu este nome; antes era “" + t["era"] + "”")
+            if t.get("incerto"):
+                extra.append("incerta: " + t["incerto"])
             if t.get("nao_por"):   # o Desfazer: o Claude sabe que aquela prova não valeu
                 extra.append("reaberta por ele: só conta mensagem depois de " + _data(max(float(x) for x in t["nao_por"])))
             linhas.append(f"T{t['id']} · {dono} · {t['texto']} ({', '.join(x for x in extra if x)})")
@@ -206,7 +224,7 @@ def numerar(contexto: list[dict], novas: list[dict]) -> tuple[str, str, dict]:
     for i, grupo in enumerate((contexto, novas)):
         for m in grupo:
             # antes do corte: metade de uma chave já não pareceria chave
-            t = segredos.esconder((m.get("text") or "").strip())
+            t = sem_fala(segredos.esconder((m.get("text") or "").strip()))
             if i and len(t) > MAX_TEXTO:
                 # nova e longa (resumo de reunião, plano): até MAX_NOVA enquanto houver folga; o que passa fica
                 # com o começo e o fim, onde costumam estar os próximos passos
@@ -379,10 +397,12 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
         t = por_id.get(x.get("id"))
         if not t or t.get("status") != "aberta":
             continue
-        t["visto"] = agora
-        if isinstance(x.get("texto"), str) and x["texto"].strip():
+        t["visto"], seu = agora, t.get("seu") or []
+        if isinstance(x.get("texto"), str) and x["texto"].strip() and "texto" not in seu:   # o título que você deu fica
             t["texto"] = x["texto"].strip()[:200]
-        if _prazo(x.get("prazo")):
+            t.pop("incerto", None)   # a conversa esclareceu
+        # o prazo que você pôs só cede a uma mensagem nova, não à conversa relida do começo
+        if _prazo(x.get("prazo")) and not (relendo and "prazo" in seu):
             t["prazo"] = _prazo(x["prazo"])
         if isinstance(x.get("dono"), str) and x["dono"].strip():
             antes = t.get("dono")
@@ -398,7 +418,7 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
     def repete(w, dono, t):
         if (t.get("dono_id") or t.get("dono")) != dono:
             return False
-        return palavras(t["texto"]) == w if feita(k, t, feitos) else parecidas(w, palavras(t["texto"]))
+        return any(palavras(n) == w if feita(k, t, feitos) else parecidas(w, palavras(n)) for n in _nomes(t))
 
     for x in itens("tarefas_novas") + soltas:
         txt = x.get("texto").strip() if isinstance(x.get("texto"), str) else ""
@@ -435,6 +455,8 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
             t["projeto"] = nomes_pr[0]
         elif len(set(nomes_pr)) > 1:
             t["duvida"] = list(dict.fromkeys(nomes_pr))[:3]
+        if dono == "eu" and partes.incerto(x.get("incerto")):
+            t["incerto"] = partes.incerto(x["incerto"])
         cad["prox"] = t["id"] + 1
         if separadas:
             t["itens"] = [_numerado(cad, p) for p in separadas]
@@ -519,6 +541,8 @@ def _juntar(cad, x, k, feitos, andamento, agora):
             continue
         txt = partes.limpo(p.get("texto"))
         velha = meus.get(p.get("id")) or next((o for o in meus.values() if o is not t and palavras(o["texto"]) == palavras(txt)), None)
+        if velha and "texto" in (velha.get("seu") or []):
+            txt = velha["texto"]
         txt = txt or (velha or {}).get("texto", "")
         if not palavras(txt) or palavras(txt) in tirados or any(palavras(txt) == palavras(d[0]) for d in dadas):
             continue
@@ -540,8 +564,9 @@ def _juntar(cad, x, k, feitos, andamento, agora):
         if feita(k, velha, feitos):
             i["feito"], i["fazendo"] = float(velha.get("feita_em") or feitos.get(chave_tarefa(k, velha)) or agora), None
         lista.append(i)
-    t["texto"] = partes.limpo(x.get("texto")) or t["texto"]
-    t["prazo"], t["itens"], t["visto"] = prazo, lista, agora
+    seu = t.get("seu") or []
+    t["texto"] = t["texto"] if "texto" in seu else partes.limpo(x.get("texto")) or t["texto"]
+    t["prazo"], t["itens"], t["visto"] = t.get("prazo") if "prazo" in seu else prazo, lista, agora
     t["bloqueante"] = any(o.get("bloqueante") for o in [t, *juntas])
     fora = {o["id"] for o in juntas}
     cad["tarefas"] = [o for o in cad["tarefas"] if o["id"] not in fora]
@@ -577,7 +602,7 @@ def visao(cad: dict, k: str, me_id: Optional[str], base: dict) -> dict:
     meus = [t for t in cad.get("tarefas", []) if t.get("dono") == "eu" or (me_id and t.get("dono_id") == me_id)]
     tarefas = [{"id": t["id"], "texto": t["texto"], "prazo": t.get("prazo"), "bloqueante": t.get("bloqueante", False),
                 "tipo": t.get("tipo") if t.get("tipo") in TIPOS_MEUS else "minha", "para": t.get("para"),
-                "origem": t.get("origem"), **{x: t[x] for x in ("projeto", "duvida") if t.get(x)},
+                "origem": t.get("origem"), **{x: t[x] for x in ("projeto", "duvida", "passo", "incerto") if t.get(x)},
                 **({"itens": partes.da_janela(t)} if t.get("itens") else {})}
                for t in meus if t.get("status") == "aberta"]
     aguardando = [{"id": t["id"], "quem": t.get("dono") or "?", "quem_id": t.get("dono_id"), "o_que": t["texto"],

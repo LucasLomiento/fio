@@ -24,6 +24,12 @@ def limpo(v) -> str:
     return " ".join(v.split())[:TAMANHO].strip() if isinstance(v, str) else ""
 
 
+def incerto(v) -> str:
+    """O que o Claude disse que as mensagens não contam ("" quando ele tem certeza)."""
+    t = limpo(v)
+    return "" if t.lower().strip(" .") in ("null", "none", "não", "nao", "no", "false", "certo") else t
+
+
 def novo(numero: int, texto: str, **mais) -> dict:
     return {"id": numero, "texto": texto, "feito": None, "fazendo": None, **{k: v for k, v in mais.items() if v}}
 

@@ -13,11 +13,12 @@ function itensEmTexto(i){
 }
 // Os que o Claude pôs e você ainda não viu. Abrir o cartão conta como ver, mas o selo fica até ele fechar.
 function itensNovos(i){ return (i.itens||[]).filter(x=>x.novo || (UI.itensNovos?.key===i.key && UI.itensNovos.ids.includes(x.id))); }
+function seloIncerto(motivo){ return motivo?`<span class="tag-novo incerto" title="${esc(motivo)}">${T`Incerto`}</span>`:''; }
 function seloNovos(i){
-  const n=i.fechado?0:itensNovos(i).filter(x=>!x.feito).length;
+  const duvida=i.fechado?'':seloIncerto(i.incerto), n=i.fechado?0:itensNovos(i).filter(x=>!x.feito).length;
   // criada agora de "Parece que você assumiu": o título e os itens ainda estão chegando
   if(i.oferta && D.ocupado?.['of:'+i.oferta]) return ` <span class="spin" role="status" title="${T`O Claude está lendo a conversa…`}"></span>`;
-  return n?`<span class="tag-novo">${n===1?T`1 item novo`:T`${n} itens novos`}</span>`:'';
+  return duvida+(n?`<span class="tag-novo">${n===1?T`1 item novo`:T`${n} itens novos`}</span>`:'');
 }
 function verItens(key){
   const novos=(tarefaViva(key)?.itens||[]).filter(x=>x.novo);
@@ -32,6 +33,10 @@ function bolinha(i){
   const prometi=i.tipo==='prometeu', pronto=tudoFeito(i);
   return `<button class="marcar-fila ${i.tipo}${pronto?' pronto':''}" data-it="concluir" aria-label="${T`Concluir ${esc(i.texto)}`}"
     title="${pronto?T`Tudo pronto: marque para concluir`:prometi?T`Marcar como entregue`:T`Marcar como feita`}">${ICON.check}</button>`;
+}
+// os três pontinhos da linha: o mesmo menu do botão direito
+function botaoMais(i){
+  return podeItens(i) && !i.fechado?`<button class="btn ghost sm icon mais-tarefa" data-it="menu" data-foco="mais:${esc(i.key)}" title="${T`Mais ações`}" aria-label="${T`Mais ações para ${esc(i.texto)}`}">${ICON.dots}</button>`:'';
 }
 function barraItens(i){ const {n,feitos}=contaItens(i); return `<span class="barra-itens"><i style="width:${n?Math.round(100*feitos/n):0}%"></i></span>`; }
 function miniProgresso(i){ return i.itens?.length?`<span class="mini-itens${tudoFeito(i)?' tudo':''}">${barraItens(i)}${textoProgresso(i)}</span>`:''; }
@@ -73,6 +78,15 @@ function comOutrasPessoas(i){
     ...(c.analise.aguardando_de||[]).filter(x=>!feito(chaveAg(c.k,x))).map(x=>({...x,texto:x.o_que}))].filter(x=>mesma(x.origem));
   return deles.length?`<div class="sub-fila">${T`Com outras pessoas`}</div><div class="deles-itens">${deles.slice(0,6).map(x=>outraNoQuadro(c,x)).join('')}</div>`:'';
 }
+// O que o Claude não conseguiu saber (o pedido veio num áudio, por exemplo): some quando você confirma ou muda o título
+function avisoIncerto(i){
+  return i.incerto?`<div class="aviso-incerto"><p>${esc(i.incerto)}</p><div class="row"><button class="btn sm" data-it="certa" title="${T`Tira o aviso de Incerto`}">${ICON.check} ${T`Está certo`}</button>
+    ${podeItens(i)?`<button class="btn sm" data-it="editar-tarefa">${ICON.pen} ${T`Corrigir`}</button>`:''}</div></div>`:'';
+}
+function confirmarTarefa(i){
+  const motivo=i.incerto, por=m=>{ const t=tarefaViva(i.key); if(t) t.incerto=m; send({action:'tarefa_certa',key:i.key,...(m?{motivo:m}:{})}); render(D); };
+  por(''); guardarVolta(i.texto,()=>por(motivo));
+}
 // À esquerda, o que fazer; à direita, o que explica o pedido. Numa tela estreita, um embaixo do outro.
 function detalheTrabalho(i,{inline,msg,resumo,historico,falta,outras,abrir}){
   const fazendo=!!fazendoDesde(i), pessoal=i.kind==='pessoal', lembrar=D.tem_lembrete && i.prazo && (i.chave||pessoal);
@@ -82,11 +96,11 @@ function detalheTrabalho(i,{inline,msg,resumo,historico,falta,outras,abrir}){
     <button class="btn sm btn-fazendo" data-it="fazendo" aria-pressed="${fazendo}" title="${fazendo?T`Voltar para a fazer`:T`Marcar que você começou`}"><span class="dot"></span>${T`Fazendo`}</button>
     ${botaoFoco(i)}<button class="btn ghost sm" data-it="adiar">${ICON.clock} ${T`Adiar`}</button>${botaoProjeto(i)}
     ${lembrar?`<button class="btn ghost sm" data-lembrar="${esc(i.key)}" title="${T`Lembrar no sino da barra`}">${ICON.sino} ${T`Lembrar`}</button>`:''}
-    ${pessoal?`<button class="btn ghost sm" data-it="editar-tarefa">${ICON.pen} ${T`Editar`}</button>`:''}${i.pedido?'':abrir}</div>`;
+    ${podeItens(i)?`<button class="btn ghost sm" data-it="editar-tarefa">${ICON.pen} ${T`Editar`}</button>`:''}${i.pedido?'':abrir}</div>`;
   return `<div class="det-fila trabalho${inline?' interno':''}" data-item="${esc(i.key)}">
     ${inline?'':`<div class="titulo-trabalho">${bolinha(i)}<h2>${esc(i.texto)}${seloNovos(i)}</h2></div><div class="info-fila">
       <span class="quando ${i.pi.cls}">${i.prazo?ICON.cal:ICON.clock}${esc(i.rotulo)}</span><span>${esc(i.meta)}</span></div>`}
-    ${acoes}${inline&&DENTRO?'':escolhaProjeto(i)}${falta}
+    ${avisoIncerto(i)}${acoes}${inline&&DENTRO?'':escolhaProjeto(i)}${falta}
     <div class="corpo-trabalho"><div class="esq-trabalho">${i.passo?`<div class="sub-fila">${T`Próximo passo`}</div><div class="passo-pessoal">${esc(i.passo)}</div>`:''}
       ${listaItens(i)}</div>
     <div class="lado-trabalho">${resumo?`<div class="sub-fila">${T`Resumo da conversa`}</div><div>${esc(resumo)}</div>`:''}${msg}
