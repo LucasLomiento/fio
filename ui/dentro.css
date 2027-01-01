@@ -195,7 +195,7 @@ button.etapa:hover{background:color-mix(in srgb,var(--tom,var(--fg)) 26%,transpa
 .cab-dia{display:flex;align-items:center;flex-wrap:wrap;gap:2px 12px;min-height:32px;margin-bottom:12px}
 .dentro .cab-dia h2{font-size:15px;line-height:1.4;font-weight:700;letter-spacing:0}
 .cab-dia .btn{margin-left:auto}
-.colunas-dia{display:grid;gap:0 24px;align-items:start}
+.colunas-dia{display:grid;gap:20px 24px;align-items:start}
 .colunas-dia>div{min-width:0}
 .colunas-dia>div>:first-child{margin-top:0}
 .dentro .proximo-passo{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 14px;padding:16px;border-block:1px solid var(--borda-cartao)}
@@ -218,6 +218,9 @@ button.etapa:hover{background:color-mix(in srgb,var(--tom,var(--fg)) 26%,transpa
 .dentro .frase-dia{margin-top:4px}
 .dentro .lista-dia{margin:10px -8px 0;--hora:84px;--divisor:8px}
 .dentro .lista-dia:not(:has(.reuniao-dia)){--hora:42px}
+.dentro .lista-dia:has(.sem-hora):not(:has(.reuniao-dia)){--hora:64px}
+.dentro .dia-previsto .rotulo-fio{margin:16px 0 0}
+.dentro .dia-previsto .lista-dia{margin-top:4px}
 .dentro .lista-dia>p{margin-inline:8px}
 .dentro .linha-agenda{padding:9px 8px;font-size:14px}
 .dentro .linha-agenda time{text-align:left}
@@ -313,8 +316,11 @@ button.vez-cartao:hover,.modelo-cartao summary:hover{background:color-mix(in srg
 .selo.ok{--tom:var(--ok)}
 
 /* ---------- Pessoas ---------- */
-/* sem o título, a busca sobe para a linha dos filtros */
-.dentro .pessoas .titulo-fila:has(+.filtros){position:relative;z-index:1;width:max-content;margin:0 0 -39px auto}
+/* Quando a busca não cabe ao lado dos filtros, cada um ganha uma linha. */
+.dentro .cab-pessoas{display:flex;flex-direction:row-reverse;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.dentro .cab-pessoas .titulo-fila{margin:0;max-width:100%}
+.dentro .cab-pessoas .filtrar{flex:1 1 185px}
+.dentro .cab-pessoas .filtros{flex:1 1 auto}
 .dentro .titulos-contatos{border:0;margin-top:24px;padding:0 calc(var(--mensagem) + 24px) 8px 2px}
 .dentro .registro-contato{margin:0;padding-right:8px;border-radius:0}
 .dentro .registro-contato+.registro-contato{border-top:1px solid var(--borda-cartao)}
@@ -351,6 +357,17 @@ button.vez-cartao:hover,.modelo-cartao summary:hover{background:color-mix(in srg
 @media (max-width:900px){
   #faixa nav{gap:0}
   #faixa .btn>span,#faixa .perguntar-claude>span:not(.spin){display:none}
+}
+@media (max-width:660px){
+  #faixa .linha-faixa{flex-wrap:wrap;gap:5px}
+  #faixa nav{margin-left:-6px;max-width:100%;overflow-x:auto}
+  #faixa .aba{white-space:nowrap;gap:4px;padding:4px 6px;font-size:14px}
+  #faixa .n{font-size:11px;min-width:16px;padding:0 4px}
+}
+@media (max-width:520px){
+  #faixa nav{flex-basis:100%}
+  #faixa .sinal-fio{margin-right:auto}
+  #faixa .sinal-fio>span:last-child{display:block}
 }
 @container centro (max-width:610px){
   .dentro .cab-fila .titulo-fila{gap:8px}

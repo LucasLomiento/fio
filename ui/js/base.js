@@ -592,6 +592,7 @@ const ERROS_SLACK={
   ratelimited:T`O Slack pediu uma pausa. Tente de novo daqui a pouco.`, restricted_action:T`O Slack não permite isso neste espaço.`,
   no_permission:T`Você não tem permissão para isso.`, already_reacted:T`Você já reagiu com este emoji.`,
   no_reaction:T`Esta reação já tinha saído.`, too_many_reactions:T`A mensagem chegou ao limite de reações.`,
+  invalid_blocks:T`O Slack recusou a formatação. Revise as listas antes de tentar de novo.`,
   invalid_name:T`O Slack não conhece este emoji.`, time_in_past:T`O horário já passou.`, time_too_far:T`O horário está longe demais.`,
   invalid_time:T`O Slack não aceitou o horário.`, not_authed:T`O Slack desconectou. Abra o Slack e tente de novo.`,
   invalid_auth:T`O Slack desconectou. Abra o Slack e tente de novo.`, token_revoked:T`O Slack desconectou. Abra o Slack e tente de novo.`,

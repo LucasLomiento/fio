@@ -229,18 +229,37 @@ def mesmo_titulo(texto: str, titulo: str) -> bool:
 
 
 # ---- o que foi feito -----------------------------------------------------------------------------
-def ultimo_envio(r: dict) -> dict:
-    """O último que saiu, pelo Fio ou escolhido como modelo: {t, ts, th}. {} quando não há nenhum."""
-    feitos = [{"t": float(v.get("quando") or v.get("t") or 0), "ts": v.get("ts"), "th": v.get("th")}
-              for v in r["vezes"].values() if v.get("como") in ("enviada", "agendada", "feita")]
-    feitos += [{"t": float(m["ts"]), "ts": m["ts"], "th": m.get("th")} for m in r.get("modelos") or []]
-    return max(feitos, key=lambda x: x["t"], default={})
+def _envios(r: dict, agora: dt.datetime):
+    """Em ordem de envio. Para agendadas, t é a criação e quando é a previsão de entrega."""
+    limite = agora.timestamp()
+    envios = []
+    for v in r["vezes"].values():
+        if not isinstance(v, dict) or v.get("como") not in ("enviada", "agendada", "feita"):
+            continue
+        try:
+            t = float(v.get("quando") if v["como"] == "agendada" else v.get("t"))
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if 0 < t <= limite:
+            envios.append((t, v))
+    return sorted(envios, key=lambda par: par[0])
+
+
+def ultimo_envio(r: dict, agora: dt.datetime | None = None) -> dict:
+    """A última referência até agora, pelo Fio ou escolhida como modelo."""
+    agora = agora or dt.datetime.now()
+    feitos = _envios(r, agora)
+    feitos.extend((float(m["ts"]), m) for m in r.get("modelos") or [] if 0 < float(m["ts"]) <= agora.timestamp())
+    if not feitos:
+        return {}
+    t, v = max(feitos, key=lambda par: par[0])
+    return {"t": t, "ts": v.get("ts"), "th": v.get("th")}
 
 
 def desde_quando(r: dict, agora: dt.datetime | None = None) -> float:
     """De quando em diante o trabalho entra: do último envio ou, sem um recente, da vez anterior da rotina."""
     agora = agora or dt.datetime.now()
-    t = ultimo_envio(r).get("t") or 0
+    t = ultimo_envio(r, agora).get("t") or 0
     if agora.timestamp() - VOLTA * 86400 <= t <= agora.timestamp():
         return t
     base = vez(r, agora.date()) or agora.date()
@@ -329,49 +348,78 @@ class RotinasMixin:
     def thread_da_rotina(self, r: dict, data: str | None = None) -> dict | None:
         """A thread de hoje com o título da rotina, se alguém já abriu: {ts, de, eu, t}. Só leitura."""
         canal, hoje = r["destino"].get("channel"), dt.date.today()
-        if not r.get("titulo") or not canal or not self._slack():
+        if not r.get("titulo") or not canal:
             return None
+        if not self._slack():
+            raise RuntimeError(T("o Slack não está conectado"))
         try:
             dias = sorted({dt.date.fromisoformat(data) if data else hoje, hoje})
         except ValueError:
             dias = [hoje]
-        guardada = getattr(self, "_threads_rotina", {}).get((r["id"], canal, r["titulo"], hoje))
-        if guardada:
-            return guardada
-        res = self._call(f"window.__FIO.chat({json.dumps(canal)}, null, 60, null, true)", timeout=45) or {}
-        if not res.get("ok"):
-            raise RuntimeError(str(res.get("error") or "sem resposta"))
-        for dia in dias:       # a do dia da rotina primeiro: atrasada, ela ainda entra na thread que a equipe abriu
-            titulo, inicio = titulo_do_dia(r["titulo"], dia), dt.datetime.combine(dia, dt.time()).timestamp()
-            for m in res.get("mensagens") or []:
-                if float(m["ts"]) >= inicio and mesmo_titulo(m.get("text"), titulo):
-                    return {"ts": m.get("thread_ts") or m["ts"], "de": m.get("userName"), "eu": bool(m.get("eu")), "t": float(m["ts"])}
+        # Em canais movimentados o título pode ter saído das últimas 60 mensagens.
+        alvos = [(titulo_do_dia(r["titulo"], d), dt.datetime.combine(d, dt.time()).timestamp()) for d in dias]
+        antes, fim = None, time.monotonic() + 45
+        while True:
+            falta = fim - time.monotonic()
+            if falta <= 0:
+                raise RuntimeError(T("Não consegui conferir a thread."))
+            res = self._call(f"window.__FIO.chat({json.dumps(canal)}, null, {200 if antes else 60}, {json.dumps(antes)}, true)",
+                             timeout=falta) or {}
+            msgs = res.get("mensagens")
+            if not res.get("ok") or not isinstance(msgs, list):
+                raise RuntimeError(str(res.get("error") or T("Não consegui conferir a thread.")))
+            for titulo, inicio in alvos:
+                for m in msgs:
+                    if float(m["ts"]) >= inicio and mesmo_titulo(m.get("text"), titulo):
+                        return {"ts": m.get("thread_ts") or m["ts"], "de": m.get("userName"), "eu": bool(m.get("eu")), "t": float(m["ts"])}
+            if not res.get("mais"):
+                break
+            primeiro = min((m["ts"] for m in msgs), key=float, default=None)
+            if not primeiro or antes and float(primeiro) >= float(antes):
+                raise RuntimeError(T("Não consegui conferir a thread."))
+            if float(primeiro) <= alvos[0][1]:
+                break
+            antes = primeiro
+        # O título pode levar alguns segundos para chegar ao histórico. A memória local só
+        # evita duplicá-lo, nunca autoriza responder em uma thread que sumiu do canal.
+        chave = (canal, r["titulo"], hoje)
+        if getattr(self, "_titulos_recentes", {}).get(chave, 0) > time.monotonic():
+            raise RuntimeError(T("Não consegui conferir a thread."))
         return None
 
     def abrir_thread_da_rotina(self, r: dict, data: str | None = None) -> dict:
-        """No clique de enviar: acha a thread do dia ou publica o título. {ok, ts} ou {ok: False, error}."""
+        """Só publica o título se a tela mostrou que abriria a thread e ela ainda não existe."""
+        from .chat import INCERTO, talvez_enviou
+
         if not r.get("titulo"):
             return {"ok": True, "ts": None}
-        if not self._slack():
-            return {"ok": False, "error": T("o Slack não está conectado")}
         try:
             t = self.thread_da_rotina(r, data)
-            if t:
-                return {"ok": True, "ts": t["ts"]}
-            hoje = dt.date.today()
-            if r["titulo_hoje"] != titulo_do_dia(r["titulo"], hoje):
-                return {"ok": False, "error": T("O destino mudou. Revise a mensagem antes de enviar.")}
-            titulo = _MENCAO.sub(r"<@\1>", r["titulo_hoje"])
-            p = self._call(f"window.__FIO.post({json.dumps(r['destino']['channel'])}, {json.dumps(titulo)}, null)") or {}
         except Exception as e:
             return {"ok": False, "error": str(e)[:160]}
-        if not p.get("ok") or not p.get("ts"):
+        if "thread_revisada" not in r or (t or {}).get("ts") != r["thread_revisada"]:
+            return {"ok": False, "error": T("A thread mudou. Confira o destino e tente de novo.")}
+        if t:
+            return {"ok": True, "ts": t["ts"]}
+        hoje = dt.date.today()
+        if r["titulo_hoje"] != titulo_do_dia(r["titulo"], hoje):
+            return {"ok": False, "error": T("O destino mudou. Revise a mensagem antes de enviar.")}
+        titulo = _MENCAO.sub(r"<@\1>", r["titulo_hoje"])
+        canal = r["destino"]["channel"]
+        try:
+            p = self._call(f"window.__FIO.post({json.dumps(canal)}, {json.dumps(titulo)}, null)") or {}
+        except Exception as e:
+            if not talvez_enviou(e):
+                return {"ok": False, "error": str(e)[:160]}
+            p = {}
+        if p and not p.get("ok"):
             return {"ok": False, "error": p.get("error") or T("sem resposta")}
-        # se o texto falhar agora, a próxima tentativa entra nesta thread em vez de abrir outra
-        chave = (r["id"], r["destino"]["channel"], r["titulo"], hoje)
-        self._threads_rotina = {**getattr(self, "_threads_rotina", {}),
-                                chave: {"ts": p["ts"], "de": None, "eu": True, "t": float(p["ts"])}}
-        return {"ok": True, "ts": p["ts"]}
+        agora = time.monotonic()
+        self._titulos_recentes = {k: t for k, t in getattr(self, "_titulos_recentes", {}).items() if t > agora}
+        self._titulos_recentes[canal, r["titulo"], hoje] = agora + 60
+        if not _ts(p.get("ts")):
+            return {"ok": False, "incerto": True, "error": INCERTO}
+        return {"ok": True, "ts": str(p["ts"])}
 
     # ---- o que foi feito nos projetos ----
     def rotina_conferir(self, rid: str, data: str | None = None, desde: str | None = None) -> dict:
@@ -470,7 +518,8 @@ class RotinasMixin:
         k = "r:" + rid
         self._marcar(k, "escrevendo")
         try:
-            canal, ultimo = r["destino"].get("channel"), ultimo_envio(r)
+            agora = dt.datetime.now()
+            canal, ultimo = r["destino"].get("channel"), ultimo_envio(r, agora)
             conectado = canal and self._slack()
             modelo = None if instrucao else relatorio.da_rotina(r)
             def ler(thread):
@@ -484,7 +533,7 @@ class RotinasMixin:
             # as respostas ao último envio dizem o que a outra pessoa já sabe e o que ela ficou de resolver
             thread = ultimo.get("th") or (modelo and ultimo.get("ts"))
             respostas = ler(thread) if thread else []
-            enviadas = [v["texto"] for _, v in sorted(r["vezes"].items()) if v.get("texto")][-3:]
+            enviadas = [v["texto"] for _, v in _envios(r, agora) if v.get("texto")][-3:]
             trabalho = None
             fora = [x for x in fora or [] if isinstance(x, str)]
             if r.get("projetos"):

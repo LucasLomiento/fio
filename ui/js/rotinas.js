@@ -32,8 +32,8 @@ function linhaRotina(r){
   return `<button class="linha-rotina" data-sel="rotina:${esc(r.id)}">${avatarRotina(r.destino)}
     <span class="tx"><b>${esc(r.nome)}</b><small>${esc(r.destino.nome)} · ${esc(quandoRotina(r))}${rascunho}</small></span>${quando}</button>`;
 }
-function rotinasDoDia(){
-  const rs=rotinasEsperando();
+function rotinasDoDia(exceto){
+  const rs=rotinasEsperando().filter(r=>r.id!==exceto?.id);
   return !rs.length?'':`<section class="rotinas-dia"><div class="rotulo-fio">${T`Rotinas de hoje`} <span>${rs.length}</span></div>
     <div class="cartao">${rs.map(r=>linhaRotina(r)).join('')}</div></section>`;
 }
@@ -122,8 +122,11 @@ function cabRotina(r){
 }
 function vezRotina(r){
   const [titulo,texto,cls]=estadoRotina(r), aberta=vezAberta(r), feita=!aberta && r.vezes[diaLocal()];
+  const rever=!feita?'':feita.como==='agendada'
+    ?`<button class="btn sm ghost" data-sel="lista:rascunhos">${T`Rascunhos e agendadas`}</button>`
+    :`<button class="btn sm ghost" data-x="rotina-desfazer">${feita.como==='enviada'?T`Reabrir`:T`Desfazer`}</button>`;
   return `<div class="estado-rotina"><span class="${cls||''}">${esc(titulo)}</span>${texto?`<span class="muted">${esc(texto)}</span>`:''}
-    ${feita?`<button class="btn sm ghost" data-x="rotina-desfazer">${T`Desfazer`}</button>`:''}
+    ${rever}
     ${!aberta&&!r.pausada&&r.proxima&&r.tipo!=='lembrete'?`<button class="btn sm ghost" data-x="rotina-adiantar">${T`Adiantar a próxima`}</button>`:''}</div>`;
 }
 function pintarRotina(r){
@@ -207,11 +210,31 @@ function pintarTrabalho(r){
       :`<p class="muted">${T`Nenhum pedido ou commit do projeto encontrado neste computador desde ${esc(quandoCurto(x.desde))}.`}</p>`}`);
     $$('[data-parte]',el).forEach(c=>c.indeterminate=true);
   }
-  const t=x?.thread;
-  atualizarTrecho($('#rot-thread'),!r.titulo?'':`<div class="arq-rotina">${ICON.thread}<span>${t
-    ?(t.eu?T`Vai na thread que você abriu às ${esc(hhmm(t.t))}.`:T`Vai na thread que ${esc(t.de||T`alguém`)} abriu às ${esc(hhmm(t.t))}.`)
-    :T`Ao enviar, abre a thread “${esc(textoPlano(r.titulo_hoje||r.titulo))}” e coloca o texto dentro.`}</span>
-    ${t?`<button class="btn sm ghost" ${attrAlvo({channel:r.destino.channel,thread:t.ts})}>${T`Ver`}</button>`:''}</div>`);
+  const elThread=$('#rot-thread');
+  if(!r.titulo){ atualizarTrecho(elThread,''); return; }
+  const c=UI.comp.rotina, th=threadRevisada(c), t=th&&x.thread;
+  if(c?.armado) pintarComposer('rotina');  // uma nova consulta pode mudar o destino da confirmação
+  const aviso=e?.lendo?T`Conferindo a thread…`:th===false?T`Não consegui conferir a thread.`
+    :t?(t.eu?T`Vai na thread que você abriu às ${esc(hhmm(t.t))}.`:T`Vai na thread que ${esc(t.de||T`alguém`)} abriu às ${esc(hhmm(t.t))}.`)
+    :T`Ao enviar, abre a thread “${esc(textoPlano(r.titulo_hoje||r.titulo))}” e coloca o texto dentro.`;
+  atualizarTrecho(elThread,`<div class="arq-rotina">${ICON.thread}<span>${aviso}</span>
+    ${e?.lendo?'<span class="spin"></span>':t?`<button class="btn sm ghost" ${attrAlvo({channel:r.destino.channel,thread:t.ts})}>${T`Ver`}</button>`
+      :`<button class="btn sm ghost" data-x="rotina-rever-thread">${T`Conferir de novo`}</button>`}</div>`);
+}
+// false bloqueia o envio. null só autoriza abrir um título depois de conferir o canal.
+function threadRevisada(c){
+  if(!c?.tituloHoje) return null;
+  const e=UI.rotFeito?.[c.rotina], x=e?.r;
+  if(e?.lendo || !x?.ok || 'thread_erro' in x) return false;
+  return x.thread===null?null:x.thread?.ts||false;
+}
+function reverThreadRotina(c){
+  const r=D.rotinas?.[c?.rotina], e=UI.rotFeito?.[c?.rotina];
+  if(!r?.titulo) return;
+  if(e) e.t=0;
+  if(UI.sel!=='rotina:'+r.id || !$('#rot-thread')) return;
+  verTrabalho(r,vezAberta(r),e?.desde||null);
+  pintarTrabalho(r);
 }
 function caminhoCurto(p){ return String(p||'').replace(/^(?:\/home\/[^/]+|\/Users\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?=[\\/]|$)/,'~'); }
 function nomePasta(p){ return String(p||'').split(/[\\/]/).filter(Boolean).pop()||p; }
@@ -243,6 +266,10 @@ function escreverRotina(instrucao){
 }
 // Antes de sair: as lacunas que o Claude deixou e o arquivo que costuma ir junto.
 function conferirRotina(c,txt){
+  if(threadRevisada(c)===false){
+    toast(UI.rotFeito?.[c.rotina]?.lendo?T`Conferindo a thread…`:T`Não consegui conferir a thread.`);
+    return false;
+  }
   const lacuna=/\[\[[^\]]*\]\]/.exec(txt), ta=$('#resp-rotina');
   if(lacuna){
     toast(T`Falta completar: ${lacuna[0].slice(2,-2)}`);
@@ -282,6 +309,7 @@ function acaoRotina(a,t){
   else if(a==='rotina-feita') marcarVez('feita');
   else if(a==='rotina-pular') marcarVez('pulada');
   else if(a==='rotina-desfazer') marcarVez(null,diaLocal());
+  else if(a==='rotina-rever-thread') reverThreadRotina(UI.comp.rotina);
   else if(a==='rotina-feitos'){ const e=UI.rotFeito?.[r.id]; if(e){ e.todos=!e.todos; pintarTrabalho(r); $('[data-x="rotina-feitos"]')?.focus({preventScroll:true}); } }
   else if(a==='rotina-contar'){
     // a linha começa com o nome do projeto, no campo do que entra desta vez

@@ -20,17 +20,12 @@ function pessoaPorNome(nome){
   const n=semAcento(String(nome||'').replace(/^@/,'').trim()); if(!n) return null;
   return equipe().find(p=>semAcento(p.nome)===n) || ESC.usuarios.find(u=>semAcento(u.nome)===n) || null;
 }
-// a mensagem direta com a pessoa, se ela aparece nas suas conversas
+// Homônimos podem ter conversas diferentes. Sem o ID do contato a direta não
+// aceita arrasto e abrirDM pede a conversa pelo ID da pessoa selecionada.
 function dmDe(uid){
-  const rec=(D.recentes||[]).filter(r=>r.tipo==='dm');
-  const r=rec.find(r=>r.user===uid); if(r) return r;
-  const p=pessoaPorId(uid); if(!p) return null;
-  const n=semAcento(p.nome); return rec.find(r=>semAcento(String(r.label||'').replace(/^@/,''))===n) || null;
+  return uid && (D.recentes||[]).find(r=>r.tipo==='dm' && r.user===uid) || null;
 }
-function uidDaDM(r){
-  if(r.user) return r.user;
-  const p=pessoaPorNome(r.label); return p ? p.id : null;
-}
+function uidDaDM(r){ return r.user||null; }
 
 // ---------- entregas: as tarefas dos cadernos em que a pessoa é a dona ----------
 function tarefasCaderno(){
@@ -56,13 +51,15 @@ function varreduraDe(uid){
   const espera=(d.espera||[]).filter(x=>!feito(chaveDela(uid,x))).sort((a,b)=>Number(a.ts)-Number(b.ts));
   return {proms, entregues, esperam, espera};
 }
-function statusPessoa(uid){
+function statusPessoa(uid,frentes=frentesDe(uid)){
   // as mesmas entregas da página dela: a que o Claude anotou e a que ela prometeu
-  const d=dadosDe(uid), ent=frentesDe(uid).flatMap(g=>g.entregas.filter(e=>!e.feita)), i=infoPessoa(uid);
+  const d=dadosDe(uid), ent=frentes.flatMap(g=>g.entregas.filter(e=>!e.feita)), i=infoPessoa(uid);
   const atr=ent.filter(e=>prazoInfo(e.prazo).cls==='late').length;
   if(atr) return {cls:'err', txt:atr+(atr>1?T` entregas atrasadas`:T` entrega atrasada`), peso:3, dica:atr>1?T`${atr} entregas passaram do prazo`:T`Uma entrega passou do prazo`};
   const trav=varreduraDe(uid).espera.filter(x=>agora()-Number(x.ts)>4*3600).length;
   if(trav) return {cls:'warn', txt:T`aguarda há mais de 4 h`, peso:2, dica:T`Espera resposta de alguém há mais de 4 horas`};
+  const bloqueio=ent.find(e=>e.bloqueante || e.etapa.espera);
+  if(bloqueio) return {cls:'warn',txt:bloqueio.etapa.espera?bloqueio.etapa.txt:T`Bloqueia outra entrega`,peso:2,dica:bloqueio.texto};
   if(i.status && emReuniao(i)) return {cls:'muted', txt:curto(i.status,16), peso:1, dica:i.status+(i.ate>agora()?T` até ${hhmm(i.ate)}`:'')};
   if(!d) return {cls:'muted', txt:T`lendo…`, peso:0, dica:T`O Fio está lendo os canais em que vocês dois estão`};
   return {cls:'ok', txt:T`em dia`, peso:0, dica:ent.length?(ent.length>1?T`${ent.length} entregas abertas, nenhuma atrasada`:T`Uma entrega aberta, no prazo`):T`Nenhuma entrega atrasada`};
@@ -133,7 +130,9 @@ function pessoasDaFila(fila){
     pessoas.get(t.dono_id)?.entregas.push(t);
   }
   for(const i of fila){
-    const uid=i.quem_id||i.x?.de_id||i.o?.uid||diretas.get(i.alvo.channel)||nomes.get(semAcento(i.quem).replace(/^@/,''))||
+    const direta=i.x?.tipo==='dm' || String(i.alvo.channel).startsWith('D');
+    let uid=i.quem_id||i.x?.de_id||diretas.get(i.alvo.channel)||i.o?.uid;
+    if(!uid && !direta) uid=nomes.get(semAcento(i.quem).replace(/^@/,'')) ||
       (i.tipo!=='outros' && nomes.get(semAcento(i.o?.de).replace(/^@/,'')));
     if(!uid) continue;
     incluir(uid,i.quem,i.avatar);
@@ -158,7 +157,8 @@ function diretorioPessoas(){
     p.extra=v && (v.espera.length||v.esperam.length||v.proms.length);
     p.atrasoMeu=p.minhas.some(i=>i.pi.cls==='late');
     p.atrasoRetorno=p.dela.some(i=>i.pi.cls==='late');
-    p.st=p.membro?statusPessoa(p.id):null;
+    p.frentes=p.membro?frentesDe(p.id):[];
+    p.st=p.membro?statusPessoa(p.id,p.frentes):null;
     p.atrasoEntrega=p.st?p.st.cls==='err':p.entregas.some(i=>prazoInfo(i.prazo).cls==='late');
     p.atraso=p.atrasoMeu||p.atrasoRetorno||p.atrasoEntrega;
   }
@@ -185,14 +185,52 @@ function linhaContato(p){
     <button class="tbtn icon dm-contato" data-dm="${esc(p.id)}" title="${T`Mensagem direta para ${esc(p.nome)}`}">${ICON.thread}</button>
   </div>`;
 }
+// As frentes já juntaram a promessa, a tarefa e o pedido. Uma entrega
+// vencida que também bloqueia outra aparece uma vez e atende aos dois filtros.
+function entregasEquipe(lista){
+  const itens=[];
+  for(const p of lista) for(const g of p.frentes) for(const e of g.entregas){
+    if(e.feita) continue;
+    const pi=prazoInfo(e.prazo);
+    const bloqueio=[e.bloqueante?T`Bloqueia outra entrega`:'',e.etapa.espera?e.etapa.txt:''].filter(Boolean).join(' · ');
+    if(bloqueio || pi.cls==='late' || pi.cls==='today') itens.push({p,g,e,pi,bloqueio});
+  }
+  return itens.sort((a,b)=>a.pi.ord-b.pi.ord || Number(!!b.bloqueio)-Number(!!a.bloqueio));
+}
+function panoramaEquipe(lista){
+  const itens=entregasEquipe(lista);
+  if(!itens.length) return '';
+  const filtros=[
+    {id:'todas',nome:T`Todas`,lista:itens},
+    {id:'late',nome:T`Atrasadas`,lista:itens.filter(i=>i.pi.cls==='late')},
+    {id:'today',nome:T`Para hoje`,lista:itens.filter(i=>i.pi.cls==='today')},
+    {id:'bloqueios',nome:T`Bloqueios`,lista:itens.filter(i=>i.bloqueio)}
+  ];
+  const filtro=filtros.find(f=>f.id===UI.filtroEntregasEquipe && f.lista.length)||filtros[0];
+  const mais=!!UI.maisEntregasEquipe, limite=3;
+  const linha=({p,g,e,pi,bloqueio})=>`<button class="atalho-fila" ${attrAlvo(e.alvo)} title="${T`Ver a mensagem`}">
+    ${forma(e.soPromessa?'prometeu':'tarefas')}
+    <span><span class="texto-entrega">${esc(emojiTexto(e.texto))}</span>
+      <small><b>${esc(p.nome)}</b>${bloqueio?` · <span class="warn">${esc(bloqueio)}</span>`:''} · ${esc(g.onde)}</small></span>
+    ${pi.txt?`<span class="quando ${pi.cls}">${esc(pi.txt)}</span>`:''}</button>`;
+  return `<section class="entregas-equipe">
+    <div class="cab-frentes"><h3 class="rotulo-fio">${T`Entregas da equipe`}</h3>
+      <div class="segm" role="group" aria-label="${T`Filtrar entregas da equipe`}">${filtros.map(f=>
+        `<button data-entregas-equipe="${f.id}" data-foco="entregas-${f.id}" aria-pressed="${f===filtro}" ${f.lista.length?'':'disabled'}>${f.nome} <span>${f.lista.length}</span></button>`).join('')}</div></div>
+    <div class="cartao">${(mais?filtro.lista:filtro.lista.slice(0,limite)).map(linha).join('')}</div>
+    ${filtro.lista.length>limite?`<button class="btn sm ghost" data-entregas-equipe="mais" data-foco="entregas-mais" aria-expanded="${mais}">${mais?T`Mostrar menos`:T`Mostrar mais`}</button>`:''}
+  </section>`;
+}
 function renderPessoas(M){
   const {filtros,filtro,lista}=diretorioPessoas();
   const buscando=!!UI.buscaPessoas, ativa=filtro.id!=='todas';
-  let h=`<div class="home pessoas"><div class="titulo-fila"><h2>${T`Pessoas`}</h2>
+  let h=`<div class="home pessoas"><div class="cab-pessoas"><div class="titulo-fila"><h2>${T`Pessoas`}</h2>
     ${liderOn()?`<button class="btn sm" data-act="pal-pessoas">${ICON.plus} ${T`Adicionar à equipe`}</button>`:''}
     ${campoFiltro('busca-pessoas',T`Buscar por nome`,UI.buscaPessoas)}</div>${avisoConexao()}`;
   if(lista.length||buscando||ativa) h+=`<div class="filtros" role="group" aria-label="${T`Filtrar pessoas`}">${filtros.map(f=>
       `<button data-filtro-pessoas="${f.id}" aria-pressed="${f===filtro}">${f.nome} <span>${f.lista.length}</span></button>`).join('')}</div>`;
+  h+='</div>';
+  if(liderOn()) h+=panoramaEquipe(lista);
   const grupo=(titulo,ps)=>{
     if(!ps.length) return '';
     const colunas=ps.some(p=>p.minhas.length||p.dela.length);
@@ -212,6 +250,13 @@ function renderPessoas(M){
   atualizarCentro(M,h+'</div>','busca-pessoas');
 }
 $('#main').addEventListener('click',e=>{
+  const entregas=e.target.closest('[data-entregas-equipe]')?.dataset.entregasEquipe;
+  if(entregas){
+    if(entregas==='mais') UI.maisEntregasEquipe=!UI.maisEntregasEquipe;
+    else{ UI.filtroEntregasEquipe=entregas; UI.maisEntregasEquipe=false; }
+    renderMain();
+    return;
+  }
   const id=e.target.closest('[data-filtro-pessoas]')?.dataset.filtroPessoas;
   if(!id) return;
   if(id==='limpar') UI.buscaPessoas='';
@@ -314,7 +359,7 @@ function frentesDe(uid){
     const quando=t.status==='feita' ? Number((t.prova&&t.prova.ts)||t.feita_em||0) : Number(marcada||0);
     if(feita && quando<desde) continue;
     const {ch, th}=ondeTarefa(c,t), g=fr(chaveFrente(ch,th), {channel:ch, thread:th});
-    g.entregas.push({texto:t.texto, prazo:t.prazo, origem:t.origem, feita, quando, prova:t.prova, porVoce:feita&&t.status!=='feita',
+    g.entregas.push({texto:t.texto, prazo:t.prazo, prazoEditado:t.seu?.includes('prazo'), origem:t.origem, feita, quando, prova:t.prova, porVoce:feita&&t.status!=='feita',
       bloqueante:t.bloqueante, keys:[t.tipo==='pedi'?chaveAg(c.k,t):chaveTar(c.k,t)], alvo:alvoOrigem(c,t.origem), alvoProva:t.prova?alvoOrigem(c,t.prova):null});
   }
   // 2) o que ela prometeu com prazo (sem Claude). Vira a mesma entrega quando saiu da mesma mensagem, diz a mesma coisa
@@ -330,7 +375,13 @@ function frentesDe(uid){
       promessas.filter(q=>q.channel===p.channel && q.thread_ts===p.thread_ts).length===1;
     const e=doCanal(p.channel).find(e=>e.origem?.ts===p.ts) ||
       [...new Set([...(F[fk]?.entregas||[]),...daThread])].find(e=>pode(e) && mesmaEntrega(e.texto,p.texto)) || (unica?daThread[0]:null);
-    if(e){ e.prom??=p; if(!e.feita||marcada) e.keys.push(p.key); continue; }
+    if(e){
+      e.prom??=p;
+      // Uma promessa pode completar o prazo que faltou no caderno, salvo se você o retirou.
+      if(!e.prazo && !e.prazoEditado) e.prazo=p.prazo;
+      if(!e.feita||marcada) e.keys.push(p.key);
+      continue;
+    }
     fr(fk, {channel:p.channel, thread:p.thread_ts||null, label:p.label}).entregas.push({texto:p.texto, prazo:p.prazo, prom:p,
       origem:{ts:p.ts, de:i.nome, texto:p.mensagem}, feita:!!marcada, quando:marcada, porVoce:!!marcada, keys:[p.key],
       alvo:{channel:p.channel, thread:p.thread_ts||null, msg:p.ts}, soPromessa:true});
@@ -410,7 +461,9 @@ function juntarAssuntos(uid, F, ordem){
       es.sort((p,q)=>Number(p.origem?.ts||0)-Number(q.origem?.ts||0));
       for(const e of es) e.titulado=true;
       const dele=es.find(e=>!e.soPromessa), ult=es.at(-1);   // a tarefa do caderno segue a conversa: o texto e o prazo dela valem mais
-      g.entregas.push({...ult, ...(dele||{}), texto:dele?dele.texto:x.texto, prazo:dele?dele.prazo:x.prazo||ult.prazo, soPromessa:false, juntas:es, alvo:ult.alvo,
+      let prazo=dele?dele.prazo:x.prazo||ult.prazo;
+      if(dele && !prazo && !dele.prazoEditado) prazo=es.filter(e=>e.prom?.prazo).at(-1)?.prom.prazo;
+      g.entregas.push({...ult, ...(dele||{}), texto:dele?dele.texto:x.texto, prazo, soPromessa:false, juntas:es, alvo:ult.alvo,
         keys:[...new Set(es.flatMap(e=>e.keys))], bloqueante:es.some(e=>e.bloqueante), semResposta:es.map(e=>e.semResposta).find(Boolean), quando:Math.max(...es.map(e=>e.quando||0))});
     }
     for(const f of Object.values(F)){
@@ -443,7 +496,7 @@ function etapaEntrega(e, g, sozinha=true){
   if(e.semResposta) return {n:1, cls:late?'err':'warn', txt:T`Sem resposta`, peso:late?4:3};
   if(sozinha && g.espera.length){
     const quem=[...new Set(g.espera.filter(x=>x.quem).map(x=>aNome(nomeCurtoDe(x.quem))))];
-    return {n:2, cls:late?'err':'warn', txt:quem.length?T`Esperando ${juntarNomes(quem)}`:T`Esperando resposta`, peso:late?4:3};
+    return {n:2, espera:true, cls:late?'err':'warn', txt:quem.length?T`Esperando ${juntarNomes(quem)}`:T`Esperando resposta`, peso:late?4:3};
   }
   if(late) return {n:2, cls:'err', txt:T`Atrasada`, peso:4};
   return {n:2, cls:'', txt:T`Em andamento`, peso:1};

@@ -14,6 +14,8 @@ Nada é instalado no Slack e nada é pedido ao admin do workspace. O Fio lê pel
 
 [Meu dia no tema Claro](teste/meu-dia.png) · [Pessoas](teste/pessoas.png) · [Conversa](teste/conversa.png)
 
+[Agenda de 7 dias](teste/agenda-semana.png) · [Entregas da equipe](teste/entregas-equipe.png)
+
 As imagens usam dados fictícios.
 
 ## Como organizar o trabalho
@@ -26,11 +28,19 @@ para responder ou até 25 para começar uma tarefa. A sugestão usa os prazos,
 o foco que você marcou e a agenda já disponível. O cálculo é local e não cria
 eventos nem chama o Claude.
 
+Em **Agenda → 7 dias** você vê os prazos, os itens que voltam depois de um
+adiamento, os lembretes de resposta e as rotinas de amanhã até o mesmo dia da
+próxima semana. O Fio usa os dados locais e mostra só os dias com itens.
+Clique na linha para abrir a tarefa, a rotina ou o item adiado. Um aviso
+indica quando o retorno ficou para depois do prazo. A semana não consulta
+o calendário de reuniões nem pede sugestões à IA.
+
 As reuniões vêm do app **Google Calendar** do Slack, com a sua conta do Google
 conectada a ele. Hoje se atualiza sozinho, a cada 10 minutos. Para ver outro dia,
 clique em **Amanhã** ou em **Outro dia**. O Fio escolhe a data na tela inicial do
 app, como você faria, e depois a deixa em hoje. Ele não manda mensagem nem mexe nos
 eventos, e não troca o dia sozinho se essa tela estiver aberta no Slack.
+Os prazos e retornos salvos no Fio continuam visíveis mesmo se o calendário falhar.
 
 Use **Lista** para conferir reuniões simultâneas e prazos que caem durante
 um compromisso. Em **Linha do dia** você vê os intervalos livres. As primeiras
@@ -170,13 +180,17 @@ vira outra tarefa. As tarefas que você cria também aceitam itens.
 - **Adiar** tira a pendência da fila até a hora escolhida. O Fio avisa se o
   retorno passar do vencimento. Em *Adiados*, você pode mudar o horário ou
   trazer o item de volta. Uma nova cobrança pode antecipar o retorno do pedido.
+  Se uma promessa vencer enquanto estiver adiada, o Fio mantém a promessa
+  para revisão por 48 horas a partir da volta, mesmo se o computador ficou
+  desligado. Se ela virar tarefa no caderno, a data de retorno vai junto.
 - **Lembrar** aparece nas tarefas com prazo quando o comando `lembrete` existe neste computador.
   Escolha uma hora futura e confirme a criação do lembrete.
 - **Fechar o dia** mostra o que você resolveu, o que ficou pendente e os
   retornos que aguarda. Clique em *Escolher itens* para adiar só uma parte ou
   adie todas as pendências de hoje de uma vez. O Fio sugere 9h locais ou o
   início do intervalo escolhido. Dá para desfazer o adiamento em lote. Os
-  prazos originais continuam valendo.
+  prazos originais continuam valendo. As rotinas em aberto aparecem em uma
+  seção própria e ficam fora do adiamento em lote.
 
 ### Rotinas
 
@@ -193,6 +207,13 @@ No dia, a rotina aparece em *Meu dia* e na lateral, e o Fio avisa na hora marcad
 sozinho.** Abra a rotina, diga o que entra desta vez, clique em *Escrever com o Claude*, revise e envie com o segundo
 clique. Em mensagens livres, o que faltar pode aparecer entre `[[` e `]]`, e o envio espera você preencher. Se a
 rotina leva arquivos, o Fio lembra de anexar antes de enviar. *Já mandei* e *Pular desta vez* tiram a rotina do dia.
+
+O Fio pode sugerir uma rotina como próximo passo quando chega a hora dela.
+**Abrir rotina** leva à tela de revisão. Uma mensagem que você agendou para
+mais tarde só entra no histórico usado nos próximos relatórios a partir do
+horário previsto. Confira ou cancele o agendamento em **Rascunhos e agendadas**.
+Cancelar pelo Fio libera a rotina da vez. **Reabrir** uma rotina enviada permite
+trabalhar nela novamente e mantém a mensagem já publicada.
 
 Sem nenhuma rotina, a lista mostra três exemplos prontos: o status do projeto para o cliente, o resumo da semana e o
 aviso da reunião. *Usar* abre o exemplo no editor; troque o que está entre `[` e `]` pelos nomes certos antes de salvar.
@@ -234,7 +255,10 @@ Ele reconhece o nome escrito junto, separado ou com hífens. Entram até dez
 mensagens adicionais do período, inclusive respostas em threads.
 
 **Relatório na thread de um título.** Se o seu time abre "[Relatório - data] @pessoa" e responde na thread, marque *Vai na
-thread de um título*. A data acompanha o dia. Ao enviar, o Fio usa a thread de hoje, se alguém já abriu, ou abre uma.
+thread de um título*. A data acompanha o dia. Antes de enviar, veja se o Fio encontrou
+a thread ou se vai abrir uma com o título exibido. Se o destino mudar entre a revisão
+e o clique, o Fio mantém o rascunho e pede uma nova conferência. Para agendar nessa
+thread, ela já precisa existir.
 
 ### Botão direito
 
@@ -280,6 +304,12 @@ Em **Pessoas**, *Com você* mostra o que cada pessoa espera de você e *Você ag
 mostra o que ela ainda precisa devolver. Selecione um nome para conferir os
 pedidos, abrir a conversa de origem ou mandar uma mensagem direta.
 
+Com o **modo líder** ligado, **Entregas da equipe** reúne atrasos, prazos de
+hoje e bloqueios das pessoas que você acompanha. A busca por nome e os filtros
+também valem para esse quadro. Uma entrega aparece uma vez na lista, mesmo
+que esteja atrasada e bloqueie outra. Clique para conferir a conversa de origem.
+O quadro usa as informações disponíveis nas fichas da equipe.
+
 Use o **+** de **Acompanhadas** para escolher as conversas que o Claude pode
 ler. Abaixo, em **Slack**, estão as mesmas seções da sua barra lateral de lá.
 Você pode conversar pelo Fio sem acompanhar o canal. Tarefas pessoais vinculadas
@@ -313,6 +343,9 @@ conversas marcadas nela aparecem em *Favoritas do Fio*.
   O Fio não dá à IA ferramentas para publicar no Slack. Enviar, anexar ao envio,
   agendar, cancelar um agendamento, editar, apagar e reagir dependem de você ativar
   o botão correspondente. Com o foco no botão, Enter e Espaço também funcionam.
+  Se o Slack recusar a formatação ou pedir uma pausa, o Fio aguarda outro clique
+  para tentar publicar de novo. Se houver dúvida sobre o envio, confira a conversa
+  antes de repetir.
 - **Rascunhos** guarda um texto por conversa e por thread neste computador.
   Clique para retomar ou descarte com confirmação. Os anexos só ficam disponíveis
   enquanto a janela estiver aberta. Envios agendados aparecem em uma seção
@@ -915,6 +948,7 @@ tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em
 | `fio/acoes.py` | "Pedir ao Claude": o que ele pode propor, com cada proposta conferida antes do cartão |
 | `fio/extras.py` | busca, enviar mais tarde, respostas prontas, "lembrar se ninguém responder" |
 | `docs/caderno-ritmo-lider.md` | o contrato entre a ponte e a janela (ritmo, caderno, modo líder, extras) |
+| `docs/produtividade.md` | propostas para reduzir esquecimentos e facilitar a revisão de tarefas e relatórios |
 | `fio/calendario.py` | suas reuniões, a partir do que o app Google Calendar do Slack mostra |
 | `fio/store.py` | estado em `~/.local/share/fio/state.json` |
 | `fio/tema.py` | temas Claro e Grafite e integração com o Zed |

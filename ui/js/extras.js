@@ -172,6 +172,10 @@ function menuMaisTarde(el, onde){
   }
   if(!ta.value.trim()){ toast(T`Escreva a mensagem na caixa primeiro`); focarComposer(onde); return; }
   if(c.rotina && !conferirRotina(c,ta.value)) return;
+  if(c.tituloHoje && threadRevisada(c)===null){
+    toast(T`A thread de hoje ainda não foi aberta. Envie agora ou agende depois que alguém abrir.`);
+    reverThreadRotina(c); return;
+  }
   const origem={c,revisao:revisaoEnvio(c,ta)};
   const confirmar=c.doClaude?T`Revisei, agendar`:T`Agendar`;
   const itens=opcoesMaisTarde().map(o=>({t:o.t,d:o.d,ic:ICON.clock,slack:'agendar',confirmar:confirmar+' · '+o.t,
@@ -206,7 +210,7 @@ function pintarEscolha(reposicionar){
   const invalida=hhmm(q)!==p.hora;
   const aviso=invalida?T`Esse horário não existe neste dia no seu fuso. Escolha outro.`:
     q<agora()+120?T`Escolha um horário daqui a alguns minutos, pelo menos.`:'';
-  const onde=c ? (c.th?T`na thread de ${nomeConversa(c.ch)}`:T`em ${nomeConversa(c.ch)}`) : '';
+  const onde=c ? (c.th||threadRevisada(c)?T`na thread de ${nomeConversa(c.ch)}`:T`em ${nomeConversa(c.ch)}`) : '';
   // o foco continua no mesmo controle depois de redesenhar; vindo do teclado, entra no dia escolhido
   const a=document.activeElement, teclado=focoTeclado(M);
   const foco=M.contains(a) && a.matches('[data-x],select') ? (a.id?'#'+a.id:a.dataset.dia?`[data-dia="${a.dataset.dia}"]`:`[data-x="${a.dataset.x}"]`) : null;
@@ -236,9 +240,10 @@ function agendarEnvio(onde, quando, origem, confirmar){
   if(c.agendando||c.enviando||!D.slack_ok) return;
   salvarRascunho(c);
   const pedido='ag'+Date.now()+'-'+(++seqRascunho),revisao=rascunhoDe(c)?.revisao||'';
-  c.agendando={pedido,quando,texto:txt,revisao};
+  const thread_revisada=threadRevisada(c);
+  c.agendando={pedido,quando,texto:txt,revisao,ch:c.ch,th:thread_revisada||c.th};
   const vai=emListas(txt);
-  confirmar({revisao,exibicao:vai,channel:c.ch, thread_ts:c.th, texto:paraSlack(vai, c.mencoes), quando, pedido, ...(c.rotina?{rotina:c.rotina,data:c.data,titulo_hoje:c.tituloHoje}:{})});
+  confirmar({revisao,exibicao:vai,channel:c.ch, thread_ts:c.th, texto:paraSlack(vai, c.mencoes), quando, pedido, ...(c.rotina?{rotina:c.rotina,data:c.data,titulo_hoje:c.tituloHoje,thread_revisada}:{})});
   pintarComposer(onde);
 }
 function agendou(r){
@@ -250,11 +255,12 @@ function agendou(r){
     if(r.id){
       D.agendadas??={};
       D.agendadas.itens=(D.agendadas.itens||[]).filter(x=>x.id!==r.id)
-        .concat([{id:r.id,channel:c.ch,post_at:post,text:ag.texto,thread_ts:c.th||null}]);
+        .concat([{id:r.id,channel:ag.ch,post_at:post,text:ag.texto,thread_ts:ag.th||null}]);
     }
-    toast(r.aviso_local||T`Agendada para ${quandoFuturo(post)}${c.th?T` na thread`:T` em ${nomeConversa(c.ch)}`}`, r.id?[{t:T`Cancelar`,slack:'desagendar',fn:confirmar=>desagendar(c.ch,r.id,confirmar)}]:[]);
+    toast(r.aviso_local||T`Agendada para ${quandoFuturo(post)}${ag.th?T` na thread`:T` em ${nomeConversa(ag.ch)}`}`, r.id?[{t:T`Cancelar`,slack:'desagendar',fn:confirmar=>desagendar(ag.ch,r.id,confirmar)}]:[]);
   } else if(r.incerto) toast(T`${erroSlack(r.error)} O texto continua na caixa.`);   // pode ter agendado
   else toast(T`Não foi agendada. ${erroSlack(r.error)} O texto continua na caixa.`);
+  if(!r.ok && c.tituloHoje) reverThreadRotina(c);
   if(onde) pintarComposer(onde);
   atualizarRascunhos();
 }

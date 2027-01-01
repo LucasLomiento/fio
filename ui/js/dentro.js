@@ -225,7 +225,7 @@ linhaRotina=r=>{
   const passo=proximoPasso;
   proximoPasso=(d,f)=>{
     const i=f.item, quem=i?quemDaLinha(i):'';
-    const cara=quem?avatar(fotoDe(i,quem),quem,'lg'):i?peca(i):`<span class="peca">${f.reuniao?ICON.cal:f.titulo===T`Tudo em dia`?ICON.check:ICON.clock}</span>`;
+    const cara=quem?avatar(fotoDe(i,quem),quem,'lg'):i?peca(i):`<span class="peca">${f.reuniao?ICON.cal:f.rotina?ICON.repetir:f.titulo===T`Tudo em dia`?ICON.check:ICON.clock}</span>`;
     let html=passo(d,f).replace('<section class="proximo-passo">',`<section class="proximo-passo cartao"${i?` data-item="${esc(registrar(i.kind==='cobrar'?'cobrar':TIPO_ITEM[i.tipo],i))}"`:''}>${cara}`);
     // o pedido abre direto na conversa, que já é aqui
     if(i?.tipo==='precisa' && i.alvo.channel) html=html.replace(/<button class="btn primary"[^]*?<\/button>/,`<button class="btn primary" data-it="abrir">${ICON.thread} ${T`Responder`}</button>`);
@@ -247,10 +247,10 @@ renderInicio=M=>{
       <p class="resumo-fila">${d.minhas.length+d.esperas.length?contagemFila([...d.minhas,...d.esperas]):''}</p>
       ${sugestao.titulo===T`Fechar o dia`?'':`<button class="btn ghost sm" data-sel="dia">${ICON.moon} ${T`Fechar o dia`}</button>`}</header>
     <div class="colunas-dia"><div>
-      ${proximoPasso(d,sugestao)}${rotinasDoDia()}${ofertasHTML()}
+      ${proximoPasso(d,sugestao)}${rotinasDoDia(sugestao.rotina)}${ofertasHTML()}
       ${grupos.map(g=>cartao(esc(g.nome),g.itens,'lista:agora',corGrupo(g.nome))).join('')}
     </div><div>
-      <section class="agenda-dia cartao">${relogiosDia(d)}${diaEscolhido()?outroDia(diaEscolhido()):`<p class="frase-dia">${esc(fraseAgenda(d))}</p>
+      <section class="agenda-dia cartao">${relogiosDia(d)}${agendaFutura(d)??`<p class="frase-dia">${esc(fraseAgenda(d))}</p>
         ${d.inteiro.map(diaInteiro).join('')}
         ${UI.agendaLista?listaDoDia(d):alertasAgenda(d)+linhaDoDia(d)}`}</section>
       ${cartao(T`Aguardando retorno`,d.esperas,'lista:outros')}

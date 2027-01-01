@@ -900,6 +900,8 @@ mark{background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--fg);b
 .sinal-agenda.btn{display:flex;margin:10px 0 0 -7px;max-width:100%;height:auto;white-space:normal;text-align:left;line-height:1.6;color:var(--warn)}
 .ver-horas.btn{margin:8px 0 0 -7px}
 .lista-dia{margin:16px -10px;--hora:95px;--divisor:12px}
+.dia-previsto .rotulo-fio{margin:18px 0 4px;border-bottom:1px solid var(--border);padding-bottom:6px}
+.dia-previsto .lista-dia{margin-block:0;--hora:68px}
 .lista-dia>[data-act="mais-cedo"]{margin-bottom:5px}
 .lista-dia>p{margin-inline:10px}
 .linha-agenda{position:relative;display:grid;grid-template-columns:var(--hora) 20px minmax(0,1fr);gap:var(--divisor);width:100%;

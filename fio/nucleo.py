@@ -79,6 +79,7 @@ class Nucleo:
             self.store.data["config"]["idioma"] = idioma.do_sistema()
             idioma.usar(self.store.config()["idioma"])
         self._checar_trava = threading.Lock()
+        self._envios_rotina = set()
         self._checar_ultimo = None
         self.bridge = None
         self.bandeja = None
@@ -528,6 +529,8 @@ class Nucleo:
                         rotina = self._rotina_do_envio(m)
                         if rotina and rotina["titulo"]:      # a thread do dia precisa existir para receber depois
                             th = (self.bridge.thread_da_rotina(rotina, m.get("data")) or {}).get("ts")
+                            if th != rotina["thread_revisada"]:
+                                raise ValueError(T("A thread mudou. Confira o destino e tente de novo."))
                             if not th:
                                 raise ValueError(T("A thread de hoje ainda não foi aberta. Envie agora ou agende depois que alguém abrir."))
                     except Exception as e:
@@ -538,7 +541,7 @@ class Nucleo:
                     if r.get("ok"):
                         self._rotina_foi(m, r, "agendada", mid=r.get("id"), quando=r.get("post_at") or m.get("quando"), th=th)
                     self._na_ui(self._resultado, {"acao": "agendar", "pedido": m.get("pedido"), **(r or {})})
-                _bg(_ag)
+                self._publicar(msg, _ag)
         elif a == "agendadas":
             if self.bridge:
                 _bg(self.bridge.agendadas)
@@ -625,13 +628,33 @@ class Nucleo:
             elif a == "atualizacao_procurar" or sistema.WINDOWS:
                 self._procurar_atualizacao(a)
 
+    def _publicar(self, m, fn):
+        """As duas telas despacham na fila da UI. Reserve a vez antes de iniciar o trabalho."""
+        if not m.get("rotina"):
+            return _bg(fn)
+        chave = (str(m["rotina"]), str(m.get("data")))
+        if chave in self._envios_rotina:
+            return self._resultado({"acao": m["action"], "pedido": m.get("pedido"), "ok": False,
+                                    "error": T("Já há um envio em andamento para esta rotina. Aguarde a confirmação.")})
+        self._envios_rotina.add(chave)
+
+        def executar():
+            try:
+                fn()
+            finally:
+                self._na_ui(self._envios_rotina.discard, chave)
+
+        _bg(executar)
+
     # ---- chat: arquivos para mandar ------------------------------------------
     def _enviar_chat(self, m):
         pedido = m.get("pedido")
-        def falha(erro):
-            self._na_ui(self._resultado, {"acao": "enviar_chat", "pedido": pedido, "ok": False, "error": erro})
+        def falha(erro, incerto=False):
+            self._na_ui(self._resultado, {"acao": "enviar_chat", "pedido": pedido, "ok": False, "error": erro, "incerto": incerto})
         if not self.bridge:
             return falha(T("o Fio está sem a ponte com o Slack"))
+        if not m.get("arquivos") and not (m.get("texto") or "").strip():
+            return falha(T("nada para mandar"))
         def _ir():
             # Decodificar e gravar os anexos (até 10 de 50 MB) aqui fora: na thread da janela, travava tudo.
             arquivos = []
@@ -646,6 +669,7 @@ class Nucleo:
                 for a in m.get("arquivos") or []:
                     dados = base64.b64decode(a.get("b64") or "")
                     if len(dados) > MAX_ARQUIVO:
+                        descartar()
                         return falha(T("{arquivo} passa de 50 MB: mande pelo Slack", arquivo=a.get('nome')))
                     fd, caminho = tempfile.mkstemp(dir=PASTA_ENVIO)
                     with os.fdopen(fd, "wb") as f:
@@ -665,14 +689,14 @@ class Nucleo:
                 t = self.bridge.abrir_thread_da_rotina(rotina, m.get("data"))
                 if not t.get("ok"):
                     descartar()
-                    return falha(t.get("error"))
+                    return falha(t.get("error"), t.get("incerto", False))
                 th = t["ts"]
             r = self.bridge.enviar_chat(m.get("channel"), th, m.get("texto", ""), arquivos,
                                         revisao=m.get("revisao"))
             if r and r.get("ok"):
                 self._rotina_foi(m, r, "enviada", ts=r.get("ts"), th=th)
             self._na_ui(self._resultado, {"acao": "enviar_chat", "pedido": pedido, **(r or {})})
-        _bg(_ir)
+        self._publicar(m, _ir)
 
     # ---- rotinas ---------------------------------------------------------------
     def _rotina(self, a, m):
@@ -716,7 +740,17 @@ class Nucleo:
         hoje = titulo_do_dia(titulo, dt.date.today())
         if not canal or canal != m.get("channel") or hoje != m.get("titulo_hoje", ""):
             raise ValueError(T("O destino mudou. Revise a mensagem antes de enviar."))
-        return {"id": rid, "destino": {"channel": canal}, "titulo": titulo, "titulo_hoje": hoje}
+        data = m.get("data")
+        if not isinstance(data, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", data):
+            raise ValueError(T("Escolha o dia da rotina."))
+        if data in r["vezes"]:
+            raise ValueError(T("Esta vez da rotina já foi resolvida. Confira a rotina antes de enviar."))
+        # null autoriza abrir o título mostrado. Se o campo não veio, a tela não conferiu o destino.
+        th = m.get("thread_revisada")
+        valida = th is None or isinstance(th, str) and re.fullmatch(r"\d+(\.\d+)?", th)
+        if titulo and ("thread_revisada" not in m or not valida):
+            raise ValueError(T("Não consegui conferir a thread."))
+        return {"id": rid, "destino": {"channel": canal}, "titulo": titulo, "titulo_hoje": hoje, "thread_revisada": th}
 
     def _rotina_foi(self, m, r, como, **extra):
         """A mensagem escrita na tela de uma rotina saiu: marca a vez e tira o rascunho dela."""

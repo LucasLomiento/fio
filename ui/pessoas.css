@@ -38,6 +38,23 @@
   .registro-contato:not(:hover):not(:focus-within) .dm-contato{opacity:0}
 }
 
+/* Prazos da equipe, também no centro quando o painel está fechado. */
+.entregas-equipe .cab-frentes{align-items:center;justify-content:space-between}
+.entregas-equipe .segm{flex-wrap:wrap;font-variant-numeric:tabular-nums}
+.entregas-equipe .segm button:disabled{cursor:default;color:var(--muted);opacity:.6}
+.entregas-equipe .texto-entrega{
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:500
+}
+.entregas-equipe small b{font-weight:600;color:var(--fg)}
+.entregas-equipe small .warn{color:var(--warn)}
+.entregas-equipe .atalho-fila .quando{max-width:none}
+.entregas-equipe>.btn{margin-top:6px}
+.dentro .entregas-equipe .atalho-fila{margin:0;width:100%;padding:10px var(--recuo-cartao);border-radius:0}
+.dentro .entregas-equipe .atalho-fila+.atalho-fila{border-top:1px solid var(--borda-cartao)}
+@container centro (max-width:460px){
+  .entregas-equipe .segm{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+
 /* Os mesmos pedidos ficam na ficha se não houver espaço para o painel. */
 .pedido-contato,.origem-contato{
   display:grid;align-items:start;gap:10px;grid-template-columns:auto minmax(0,1fr);

@@ -292,6 +292,7 @@ document.addEventListener('click', e=>{
       renderMain(); renderRight();
     }
     else if(a==='agenda-dia') verDiaAgenda(ds.dia);
+    else if(a==='agenda-semana'){ UI.diaAgenda=null; UI.semanaAgenda=true; renderMain(); }
     else if(a==='mais-cedo'){ UI.maisCedo=UI.maisCedo===diaLocal()?null:diaLocal(); renderMain(); }
     else if(a==='dia-completo'){ UI.diaCompleto=UI.diaCompleto===diaLocal()?null:diaLocal(); renderMain(); }
     else if(a==='ir-agenda') $('.agenda-dia')?.scrollIntoView({block:'start'});

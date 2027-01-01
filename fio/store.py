@@ -739,6 +739,8 @@ class Store:
             r = self.data["rotinas"].get(rid)
             if not r:
                 raise ValueError(T("Esta rotina já foi removida."))
+            if isinstance(data, str) and r["vezes"].get(data, {}).get("como") == "agendada":
+                raise ValueError(T("Confira o envio em Rascunhos e agendadas."))
             mudancas = {"rotinas": {**self.data["rotinas"], rid: rotinas.marcar(r, data, como, **extra)}}
             if como in ("feita", "pulada"):
                 mudancas["rascunhos"] = {k: v for k, v in self.data["rascunhos"].items() if k != "r:" + rid}
@@ -749,8 +751,9 @@ class Store:
         with self._lock:
             for r in self.data["rotinas"].values():
                 for data, v in r["vezes"].items():
-                    if v.get("como") == "agendada" and v.get("mid") == mid:
-                        return self.rotina_vez(r["id"], data, None)
+                    if mid and v.get("como") == "agendada" and v.get("mid") == mid:
+                        self._gravar({"rotinas": {**self.data["rotinas"], r["id"]: rotinas.marcar(r, data, None)}})
+                        return
 
     def _gravar(self, mudancas: dict):
         """Sob o lock do Store, publique tudo de uma vez ou restaure o estado."""
@@ -860,15 +863,25 @@ class Store:
         """O Claude leu uma promessa que já estava na tela: o que você marcou nela vale para a tarefa do caderno."""
         with self._lock:
             feitos, avisados = dict(self.data["feitos"]), dict(self.data.get("avisados") or {})
+            adiados = dict(self.data["adiados"])
             for t in tarefas:
                 antes, nova = f"pr:{k.split(':')[0]}:{(t.get('origem') or {}).get('ts')}", f"tar:{k}:t{t['id']}"
                 if t.get("tipo") != "prometi":
                     continue
                 if antes in feitos:
                     feitos.setdefault(nova, feitos[antes])
+                # Uma mensagem pode originar mais de uma tarefa. Preserve a volta em cada uma.
+                if antes in self.data["adiados"]:
+                    adiados.pop(antes, None)
+                    if nova not in feitos and nova not in adiados:
+                        adiados[nova] = self.data["adiados"][antes]
+                        if "adiado:" + antes in avisados:
+                            avisados["adiado:" + nova] = avisados["adiado:" + antes]
+                        else:
+                            avisados.pop("adiado:" + nova, None)
                 for av in [a for a in avisados if a.startswith(f"prom:{antes}:")]:
                     avisados.setdefault(av.replace(antes, nova, 1), avisados[av])
-            self._gravar({"feitos": feitos, "avisados": avisados})
+            self._gravar({"feitos": feitos, "avisados": avisados, "adiados": adiados})
 
     def limpar_feitos(self) -> bool:
         with self._lock:
@@ -989,7 +1002,8 @@ class Store:
                 if not isinstance(key, str) or not key:
                     raise ValueError(T("Escolha uma pendência."))
                 if ate is None:
-                    adiados.pop(key, None)
+                    if adiados.pop(key, None) and key.startswith("pr:"):
+                        avisados["adiado:" + key] = time.time()  # "Trazer de volta" também inicia as 48h de revisão
                     continue
                 if not isinstance(ate, (int, float)) or not math.isfinite(ate) or ate <= 0:
                     raise ValueError(T("Escolha uma data e hora válidas."))
@@ -1199,11 +1213,20 @@ class Store:
 
         with self._lock:
             seguidas = self.data["seguidas"]
+            manter = pendencias.promessas_adiadas(self.data)
             avulsas = []
             for p in self.data["pendencias"].get("promessas") or []:
                 ch = p.get("channel")
                 raiz = p.get("thread_ts") or p.get("ts")
-                if not any(leu(seguidas.get(k) or {}, p.get("ts")) for k in (ch, f"{ch}:{raiz}")):
+                conversas = [seguidas.get(k) or {} for k in (ch, f"{ch}:{raiz}")]
+                if p.get("key") in manter:
+                    # Se a leitura não criou tarefa, ainda vale o retorno que a pessoa escolheu.
+                    anotada = any((t.get("origem") or {}).get("ts") == p.get("ts")
+                                  for c in conversas for campo in ("tarefas", "feitas")
+                                  for t in (c.get("analise") or {}).get(campo) or [])
+                else:
+                    anotada = any(leu(c, p.get("ts")) for c in conversas)
+                if not anotada:
                     avulsas.append(p)
             return avulsas
 

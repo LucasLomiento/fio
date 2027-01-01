@@ -46,7 +46,7 @@ function opcoesAdiar(i){
   }
   const d=new Date(), h=d.getHours(), rapidos=retornosRapidos();
   // De madrugada e antes do turno da noite, "Hoje às" vem do início do intervalo.
-  if(h<17 && !new Date(rapidos[0].quando*1000).toDateString()===new Date().toDateString()){
+  if(h<17 && new Date(rapidos[0].quando*1000).toDateString()!==d.toDateString()){
     d.setHours(h<13?14:18,0,0,0);
     ops.push({t:T`Hoje às ${hhmm(d.getTime()/1000)}`,ate:d.getTime()/1000});
   }

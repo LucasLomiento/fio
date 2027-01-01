@@ -14,9 +14,10 @@ from __future__ import annotations
 import datetime as dt
 import re
 import time
-from typing import Callable, Optional
+from typing import Callable, Collection, Optional
 
 SETE_DIAS = 7 * 86400
+REVISAO_PROMESSA = 2 * 86400
 SEM_RESPOSTA = 1800   # a sua pergunta entra em Aguardando depois de meia hora sem resposta
 RAJADA = 1800  # mensagens com menos de 30 min entre si contam como uma cobrança só
 
@@ -414,7 +415,7 @@ def _frase(texto: str, trecho: Optional[str]) -> str:
     return (texto or "").strip()[:160]
 
 
-def promessas(minhas: list[dict], agora: Optional[float] = None) -> list[dict]:
+def promessas(minhas: list[dict], agora: Optional[float] = None, *, incluir_vencidas=False) -> list[dict]:
     """minhas: as suas mensagens recentes (text já legível, raw com os <@id>)."""
     agora = agora or time.time()
     out = []
@@ -449,7 +450,7 @@ def promessas(minhas: list[dict], agora: Optional[float] = None) -> list[dict]:
             continue
         # prazo vencido há mais de 2 dias: já não é o que importa hoje; e prazo antes da própria mensagem não é prazo
         fim = dt.datetime.fromisoformat(prazo if "T" in prazo else prazo + "T23:59").timestamp()
-        if agora - fim > 2 * 86400 or fim < ts:
+        if fim < ts or (not incluir_vencidas and agora - fim > REVISAO_PROMESSA):
             continue
         out.append({
             "key": f"pr:{m.get('channel')}:{m.get('ts')}",
@@ -496,21 +497,35 @@ def assuntos_da_pessoa(assuntos: list, itens: list[dict]) -> list[dict]:
     return prontos
 
 
+def promessas_adiadas(d: dict, agora: Optional[float] = None) -> set[str]:
+    """Mesmo se o computador dormiu, as 48h para rever a promessa contam da volta efetiva."""
+    agora = agora or time.time()
+    avisos = d.get("avisados") or {}
+    manter = {k for k in d.get("adiados") or {} if k.startswith("pr:") and "adiado:" + k not in avisos}
+    manter.update(k.removeprefix("adiado:") for k, t in avisos.items()
+                  if k.startswith("adiado:pr:") and agora - t <= REVISAO_PROMESSA)
+    return manter.difference(d.get("feitos") or {})
+
+
 def juntar_promessas(antigas: list[dict], novas: list[dict], agora: Optional[float] = None,
-                     relidas: Optional[list[dict]] = None) -> list[dict]:
+                     relidas: Optional[list[dict]] = None, *, manter: Collection[str] = ()) -> list[dict]:
     """A busca só traz as últimas 100 mensagens da pessoa: uma promessa de dias atrás (com prazo ainda
-    pela frente) some dela. Fica até o prazo passar há 2 dias, como as que a busca ainda acha.
+    pela frente) some dela. Fica por dois dias após o prazo ou a volta do adiamento, o que vier por último.
     relidas: as mensagens que a busca trouxe agora; a que está nelas e deixou de ser promessa (regra nova,
     mensagem editada) sai."""
     agora = agora or time.time()
     chaves = {p.get("key") for p in novas}
-    vistas = {f"pr:{m.get('channel')}:{m.get('ts')}" for m in relidas or []}
+    vistas = {f"pr:{m.get('channel')}:{m.get('ts')}": m for m in relidas or []}
     out = list(novas)
+    if manter:
+        # A mensagem foi relida, mas saiu da lista por idade ou edição. Confira a versão atual.
+        vencidas = [m for k, m in vistas.items() if k in manter and k not in chaves]
+        out.extend(promessas(vencidas, agora, incluir_vencidas=True))
     for p in antigas or []:
         if not isinstance(p, dict) or p.get("key") in chaves or p.get("key") in vistas:
             continue
         fim = _fim_prazo(p.get("prazo"))
-        if fim is None or agora - fim > 2 * 86400:
+        if fim is None or (agora - fim > REVISAO_PROMESSA and p.get("key") not in manter):
             continue
         if fim < _f(p.get("ts")) or not sem_citacao(p.get("mensagem") or p.get("texto") or ""):
             continue   # guardada antes destas regras: prazo antes da mensagem, ou só uma mensagem compartilhada

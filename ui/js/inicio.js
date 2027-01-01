@@ -44,7 +44,7 @@ function agendaDoDia(){
   const adiados=adiadosTodos(), rascunhos=listaRascunhos().length;
   const feitas=fila.length||adiados.length?0:todasTarefas().filter(t=>t.tipo!=='prometi' && D.feitos?.[t.key]>=inicio).length;
   return {inicio,fim,abre,fecha,personalizado,agora_,reunioes,estado,sobrepostas,durante,adiados,rascunhos,feitas,
-    inteiro:agenda.filter(r=>!r.inicio_iso),livres,prazos,minhas,atrasadas,hoje,
+    inteiro:agenda.filter(r=>!r.inicio_iso),livres,prazos,minhas,atrasadas,hoje,rotinas:rotinasEsperando(),
     prioridades:minhas.filter(i=>i.prioridade),esperas:fila.filter(i=>i.tipo==='outros'),conferir:fila.filter(i=>i.tipo==='outros' && i.avisado),
     atual:reunioes.find(r=>r.ini<=agora_ && agora_<r.fim),proxima:reunioes.find(r=>r.ini>agora_)};
 }
@@ -83,6 +83,13 @@ function sugestaoDia(d){
   const i=critica?primeira:d.minhas.find(i=>disponivel>=(i.tipo==='precisa'?5:25))||primeira;
   const rotulo=d.estado!=='ok' || (!d.personalizado && limite===d.fim)?T`Próximo passo`:
     (inicio>d.agora_?T`Livre das ${hhmm(inicio)} às `:T`Livre até `)+horaLocal(limite,d.fim);
+  const rotina=d.rotinas[0];
+  const chegou=rotina && (rotina.atrasada || rotina.hora<=hhmm(d.agora_));
+  if(rotina && !critica && (chegou || (!i && !d.conferir.length))){
+    const [quando]=estadoRotina(rotina);
+    return {rotulo:rotina.atrasada?T`Rotina atrasada`:T`Rotina de hoje`,titulo:rotina.nome,
+      motivo:[quando,rotina.destino.nome].filter(Boolean).join(' · '),rotina};
+  }
   if(!i && d.conferir.length) return {rotulo:T`Próximo passo`,titulo:T`Conferir os retornos`,conferir:true,
     motivo:T`Veja se alguém já respondeu às mensagens que você acompanha.`};
   if(!i && d.adiados.length) return {rotulo:T`Nenhuma pendência ativa`,titulo:T`Próximo retorno`,adiado:true,
@@ -104,6 +111,7 @@ function proximoPasso(d,f){
   let botao='';
   if(i) botao=`<button class="btn primary" data-ir-item="${esc(i.key)}">${i.tipo==='precisa'?T`Ver pedido`:i.tipo==='prometeu'?T`Ver compromisso`:T`Abrir tarefa`}${ICON.avancar}</button>`;
   else if(r?.url) botao=`<button class="btn primary" data-url="${esc(r.url)}">${T`Entrar na reunião`} ${ICON.ext}</button>`;
+  else if(f.rotina) botao=`<button class="btn primary" data-sel="rotina:${esc(f.rotina.id)}">${T`Abrir rotina`} ${ICON.avancar}</button>`;
   else if(f.conferir) botao=`<button class="btn primary" data-sel="lista:outros">${T`Ver retornos`}</button>`;
   else if(f.adiado) botao=`<button class="btn" data-sel="lista:adiados">${T`Ver adiados`}</button>`;
   else if(f.titulo===T`Fechar o dia`) botao=`<button class="btn" data-sel="dia">${T`Revisar o dia`}</button>`;
@@ -113,7 +121,7 @@ function proximoPasso(d,f){
   const pedido=i?.topico?semAssunto(i.texto,i.topico):'';
   const conflito=i && d.durante.get(i.key);
   return `<section class="proximo-passo">
-    <div class="momento">${i?.prioridade?ICON.flag:r?ICON.cal:ICON.clock}<span>${esc(f.rotulo)}</span>
+    <div class="momento">${i?.prioridade?ICON.flag:r?ICON.cal:f.rotina?ICON.repetir:ICON.clock}<span>${esc(f.rotulo)}</span>
       ${dica?`<small>${dica}</small>`:''}</div>
     <h2>${esc(f.titulo)}</h2>
     ${f.motivo?`<p class="motivo">${esc(f.motivo)}</p>`:''}
@@ -157,7 +165,7 @@ function focoDia(d){
     ${retomar}
     ${feitas?`<button class="btn sm ghost aviso-adiados" data-sel="dia">${ICON.check}
       <span>${T`${feitas} ${feitas===1?T`tarefa concluída`:T`tarefas concluídas`} hoje`}</span>${ICON.chev}</button>`:''}
-    ${vazio&&!ras&&!feitas?`<p class="muted">${T`Suas tarefas, pedidos de resposta e retornos vão aparecer aqui.`}</p>`:''}
+    ${vazio&&!ras&&!feitas&&!d.rotinas.length?`<p class="muted">${T`Suas tarefas, pedidos de resposta e retornos vão aparecer aqui.`}</p>`:''}
     ${!vazio?`<button class="btn sm ghost ver-fila" data-sel="lista:agora">${T`Ver pendências`} ${ICON.avancar}</button>`:''}
   </div>`;
 }
@@ -181,14 +189,15 @@ function listaDoDia(d){
       ${d.sobrepostas.has(r)?`<small class="warn">${T`Coincide com outra reunião`}</small>`:''}</span>${entrar}</div>`;
   };
   const prazo=i=>{
-    const t=i.pi.ord/1000, r=d.durante.get(i.key);
-    const nota=[i.pi.cls==='late'?T`Prazo vencido`:T`Prazo`,i.onde,compararHora(t)].filter(Boolean).join(' · ');
+    const t=i.pi.ord/1000, r=d.durante.get(i.key), comHora=i.prazo.includes('T');
+    const nota=[i.pi.cls==='late'?T`Prazo vencido`:T`Prazo`,i.onde,comHora?compararHora(t):''].filter(Boolean).join(' · ');
     return `<button class="linha-agenda entrega-dia ${i.pi.cls}" data-ir-item="${esc(i.key)}">
-      <time class="${i.pi.cls==='late'?'err':''}">${hhmm(t)}</time><span class="marca-agenda">${ICON.diamond}</span><span>${esc(i.tituloFila||i.texto)}
+      <time class="${comHora?(i.pi.cls==='late'?'err':''):'sem-hora'}">${comHora?hhmm(t):T`Sem hora`}</time><span class="marca-agenda">${ICON.diamond}</span><span>${esc(i.tituloFila||i.texto)}
       <small>${esc(nota)}</small>${r?`<small class="warn">${T`Vence durante ${esc(r.titulo)}`}</small>`:''}</span></button>`;
   };
   // Um prazo vencido continua em destaque até a tarefa sair da fila.
   const itens=d.reunioes.filter(r=>r.fim>d.agora_).map(r=>({t:r.ini,html:reuniao(r)}));
+  if(d.extras) itens.push(...d.extras);
   for(const i of d.prazos) itens.push({t:i.pi.ord/1000,html:prazo(i)});
   const lista=itens.sort((a,b)=>a.t-b.t).map(i=>i.html).join('');
   return `<div class="lista-dia">${anteriores.length?`<button class="btn sm ghost" data-act="mais-cedo" aria-expanded="${mostrar}">${mostrar?T`Ocultar reuniões anteriores`:T`Mais cedo`} · ${anteriores.length}</button>
@@ -278,11 +287,11 @@ function renderInicio(M){
   const tela=`<div class="home inicio" id="meu-dia">${avisoConexao()}
     <div class="titulo-fila"><div><h2>${T`Meu dia`}</h2><p class="data-dia">${dataLonga()}</p></div>
     ${sugestao.titulo===T`Fechar o dia`?'':`<button class="btn" data-sel="dia">${ICON.moon} ${T`Fechar o dia`}</button>`}</div>
-    ${proximoPasso(d,sugestao)}${rotinasDoDia()}
+    ${proximoPasso(d,sugestao)}${rotinasDoDia(sugestao.rotina)}
     ${plano?`<section class="plano-dia">
       <div class="rotulo-fio">${T`Pendências`} <button class="btn sm ghost" data-act="ir-agenda">${ICON.cal} ${T`Ver agenda`}${ICON.chev}</button></div>${plano}</section>`:''}
     <section class="agenda-dia">
-      ${relogiosDia(d)}${diaEscolhido()?outroDia(diaEscolhido()):`
+      ${relogiosDia(d)}${agendaFutura(d)??`
       <p class="frase-dia">${esc(fraseDia(d))}</p>
       ${d.inteiro.map(diaInteiro).join('')}
       ${semHora.length && !semPainel?`<div class="rotulo-fio">${T`Hoje, sem hora marcada`}</div>${semHora.map(i=>linkFila(i,T`Hoje`)).join('')}`:''}

@@ -74,6 +74,12 @@
     return safe;
   }
 
+  // Uma publicação exige outro clique para tentar de novo, mesmo após um limite de chamadas.
+  const PODE_REPETIR = new Set([
+    "auth.test", "chat.scheduledMessages.list", "client.counts", "client.userBoot", "conversations.history",
+    "conversations.info", "conversations.mark", "conversations.replies", "emoji.list", "search.messages",
+    "usergroups.list", "users.channelSections.list", "users.conversations", "users.getPresence", "users.info", "users.list",
+  ]);
   async function api(method, params, tentativa) {
     const cfg = meCache || (meCache = readConfig());
     const body = new URLSearchParams();
@@ -87,7 +93,7 @@
     });
     let j;
     try { j = await r.json(); } catch (e) { j = { ok: false, error: "http_" + r.status }; }
-    if ((r.status === 429 || j.error === "ratelimited") && (tentativa || 0) < 2) {
+    if (PODE_REPETIR.has(method) && (r.status === 429 || j.error === "ratelimited") && (tentativa || 0) < 2) {
       const espera = Math.min(15, parseFloat(r.headers.get("Retry-After") || "3") || 3);
       await new Promise((ok) => setTimeout(ok, espera * 1000));
       return api(method, params, (tentativa || 0) + 1);
@@ -231,11 +237,10 @@
     fecha(true);
     return tem ? { text: linhas.join(""), blocks: JSON.stringify([{ type: "rich_text", elements: blocos }]) } : { text: t, blocks: null };
   }
-  // manda com a lista; se o Slack recusar os blocos, a mensagem (que não saiu) vai só com o texto
+  // A formatação faz parte do que a pessoa aprovou. Devolve a recusa para revisão.
   async function comBlocos(metodo, params, texto, sem) {
     const { text, blocks } = comListas(texto);
-    const r = blocks ? await api(metodo, { ...params, text, blocks }) : null;
-    return r && (r.ok || !/invalid_blocks/.test(r.error || "")) ? r : api(metodo, { ...params, text, ...sem });
+    return api(metodo, { ...params, text, ...(blocks ? { blocks } : sem) });
   }
   // o texto de reserva do Slack numa mensagem (ou anexo) de app feita só de blocos
   const RESERVA = /^(?:This content can't be displayed\.|\[no preview available\])$/;
@@ -2061,10 +2066,10 @@
   }
   async function upConcluir(arquivos, channel, threadTs, texto) {
     const { text, blocks } = comListas(texto);   // com initial_comment, o Slack ignora os blocos
-    const manda = (comentario) => api("files.completeUploadExternal",
-      { files: JSON.stringify(arquivos), channel_id: channel, thread_ts: threadTs || null, ...comentario });
-    let r = await manda(blocks ? { blocks } : { initial_comment: text || null });
-    if (blocks && !r.ok && /invalid_blocks/.test(r.error || "")) r = await manda({ initial_comment: text });
+    const r = await api("files.completeUploadExternal", {
+      files: JSON.stringify(arquivos), channel_id: channel, thread_ts: threadTs || null,
+      ...(blocks ? { blocks } : { initial_comment: text || null }),
+    });
     return r.ok ? { ok: true } : { ok: false, error: r.error };
   }
   const upPartes = {};

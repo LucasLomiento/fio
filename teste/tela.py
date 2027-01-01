@@ -72,8 +72,9 @@ def rodar():
     b.emit = lambda *a: None
     b.ciclo()
     rotina = store.rotina_salvar({"nome": "Resumo do dia", "destino": {"channel": "C0SALES", "nome": "#sales-system"}, "tipo": "claude",
-                                  "repete": {"cada": "semana", "dias": [dt.date.today().isoweekday()]}, "hora": "00:00", "contexto": "O dia em três linhas.", "modelos": []})
+                                  "repete": {"cada": "semana", "dias": [dt.date.today().isoweekday() % 7]}, "hora": "00:00", "contexto": "O dia em três linhas.", "modelos": []})
     n = Nucleo.__new__(Nucleo)   # sem a janela: o que iria para ela fica anotado
+    n._envios_rotina = set()
     # como no app: a thread da janela atende um de cada vez, e uma resposta só vem depois de o pedido terminar
     fila: queue.Queue = queue.Queue()
 
@@ -243,6 +244,10 @@ def rodar():
     ok("a conta da barra continua sendo da janela", bool(b._placar))
     # ---- o visual: cartões por urgência, com a cor de cada tipo e a foto de quem pediu ----
     ok("Meu dia em duas colunas, com o próximo passo e a agenda", bool(na_tela("document.querySelectorAll('.colunas-dia > div').length === 2 && !!document.querySelector('.colunas-dia .proximo-passo') && !!document.querySelector('.agenda-dia.cartao')")))
+    na_tela("($('[data-act=agenda-semana]').click(), 1)")
+    ok("os próximos sete dias incluem a rotina da próxima semana", na_tela(
+        f"""UI.semanaAgenda && $$('.dia-previsto [data-sel="rotina:{rotina}"]').length === 1 && !Object.keys(DIAS_AGENDA).length"""))
+    na_tela("($('.dias-agenda button').click(), 1)")
     na_tela("(document.querySelector('#faixa [data-sel=\"lista:agora\"]').click(), 1)")
     ok("Pendências começa por projeto", bool(na_tela("UI.quadros === 'projeto' && document.querySelectorAll('.quadros .quadro').length > 0")))
     na_tela("(document.querySelector('[data-act=\"agrupar-fila\"]').click(), [...document.querySelectorAll('#menu button')].find(b => b.textContent === 'Por urgência').click(), 1)")

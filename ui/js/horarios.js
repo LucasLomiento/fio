@@ -75,9 +75,10 @@ function compararHora(ts){
 const DIAS_AGENDA={};
 function diaEscolhido(){ return UI.diaAgenda>diaLocal()?UI.diaAgenda:null; }
 function verDiaAgenda(dia){
+  UI.semanaAgenda=false;
   UI.diaAgenda=dia;
   const g=DIAS_AGENDA[dia];
-  if(diaEscolhido() && !g?.buscando && !(agora()-g?.t<300)){
+  if(diaEscolhido() && D.slack_ok && situacaoAgenda()!=='ausente' && !g?.buscando && !(agora()-g?.t<300)){
     DIAS_AGENDA[dia]={buscando:true};
     send({action:'agenda_dia',dia});
   }
@@ -90,32 +91,89 @@ function resultadoAgenda(r){
 function seletorDia(){
   const outro=diaEscolhido(), hoje=diaLocal(), amanha=diaLocal(new Date(retornoEm()*1000)), solto=outro && outro!==amanha;
   const b=(dia,txt,on)=>`<button class="${on?'on':''}" aria-pressed="${on}" data-act="agenda-dia" data-dia="${dia}">${txt}</button>`;
-  return `<div class="dias-agenda"><div class="segm" role="group" aria-label="${T`Dia da agenda`}">${b(hoje,T`Hoje`,!outro)}${b(amanha,T`Amanhã`,outro===amanha)}</div>
+  return `<div class="dias-agenda"><div class="segm" role="group" aria-label="${T`Dia da agenda`}">${b(hoje,T`Hoje`,!outro&&!UI.semanaAgenda)}${b(amanha,T`Amanhã`,outro===amanha)}
+    <button class="${UI.semanaAgenda?'on':''}" aria-pressed="${!!UI.semanaAgenda}" data-act="agenda-semana">${T`7 dias`}</button></div>
     <label class="btn sm campo-data${solto?' on':''}">${ICON.cal} ${solto?esc(dataCurta(outro)):T`Outro dia`}<input type="date" id="dia-agenda" min="${hoje}" value="${outro||''}" aria-label="${T`Outro dia`}"></label></div>`;
 }
 function dataCurta(dia){ return new Date(dia+'T12:00').toLocaleDateString(LOCALE,{weekday:'short',...DIA_MES}); }
-function outroDia(dia){
-  const g=DIAS_AGENDA[dia]||{};
-  if(g.buscando) return `<div class="busy-line"><span class="spin"></span>${T`Buscando no Google Calendar do Slack…`}</div>`;
-  if(!g.eventos) return `<p class="muted">${T`O Google Calendar do Slack não respondeu.`}</p>
-    <button class="btn sm" data-act="agenda-dia" data-dia="${dia}">${T`Tentar de novo`}</button>`;
-  const inicio=new Date(dia+'T00:00').getTime()/1000, fim=proximaMeiaNoite(inicio), agora_=agora();
-  const todas=g.eventos.map(r=>formatarReuniao(r,inicio,fim,dia)).filter(Boolean).sort((a,b)=>a.t-b.t), reunioes=todas.filter(r=>r.inicio_iso);
-  const prazos=totaisFila(filaAgora()).minhas.filter(i=>i.pi.ord>=inicio*1000 && i.pi.ord<fim*1000 && i.prazo.includes('T'));
-  return todas.filter(r=>!r.inicio_iso).map(diaInteiro).join('')+
-    listaDoDia({outro:dia,estado:'ok',agora_,inicio,fim,reunioes,prazos,...conflitosDe(reunioes,prazos,agora_)});
+// A semana é uma projeção local. O calendário externo só é consultado por verDiaAgenda.
+function rotinaPrevista(r,dia){
+  if(r.pausada || !r.proxima || dia<r.proxima || r.vezes[dia]) return false;
+  const data=new Date(dia+'T12:00'), rep=r.repete;
+  // Mesmas regras de fio.rotinas.cai_em, inclusive para o fim de fevereiro.
+  if(rep.cada==='uteis') return data.getDay()>0 && data.getDay()<6;
+  if(rep.cada==='semana') return rep.dias.includes(data.getDay());
+  if(rep.cada==='mes') return data.getDate()===Math.min(rep.dia,new Date(data.getFullYear(),data.getMonth()+1,0).getDate());
+  return rep.cada==='dia';
+}
+function planoLocal(d,dia){
+  const inicio=new Date(dia+'T00:00').getTime()/1000, fim=proximaMeiaNoite(inicio);
+  const nesteDia=t=>t>=inicio && t<fim;
+  const prazos=d.minhas.filter(i=>nesteDia(i.pi.ord/1000)), extras=[];
+  const linha=(t,icone,titulo,meta,acao,aviso='',semHora=false)=>{
+    extras.push({t,html:`<button class="linha-agenda" ${acao}>
+      <time class="${semHora?'sem-hora':''}">${semHora?T`Sem hora`:hhmm(t)}</time><span class="marca-agenda">${icone}</span>
+      <span>${esc(titulo)}<small>${esc(meta.filter(Boolean).join(' · '))}</small>${aviso?`<small class="warn">${esc(aviso)}</small>`:''}</span></button>`});
+  };
+  for(const i of d.esperas){
+    if(i.ck && !i.avisado && nesteDia(i.ate)) linha(i.ate,ICON.clock,i.tituloFila||i.texto,
+      [T`Verificar resposta`,i.quem,i.onde],`data-ir-item="${esc(i.key)}"`);
+  }
+  for(const i of d.adiados){
+    const prazo=i.pi.ord/1000, vence=nesteDia(prazo), volta=nesteDia(i.retorno);
+    if(!vence && !volta) continue;
+    const risco=i.retorno>=prazo, mostrarPrazo=vence && (!volta || risco);
+    const meta=mostrarPrazo?[T`Prazo`,T`Volta ${voltaQuando(i.retorno)}`]:[T`Retorno de item adiado`,i.prazo?T`Prazo ·`+' '+i.pi.txt:''];
+    linha(mostrarPrazo?prazo:i.retorno,ICON.clock,i.tituloFila||i.texto,[...meta,i.onde],
+      `data-act="achar-adiado" data-key="${esc(i.key)}"`,risco?T`O item volta após o prazo.`:'',mostrarPrazo && !i.prazo.includes('T'));
+  }
+  for(const r of rotinas()){
+    if(rotinaPrevista(r,dia)) linha(new Date(dia+'T'+r.hora).getTime()/1000,ICON.repetir,r.nome,
+      [T`Rotina`,r.destino.nome],`data-sel="rotina:${esc(r.id)}"`);
+  }
+  return {outro:dia,agora_:d.agora_,inicio,fim,prazos,extras,reunioes:[],durante:new Map()};
+}
+function semanaAgenda(d){
+  const data=new Date(d.agora_*1000);
+  data.setHours(12,0,0,0);
+  let html='';
+  for(let n=1;n<=7;n++){
+    data.setDate(data.getDate()+1);
+    const dia=diaLocal(data), plano=planoLocal(d,dia), total=plano.prazos.length+plano.extras.length;
+    if(total) html+=`<section class="dia-previsto"><h4 class="rotulo-fio">${esc(dataCurta(dia))} <span>${total}</span></h4>${listaDoDia(plano)}</section>`;
+  }
+  return `<p class="frase-dia">${T`Prazos, retornos e rotinas dos próximos 7 dias, a partir de amanhã.`}</p>`+
+    (html||`<p class="muted">${T`Nenhum item previsto para esses dias.`}</p>`);
+}
+function outroDia(dia,d){
+  const plano=planoLocal(d,dia), {inicio,fim,agora_,prazos}=plano;
+  const conectado=D.slack_ok && d.estado!=='ausente', g=conectado?DIAS_AGENDA[dia]||{}:{};
+  const aviso=!conectado?`<p class="frase-dia">${T`Apenas itens do Fio. A agenda de reuniões está desconectada.`}</p>`:
+    g.buscando?`<div class="busy-line"><span class="spin"></span>${T`Buscando no Google Calendar do Slack…`}</div>`:
+    !g.eventos?`<p class="muted">${T`O Google Calendar do Slack não respondeu.`}</p>
+      <button class="btn sm" data-act="agenda-dia" data-dia="${dia}">${T`Tentar de novo`}</button>`:'';
+  const todas=(g.eventos||[]).map(r=>formatarReuniao(r,inicio,fim,dia)).filter(Boolean).sort((a,b)=>a.t-b.t);
+  const reunioes=todas.filter(r=>r.inicio_iso), inteiras=todas.filter(r=>!r.inicio_iso);
+  if(!reunioes.length && !prazos.length && !plano.extras.length && (aviso||inteiras.length)) return aviso+inteiras.map(diaInteiro).join('');
+  const comHora=prazos.filter(i=>i.prazo.includes('T'));
+  return aviso+inteiras.map(diaInteiro).join('')+listaDoDia({...plano,reunioes,...conflitosDe(reunioes,comHora,agora_)});
+}
+function agendaFutura(d){
+  if(UI.semanaAgenda) return semanaAgenda(d);
+  const dia=diaEscolhido();
+  return dia?outroDia(dia,d):null;
 }
 function proximaMeiaNoite(ts){ const d=new Date(ts*1000); return new Date(d.getFullYear(),d.getMonth(),d.getDate()+1).getTime()/1000; }
 function diaInteiro(r){ return `<p>${T`Dia inteiro · ${esc(r.titulo)}`}</p>`; }
 function relogiosDia(d){
   const local=cidadeFuso(fusoLocal()), extra=compararHora(d.agora_);
   const modo=(k,txt,ativo)=>`<button class="${ativo?'on':''}" aria-pressed="${ativo}" data-act="${k}">${txt}</button>`;
-  if(diaEscolhido()) return `<div class="cab-agenda"><h3>${T`Agenda`}</h3></div>${seletorDia()}`;
+  if(diaEscolhido()||UI.semanaAgenda) return `<div class="cab-agenda"><h3>${T`Agenda`}</h3></div>${seletorDia()}`;
   return `<div class="cab-agenda"><h3>${T`Agenda`}</h3>
     <div class="modos-dia">
       ${UI.agendaLista?'':`<button class="btn sm ghost" data-act="agora-dia">${T`Ir para agora`}</button>`}
       <div class="segm" role="group" aria-label="${T`Visualização da agenda`}">${modo('ver-lista',T`Lista`,UI.agendaLista)}${modo('ver-linha',T`Linha do dia`,!UI.agendaLista)}</div>
-    </div></div>${d.estado==='ausente'?'':seletorDia()}
+    </div></div>${seletorDia()}
     <div class="relogios-dia"><span>${ICON.clock}${esc(local)} <strong>${hhmm(d.agora_)}</strong></span>
       <button class="btn sm ghost" data-act="ajustar-horarios" title="${T`Escolher o segundo fuso`}">${extra?esc(extra)+' '+ICON.pen:T`Comparar fuso`}</button>
     </div>`;

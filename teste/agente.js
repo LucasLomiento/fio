@@ -23,7 +23,7 @@ function carregar(api, semDoc, config) {
       const m = url.split("/api/")[1], p = Object.fromEntries(new URLSearchParams(opt.body));
       chamadas.push([m, p]);
       const j = await api(m, p);
-      return { status: 200, headers: { get: () => null }, json: async () => j };
+      return { status: j?.status || 200, headers: { get: () => null }, json: async () => j };
     },
     document: doc, MutationObserver: class { constructor(f) { obsCb = f; } observe() {} disconnect() {} },
     getComputedStyle: () => ({}), KeyboardEvent: class {}, Date: { now: () => agora },
@@ -533,6 +533,14 @@ const msg = (t, txt, extra) => ({ type: "message", ts: t, user: "U0ANA01", text:
     r.listas = chamadas.map((_, i) => de(i));
     const outro = carregar((m, p) => (p.blocks ? { ok: false, error: "invalid_blocks" } : { ok: true, ts: "2.2" }));
     r.recusada = [await outro.F.post("C1", "- a", "9.9"), outro.chamadas.map((c) => [c[1].text, !!c[1].blocks, c[1].thread_ts])];
+    r.escritaUmaVez = [];
+    for (const recusa of [{ error: "invalid_blocks" }, { error: "ratelimited" }, { status: 429, error: "http_429" }]) {
+      const { F, chamadas } = carregar(() => ({ ok: false, ...recusa }));
+      await Promise.all([F.post("C1", "- a"), F.editar("C1", "1.1", "- a"), F.agendar("C1", "- a", NOW + 900),
+        F.upConcluir([{ id: "F1" }], "C1", null, "- a"), F.upPedir("a.txt", 1), F.reagir("C1", "1.1", "ok", false),
+        F.reagir("C1", "1.1", "ok", true), F.apagar("C1", "1.1"), F.desagendar("C1", "Q1")]);
+      r.escritaUmaVez.push(chamadas.map(([m]) => m));
+    }
     const app = { type: "message", ts: ts(-5), user: "U0ANA01", text: "", blocks: [{ type: "rich_text", elements: [
       { type: "rich_text_section", elements: [{ type: "text", text: "Itens:\n" }] },
       { type: "rich_text_list", style: "bullet", indent: 0, elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "a" }] }] },

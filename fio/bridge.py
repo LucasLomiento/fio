@@ -1853,7 +1853,8 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         p["outros"] = sorted(p["outros"] + pendencias.perguntas_seguidas(self.store.data["seguidas"], grupos),
                              key=lambda x: float(x["ts"]))
         p["promessas"] = pendencias.juntar_promessas(
-            (self.store.data.get("pendencias") or {}).get("promessas") or [], p["promessas"], relidas=minhas)
+            (self.store.data.get("pendencias") or {}).get("promessas") or [], p["promessas"], relidas=minhas,
+            manter=pendencias.promessas_adiadas(self.store.data))
         p["assumidas"], prontas = assumidas.procurar(
             v, self.store.data.get("recentes") or [], minhas, set(self.store.data["seguidas"]), self.store.data.get("feitos") or {},
             p["promessas"], self._nome_do_canal, self.store.data.get("historico") or {})
@@ -1932,7 +1933,8 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
             except ValueError:
                 continue
             ak = "prom:" + pr["key"] + ":" + prazo  # o horário corrigido (por você ou pelo Claude) merece um novo aviso
-            if 0 < fim - agora <= 1800 and ak not in av:
+            # Um aviso de prazo desativado não deve silenciar a volta do item adiado.
+            if 0 < fim - agora <= 1800 and ak not in av and self.store.config()["avisar_promessa"]:
                 av[ak] = agora
                 avisadas.add(pr["key"])
                 mudou = True
@@ -1945,7 +1947,7 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         for key, a in list(adiados.items()):
             if so_pessoais and not key.startswith("local:"):
                 continue
-            if (key in feitos or (key.startswith(("pend:", "tar:", "local:")) and key not in ativas)
+            if (key in feitos or (key.startswith(("pend:", "tar:", "local:", "pr:")) and key not in ativas)
                     or (a.get("ts") and ativas.get(key) and float(ativas[key]) > float(a["ts"]))):
                 adiados.pop(key, None)
                 mudou = True

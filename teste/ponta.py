@@ -613,6 +613,7 @@ def rodar() -> int:
     # 14) rotina: cria, acha as mensagens antigas, escreve só quando pedido e, no envio, marca a vez
     from fio.nucleo import Nucleo as _N
     n = _N.__new__(_N)
+    n._envios_rotina = set()
     n.store, n.bridge, saidas = store, b, []
     n._push, n._resultado, n._na_ui = (lambda *a: None), saidas.append, (lambda fn, *a: fn(*a))
     hoje, antes, mandadas = dt.date.today().isoformat(), len(chamadas()), len(enviadas())
@@ -647,13 +648,15 @@ def rodar() -> int:
     rid = saidas[-1].get("id")
     ok("relatório: antes de alguém abrir, não há thread", b.rotina_conferir(rid).get("thread") is None and len(enviadas()) == mandadas + 1)
     for i in (1, 2):
+        if i == 2:  # a pessoa desfez a marca da primeira parte e conferiu de novo antes da segunda
+            n._mensagem(json.dumps({"action": "rotina_vez", "id": rid, "data": hoje, "como": None}))
+        thread = (b.rotina_conferir(rid).get("thread") or {}).get("ts")
         n._mensagem(json.dumps({"action": "enviar_chat", "confirmado": True, "pedido": f"t{i}", "channel": "C0GERAL", "texto": f"parte {i}", "exibicao": f"parte {i}",
-                                "arquivos": [], "revisao": "", "rotina": rid, "data": hoje,
+                                "arquivos": [], "revisao": "", "rotina": rid, "data": hoje, "thread_revisada": thread,
                                 "titulo_hoje": store.snapshot()["rotinas"][rid]["titulo_hoje"]}))
         fim = time.time() + 20
         while time.time() < fim and not any(x.get("pedido") == f"t{i}" for x in saidas):
             time.sleep(0.2)
-        b._threads_rotina = {}      # a segunda acha a thread lendo o canal, como depois de reabrir o Fio
     novas = enviadas()[mandadas + 1:]
     ok("relatório: o título abre a thread uma vez e os textos entram nela", len(novas) == 3 and novas[0]["text"] == f"[Relatório - {hoje}] <@U0ANA01>"
        and not novas[0]["thread_ts"] and novas[1]["thread_ts"] and novas[1]["thread_ts"] == novas[2]["thread_ts"]

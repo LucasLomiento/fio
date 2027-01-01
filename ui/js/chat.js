@@ -782,7 +782,7 @@ function lerArquivo(a){
   return new Promise((ok, erro)=>{ const fr=new FileReader(); fr.onload=()=>ok({nome:a.nome, mime:a.mime, b64:String(fr.result).split(',')[1]||''}); fr.onerror=erro; fr.readAsDataURL(a.file); });
 }
 function revisaoEnvio(c,ta){
-  return JSON.stringify([c.ch,c.th,c.data,c.tituloHoje,ta.value,rascunhoDe(c)?.revisao,c.mencoes,c.arquivos.map(a=>a.id)]);
+  return JSON.stringify([c.ch,c.th,c.data,c.tituloHoje,threadRevisada(c),ta.value,rascunhoDe(c)?.revisao,c.mencoes,c.arquivos.map(a=>a.id)]);
 }
 async function enviar(onde,evento){
   const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta||c.enviando||c.agendando) return;
@@ -798,19 +798,19 @@ async function enviar(onde,evento){
   }
   salvarRascunho(c);
   const revisao=rascunhoDe(c)?.revisao||'', texto=paraSlack(txt,c.mencoes);
-  const anexos=c.arquivos.slice(), {ch,th,data,tituloHoje}=c;
+  const anexos=c.arquivos.slice(), {ch,th,data,tituloHoje}=c, thread_revisada=threadRevisada(c);
   c.armado=false; c.enviando=true; pintarComposer(onde);
   let arquivos=[];
   try{ arquivos=await Promise.all(anexos.map(lerArquivo)); }
   catch(e){ c.enviando=false; pintarComposer(onde); toast(T`Não consegui ler um dos arquivos`); return; }
-  if(ch!==c.ch||th!==c.th||data!==c.data||tituloHoje!==c.tituloHoje){
+  if(ch!==c.ch||th!==c.th||data!==c.data||tituloHoje!==c.tituloHoje||thread_revisada!==threadRevisada(c)){
     c.enviando=false; pintarComposer(onde); toast(T`O destino mudou. Revise a mensagem antes de enviar.`); return;
   }
   const pedido='p'+Date.now()+'-'+(++seqRascunho), k=chaveCH(c.ch,c.th);
   // depois: a última mensagem antes do envio (para reconhecer a enviada sem o ts do Slack)
   ENVIOS[pedido]={c,revisao,anexos,k, texto:txt, arquivos:anexos.map(a=>a.nome), onde, depois:CH[k]?.mensagens.at(-1)?.ts||0};
   if(caixaDe(c)) pintarMensagens(onde, true);
-  confirmar({pedido,channel:ch,thread_ts:th,texto,arquivos,revisao,...(c.rotina?{rotina:c.rotina,data,titulo_hoje:tituloHoje,exibicao:txt}:{})});
+  confirmar({pedido,channel:ch,thread_ts:th,texto,arquivos,revisao,...(c.rotina?{rotina:c.rotina,data,titulo_hoje:tituloHoje,thread_revisada,exibicao:txt}:{})});
 }
 // A mensagem enviada chegou na releitura: pelo ts que o Slack devolveu ou, com arquivos
 // (sem ts), por uma mensagem sua mais nova que a última de antes do envio.
@@ -844,6 +844,7 @@ function enviou(r){
     else if(c.rotina) toast(T`Mensagem enviada para ${nomeConversa(c.ch)}`,[{t:T`Ver conversa`,fn:()=>abrirChat(c.ch)}]);
   } else{
     delete ENVIOS[r.pedido];
+    if(c.tituloHoje) reverThreadRotina(c);
     const mesmo=(rascunhoDe(c)?.revisao||'')===e.revisao;
     // incerto: o tempo acabou, mas a mensagem pode ter ido (dizer "não foi" levaria a mandar duas vezes)
     toast((r.incerto?'':T`Não foi enviada. `)+erroSlack(r.error),[{t:mesmo&&!r.incerto?T`Revisar rascunho`:T`Ver conversa`,

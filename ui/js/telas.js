@@ -275,7 +275,7 @@ function renderDia(M,selecao=selecaoDoDia()){
     ...resol.map(r=>({t:r.t,txt:r.titulo,tipo:T`Resolvida`,key:r.key})),
     ...entregues.map(h=>({t:h.feito_em,txt:curto(textoPlano(h.texto),120),tipo:T`Tarefa concluída`,key:h.key})),
     ...tarFeitas.map(t=>({t:D.feitos[t.key],txt:t.texto,tipo:T`Tarefa concluída`,key:t.key}))].sort((a,b)=>b.t-a.t);
-  const n=abertas.length, ras=listaRascunhos().length;
+  const n=abertas.length, ras=listaRascunhos().length, rotinasPendentes=rotinasDoDia(), adiados=avisoAdiados(adiadosTodos());
   const quantidade=(v,s,p)=>v+' '+(v===1?s:p);
   const balanco=[];
   if(resp.length) balanco.push(quantidade(resp.length,T`resposta`,T`respostas`));
@@ -294,7 +294,7 @@ function renderDia(M,selecao=selecaoDoDia()){
   const html=`<div class="head cab-preferencias"><div class="tx"><h1>${T`Fechar o dia`}</h1><div class="sub">${dataLonga()}</div></div>
       <button class="btn ghost sm" data-sel="">${ICON.home} ${T`Meu dia`}</button></div>
       <div class="home"><div class="fechamento" id="fechamento">
-        <section><div class="row titulo-lote"><h2>${titulo}</h2>${comandos}</div>
+        ${n || !rotinasPendentes || ras || adiados?`<section><div class="row titulo-lote"><h2>${titulo}</h2>${comandos}</div>
           ${n?`${abertas.map(i=>linhaDoFechamento(i,selecao)).join('')}
             <div class="revisar-lote">
               <div id="resumo-lote" aria-live="polite">
@@ -305,10 +305,11 @@ function renderDia(M,selecao=selecaoDoDia()){
                 <button class="btn primary adiar-lote" aria-describedby="resumo-lote" data-act="adiar-tudo" ${itens.length?'':'disabled'} ${confirmar?'data-confirmar':''}>${ICON.clock} ${acao}</button>
                 ${confirmar?`<button class="btn ghost" data-act="adiar-tudo" data-cancelar>${T`Cancelar`}</button>`:''}
               </div>
-            </div>`:`<p class="muted">${T`Nenhuma pendência para hoje.`}</p>`}
-          ${avisoAdiados(adiadosTodos())}
+            </div>`:rotinasPendentes?'':`<p class="muted">${T`Nenhuma pendência para hoje.`}</p>`}
+          ${adiados}
           ${ras?`<button class="aviso-adiados btn sm ghost" data-sel="lista:rascunhos">${ICON.pen} ${ras===1?T`1 rascunho para revisar`:T`${ras} rascunhos para revisar`} ${ICON.chev}</button>`:''}
-        </section>
+        </section>`:''}
+        ${rotinasPendentes}
         ${outros.length?`<section><h2>${T`Aguardando retorno`} <span>${outros.length}</span></h2>${outros.map(i=>linhaDoFechamento(i)).join('')}</section>`:''}
         <section><h2>${T`O que você fechou`} <span>${fechados.length}</span></h2>
           <p class="muted">${balanco.join(' · ')||T`Suas respostas e tarefas concluídas hoje aparecem aqui.`}</p>
