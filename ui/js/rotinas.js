@@ -74,13 +74,13 @@ function renderRotinas(M){
 function vezAberta(r){ return r.vez||(UI.rotAdiantar===r.id?r.proxima:null); }
 function composerRotina(r){
   const k='r:'+r.id, c=COMP[k]??={ch:null,th:null,rotina:r.id,arquivos:[],mencoes:{},armado:false,enviando:false};
-  c.ch=r.destino.channel; c.data=vezAberta(r);
+  c.ch=r.destino.channel; c.data=vezAberta(r); c.tituloHoje=r.titulo_hoje||r.titulo||'';
   return c;
 }
 function renderRotina(M,id){
   const r=D.rotinas?.[id];
   if(!r){ selecionar('lista:rotinas'); return; }
-  const data=vezAberta(r), marca=[id,data,r.tipo,r.destino.channel,r.titulo||'',r.fundo,...(r.projetos||[])].join('|');
+  const data=vezAberta(r), marca=[id,data,r.tipo,r.destino.channel,r.titulo_hoje||r.titulo||'',r.fundo,...(r.projetos||[])].join('|');
   // O que se digita fica montado: a sincronização só troca os pedaços em volta.
   if($('#tela-rotina')?.dataset.marca!==marca){
     const escreve=data && r.tipo!=='lembrete', claude=r.tipo==='claude', pedir='<div id="rot-feito"></div><div id="rot-pedir"></div>';
@@ -155,18 +155,18 @@ function baseRotina(r){
 // computador: nada vai para o Claude antes do botão.
 function verTrabalho(r,data,desde){
   if(!r.projetos?.length && !r.titulo) return;
-  const tudo=UI.rotFeito??={}, chave=JSON.stringify([data,r.titulo,r.fundo,r.projetos]), antes=tudo[r.id];
+  const tudo=UI.rotFeito??={}, chave=JSON.stringify([data,r.destino.channel,r.titulo_hoje||r.titulo,r.fundo,r.projetos]), antes=tudo[r.id];
   if(desde===undefined && antes?.chave===chave && (antes.lendo||agora()-antes.t<60)) return;
   const mesmo=antes?.chave===chave;
   desde=desde===undefined?(mesmo?antes.desde:null):desde;
-  tudo[r.id]={chave,desde,lendo:true,pedido:'f'+Date.now()+'-'+(++seqRascunho),fora:mesmo?antes.fora:new Set(),semProjeto:mesmo?antes.semProjeto:new Set(),todos:mesmo&&antes.todos,r:mesmo?antes.r:null,t:agora()};
+  tudo[r.id]={chave,desde,lendo:true,pedido:'f'+Date.now()+'-'+(++seqRascunho),fora:mesmo?antes.fora:new Set(),incluir:mesmo?antes.incluir:new Set(),semProjeto:mesmo?antes.semProjeto:new Set(),todos:mesmo&&antes.todos,r:mesmo?antes.r:null,t:agora()};
   send({action:'rotina_conferir',id:r.id,data,desde,pedido:tudo[r.id].pedido});
 }
 function trabalhoLido(res){
   const e=Object.values(UI.rotFeito||{}).find(x=>x.pedido===res.pedido); if(!e) return;
   Object.assign(e,{lendo:false,r:res,t:agora()});
   // o trabalho novo de um projeto desmarcado chega desmarcado
-  for(const i of res.itens||[]) if(e.semProjeto.has(i.projeto)) e.fora.add(i.id);
+  for(const i of res.itens||[]) if(e.semProjeto.has(i.projeto) || (i.revisar && !e.incluir.has(i.id))) e.fora.add(i.id);
   const r=D.rotinas?.[res.id]; if(r && UI.sel==='rotina:'+r.id && $('#rot-feito')) pintarTrabalho(r);
 }
 // Os projetos encontrados desta vez: um clique tira ou devolve um inteiro. O que só teve arquivo mexido pede uma linha sua.
@@ -177,11 +177,11 @@ function projetosDaVez(x,e){
     const nome=`<b>${esc(p.nome)}</b>${p.novo?` <i title="${T`Sem trabalho seu ali antes do último envio`}">${T`novo`}</i>`:''}`;
     if(p.arquivos){
       const n=p.arquivos>1000?T`mais de 1.000 arquivos mexidos`:p.arquivos===1?T`1 arquivo mexido`:T`${p.arquivos} arquivos mexidos`;
-      return `<div class="projeto-vez so-arquivos">${ICON.pasta}<span>${nome}<small title="${esc(p.ultimo||'')}">${esc(n)}${T`, sem conversa com o Claude Code nem commit`} · ${esc(quandoCurto(p.t))}</small></span>
+      return `<div class="projeto-vez so-arquivos">${ICON.pasta}<span>${nome}<small title="${esc(p.ultimo||'')}">${esc(n)}${T`, sem pedido nem commit`} · ${esc(quandoCurto(p.t))}</small></span>
         <button class="btn sm ghost" data-x="rotina-contar" data-nome="${esc(p.nome)}">${T`Contar o que foi feito`}</button></div>`;
     }
     const dele=(x.itens||[]).filter(i=>i.projeto===p.nome), dentro=dele.filter(i=>!e.fora.has(i.id)).length;
-    const conta=[p.pedidos?p.pedidos===1?T`1 pedido ao Claude Code`:T`${p.pedidos} pedidos ao Claude Code`:'',p.commits?p.commits===1?T`1 commit`:T`${p.commits} commits`:'',quandoCurto(p.t)];
+    const conta=[p.pedidos?p.pedidos===1?T`1 pedido`:T`${p.pedidos} pedidos`:'',p.commits?p.commits===1?T`1 commit`:T`${p.commits} commits`:'',quandoCurto(p.t)];
     return `<label class="projeto-vez"><input type="checkbox" data-feito-projeto="${esc(p.nome)}" ${dentro?'checked':''} ${dentro&&dentro<dele.length?'data-parte':''}>
       <span>${nome}<small>${p.solto?T`sem projeto certo`+' · ':''}${esc(conta.filter(Boolean).join(' · '))}</small></span></label>`;
   };
@@ -198,12 +198,13 @@ function pintarTrabalho(r){
     atualizarTrecho(el,`<div class="cab-feito"><span class="rotulo-fio">${T`Feito nos projetos`}${itens.length?` <span>${dentro===itens.length?itens.length:T`${dentro} de ${itens.length}`}</span>`:''}</span>
         ${campoDesde(x.desde||agora())}${e.lendo?'<span class="spin"></span>':''}</div>
       ${(x.faltam||[]).map(p=>`<p class="warn">${T`Não achei a pasta ${esc(caminhoCurto(p))}.`}</p>`).join('')}
+      ${x.fontes?.length?`<p class="muted">${T`Fontes locais`} · ${esc(x.fontes.join(' · '))}</p>`:''}
       ${projetosDaVez(x,e)}
-      ${itens.length?`<p class="muted">${T`Desmarque o que não deve entrar.`}${x.cortados?' '+T`Mostro os ${itens.length} mais novos; ${x.cortados} ficaram de fora.`:''}</p>
-        <div class="itens-feito">${mostra.map(i=>`<label class="item-feito"><input type="checkbox" data-feito="${esc(i.id)}" ${e.fora.has(i.id)?'':'checked'}>
-          <span><span class="tx">${esc(i.titulo)}</span><small>${esc([quandoCurto(i.t),i.onde,i.tipo==='commit'?T`commit`:'',i.autor].filter(Boolean).join(' · '))}</small></span></label>`).join('')}</div>
+      ${itens.length?`<p class="muted">${itens.some(i=>i.revisar)?T`Marque as menções de outras pastas que você quer incluir.`:T`Desmarque o que não deve entrar.`}${x.cortados?' '+T`Mostro os ${itens.length} mais novos; ${x.cortados} ficaram de fora.`:''}</p>
+        <div class="itens-feito">${mostra.map(i=>`<label class="item-feito${i.revisar?' sugerido':''}"><input type="checkbox" data-feito="${esc(i.id)}" ${e.fora.has(i.id)?'':'checked'}>
+          <span><span class="tx">${esc(i.titulo)}</span><small>${esc([quandoCurto(i.t),i.onde,i.tipo==='commit'?T`commit`:i.agente,i.autor,i.revisar?T`Menção em outra pasta`:''].filter(Boolean).join(' · '))}</small></span></label>`).join('')}</div>
         ${itens.length>5?`<button class="btn sm ghost" data-x="rotina-feitos">${e.todos?T`Mostrar menos`:T`Ver todos (${itens.length})`}</button>`:''}`
-      :`<p class="muted">${T`Nada com o Claude Code nem commits nestas pastas desde ${esc(quandoCurto(x.desde))}. Conte o que mudou em “O que entra desta vez”.`}</p>`}`);
+      :`<p class="muted">${T`Nenhum pedido ou commit do projeto encontrado neste computador desde ${esc(quandoCurto(x.desde))}.`}</p>`}`);
     $$('[data-parte]',el).forEach(c=>c.indeterminate=true);
   }
   const t=x?.thread;
@@ -224,13 +225,19 @@ function pedirNaRotina(r){
   atualizarTrecho($('#rot-arq'),!r.arquivos?'':c.arquivos.length?`<div class="arq-rotina ok">${ICON.check}<span>${c.arquivos.length===1?T`1 arquivo anexado`:T`${c.arquivos.length} arquivos anexados`}</span></div>`
     :`<div class="arq-rotina">${ICON.clip}<span>${T`Esta mensagem leva arquivos${r.quais?': '+esc(r.quais):''}`}</span><button class="btn sm" data-fer="anexar" data-onde="rotina">${T`Anexar`}</button></div>`);
 }
+// Menções fora da pasta precisam de seleção positiva, inclusive se os arquivos mudarem antes do clique.
+function selecaoTrabalho(e){
+  const sugestoes=new Set((e?.r?.itens||[]).filter(i=>i.revisar).map(i=>i.id));
+  const fora=[...(e?.fora||[])].filter(id=>!sugestoes.has(id));
+  return {desde:e?.desde||null,fora:[...fora,...(e?.semProjeto||[])],incluir:[...(e?.incluir||[])].filter(id=>sugestoes.has(id))};
+}
 function escreverRotina(instrucao){
   const c=UI.comp.rotina, ta=$('#resp-rotina'), r=c&&D.rotinas?.[c.rotina]; if(!r||!ta) return;
   if(r.tipo==='texto' && !instrucao){ ta.value=r.texto; digitou('rotina'); ta.focus(); return; }
   salvarRascunho(c);
   send({action:'rotina_escrever',id:r.id,notas:$('#rot-notas')?.value||'',arquivos:c.arquivos.map(a=>a.nome),
     instrucao:instrucao||null,texto:ta.value,revisao:rascunhoDe(c)?.revisao||'',
-    desde:UI.rotFeito?.[r.id]?.desde||null,fora:[...(UI.rotFeito?.[r.id]?.fora||[]),...(UI.rotFeito?.[r.id]?.semProjeto||[])]});
+    ...selecaoTrabalho(UI.rotFeito?.[r.id])});
   (D.ocupado??={})['r:'+r.id]='escrevendo';
   pintarComposer('rotina'); pedirNaRotina(r);
 }
@@ -297,13 +304,18 @@ document.addEventListener('change',e=>{
   const t=e.target, r=D?.rotinas?.[UI.sel?.startsWith('rotina:')?UI.sel.slice(7):''], x=r&&UI.rotFeito?.[r.id];
   if(!x) return;
   const nome=t.dataset.feitoProjeto;
+  function marcar(i){
+    if(!i) return;
+    x.fora[t.checked?'delete':'add'](i.id);
+    if(i.revisar) x.incluir[t.checked?'add':'delete'](i.id);
+  }
   if(nome!==undefined){
     x.semProjeto[t.checked?'delete':'add'](nome);
-    for(const i of x.r?.itens||[]) if(i.projeto===nome) x.fora[t.checked?'delete':'add'](i.id);
+    for(const i of x.r?.itens||[]) if(i.projeto===nome && (!t.checked || !i.revisar)) marcar(i);
     pintarTrabalho(r); $$('[data-feito-projeto]').find(c=>c.dataset.feitoProjeto===nome)?.focus({preventScroll:true});
   }
   else if(t.dataset.feito){
-    t.checked?x.fora.delete(t.dataset.feito):x.fora.add(t.dataset.feito);
+    marcar(x.r?.itens?.find(i=>i.id===t.dataset.feito));
     if(t.checked) x.semProjeto.delete(x.r?.itens?.find(i=>i.id===t.dataset.feito)?.projeto);
     pintarTrabalho(r); $(`[data-feito="${t.dataset.feito}"]`)?.focus({preventScroll:true}); }
   else if(t.id==='rot-desde' && t.value){ verTrabalho(r,vezAberta(r),t.value); pintarTrabalho(r); }

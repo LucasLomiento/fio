@@ -327,6 +327,16 @@ valem só dentro de uma pergunta. Para recuperar uma sessão após queda do proc
 Fio guarda em memória até quatro pares recentes. Na API e no Gemini, ele reenvia os
 turnos em memória e descarta os pares mais antigos ao passar de 180 mil caracteres.
 
+O Fio faz as leituras permitidas e entrega texto aos modelos. O Codex precisa confirmar
+`isolatedDynamicTools` com a lista de ferramentas vazia antes de receber a pergunta.
+O Claude roda sem ferramentas ou servidores MCP. O Gemini recebe uma política que nega
+ferramentas. A API recebe `tool_choice` desativado e o Fio rejeita chamadas de ferramenta.
+As credenciais do Slack ficam fora do ambiente fornecido aos programas de IA.
+
+Em `ui/js/base.js`, `escritaSlack` libera uma operação por ativação nativa do botão.
+O núcleo exige `confirmado: true` nas ações de `ESCRITA_SLACK` antes de abrir uma thread,
+preparar anexos ou chamar a ponte. A resposta de uma IA nunca é uma mensagem desse protocolo.
+
 Cada tela controla a própria pergunta em andamento. Mudar o agente, o modelo efetivo de
 perguntas ou o endereço da API encerra as perguntas afetadas. O histórico continua na
 tela. O próximo pedido ao novo destino começa uma sessão independente.
@@ -456,26 +466,45 @@ Campos a mais na rotina: `projetos` (pastas), `fundo` (quanto ler), `titulo` (o 
 cada modelo, `th` (a thread em que foi escrito) e `mencoes` (`{nome: uid}`, para a mensagem nova marcar de verdade).
 `resumo()` acrescenta `desde_trabalho` e `titulo_hoje`.
 
-- `{action:'rotina_pastas'}` → `{pastas:[{pasta,t}]}`: onde o Claude Code já foi usado.
+- `{action:'rotina_pastas'}` → `{pastas:[{pasta,t}]}` lista as pastas conhecidas dos assistentes locais.
 - `{action:'rotina_procurar_pasta', pedido, inicial}` → `{pedido, pasta}`: a janela de pastas do sistema (GTK, Electron ou
   Windows). `pasta: null` = cancelou.
 - Numa pasta que junta vários projetos, cada pedido e commit leva o nome do projeto (`_Nomes`: o repositório ou, sem git, a
   pasta do projeto). Quando não cabe tudo, o corte tira os mais antigos em rodízio, para nenhum projeto sumir.
 - `{action:'rotina_modelo', destino, ts, th, pedido}` → `{texto, titulo}`: o modelo com o negrito (a busca do Slack perde) e a
   mensagem que abre a thread dele, se for uma linha com data.
-- `{action:'rotina_conferir', id, data, desde, pedido}` → `{thread:{ts,de,eu,t}|null, desde, itens:[{id,t,tipo,titulo,onde,projeto,autor}],
-  projetos:[{nome,raiz,solto,novo,pedidos,commits,t,arquivos?,ultimo?}], cortados, faltam}`. Só leitura, ao abrir a rotina e ao mudar a data; não chama o Claude.
+- `{action:'rotina_conferir', id, data, desde, pedido}` → `{thread:{ts,de,eu,t}|null, desde, itens:[{id,t,tipo,titulo,onde,projeto,autor,agente,revisar}],
+  projetos:[{nome,raiz,solto,novo,pedidos,commits,t,arquivos?,ultimo?}], cortados, faltam, fontes}`.
+  A conferência lê os históricos ao abrir a rotina e ao mudar a data, sem chamar uma IA.
 - `projetos`: os que têm trabalho no período e os que só tiveram arquivo mexido (`arquivos`, até "mais de 1000", e o `ultimo`).
   Uma pasta em que a maioria das filhas é ou tem um repositório só junta projetos; as outras são o projeto. `raiz` = a própria
   pasta escolhida; `solto` = ela só junta projetos e não deu para saber de qual é. `novo` = sem conversa (60 dias) nem commit da
   pessoa ali antes de `desde`; o histórico que vem com um clone não conta. O que só teve arquivo mexido não vai para o Claude.
-- `rotina_escrever` leva `desde` e `fora` (ids de itens ou nomes de projetos desmarcados).
+- `rotina_escrever` leva `desde`, `fora` (itens ou projetos desmarcados) e `incluir` (menções selecionadas).
 
-O que entra (`fio/projetos.py`): os arquivos `~/.claude/projects/*/*.jsonl` (ou `CLAUDE_CONFIG_DIR`) mexidos no período.
-Conversa aberta na pasta, ou abaixo dela, entra inteira; aberta numa pasta acima, só os pedidos que mexeram nesta. De cada
-pedido vão o texto e como terminou (o último texto antes do fim do turno), nunca o que as ferramentas devolveram. Resposta
-curta ("sim, pode") continua o pedido anterior. Os commits vêm de `git log` em todos os branches já baixados. `fundo` manda
-respostas maiores, o README, o CLAUDE.md e os dois últimos resumos de conversa. Senhas e chaves viram `[escondido]` (`fio/segredos.py`, seção 1).
+`fio/projetos.py` e `fio/historicos_ia.py` procuram os históricos locais em
+`~/.claude/projects`, `~/.codex/{sessions,archived_sessions}` e `~/.gemini/tmp/*/chats`.
+Na instalação nativa respeitam `CLAUDE_CONFIG_DIR`, `CODEX_HOME` e `GEMINI_CLI_HOME`. O Gemini precisa de um diretório
+identificável no arquivo ou no registro de projetos. Não há sincronização com outros computadores.
+
+No Windows, `fio/wsl.py` lista as distribuições locais e consulta o `HOME` da conta padrão de
+cada uma. A descoberta pode iniciar uma distribuição parada e fica em memória por até dois minutos.
+Para os históricos do WSL, o Fio busca as três pastas padrão dessa conta. Ele mantém a distribuição
+de origem durante a leitura, resolve os caminhos relativos no Linux e considera a montagem de
+unidades em `/etc/wsl.conf`. Os caminhos internos do Linux distinguem maiúsculas de minúsculas.
+Os dois nomes de rede `\\wsl$` e `\\wsl.localhost` são equivalentes. `FIO_SEM_WSL=1` desativa a descoberta.
+
+`fio/comandos_projeto.py` reconhece argumentos literais de comandos como `Set-Location`,
+`Push-Location`, `cd` e `git -C`. A leitura dos históricos não executa o texto desses comandos
+nem expande variáveis da sessão original.
+
+Um pedido pode começar em qualquer pasta. A associação usa o diretório da sessão e caminhos de
+ferramentas daquele turno. Uma menção no texto do usuário recebe `revisar` e só entra com seu ID em
+`incluir`. Se o texto do pedido ou da resposta mudar, essa seleção perde a validade.
+O material inclui pedidos e conclusões, sem resultados das ferramentas. Os commits vêm de
+`git log` nos branches já baixados. `fundo` inclui respostas maiores, README, CLAUDE.md e
+até dois resumos de conversas iniciadas na pasta. Senhas e chaves reconhecidas por
+`fio/segredos.py` viram `[escondido]`.
 
 O período começa no último envio (pela rotina, ou o modelo mais novo) ou, sem um dos últimos 31 dias, na vez anterior.
 

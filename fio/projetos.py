@@ -1,9 +1,7 @@
 """O que foi feito numa pasta de projeto, para a rotina que manda um relatório (fio/rotinas.py).
 
-O Claude Code guarda cada conversa num arquivo deste computador, com a pasta em que ela aconteceu. Daqui sai, só
-lendo e só quando a pessoa abre a rotina, o que ela pediu desde o último envio, como cada pedido terminou, os
-commits e quais projetos mudaram, com os que começaram agora. Nada é escrito nas pastas, e o conteúdo dos arquivos
-lidos ou mudados nas conversas não entra."""
+As conversas podem começar em outras pastas. Cada pedido é associado pelo diretório de trabalho, pelos
+caminhos usados ou, como sugestão para revisar, pelo nome do projeto. Resultados de ferramentas não entram."""
 from __future__ import annotations
 
 import datetime as dt
@@ -15,8 +13,10 @@ import re
 import subprocess
 import time
 from collections import Counter
+from functools import lru_cache
+from pathlib import Path
 
-from . import segredos, sistema
+from . import comandos_projeto, historicos_ia, segredos, sistema, wsl
 
 MAX_PASTAS = 10
 MAX_ITENS = 150        # os mais novos; a tela diz quando ficou algo de fora
@@ -37,53 +37,95 @@ def _historico() -> str:
 
 
 def normal(pasta: str) -> str:
-    return os.path.normpath(os.path.expanduser(pasta.strip()))
+    p = os.path.expanduser(pasta.strip())
+    if not sistema.WINDOWS:
+        return os.path.normpath(p)
+    if p.startswith("/") and not p.startswith("//"):
+        # Ao colar um caminho Linux, nunca escolha entre duas distros com a mesma pasta.
+        possiveis = {d.windows(p) for d in wsl.distribuicoes()}
+        existentes = [c for c in possiveis if c and os.path.isdir(c)]
+        return existentes[0] if len(existentes) == 1 else ""
+    return wsl.projeto(p)
+
+
+def _chave(caminho):
+    return wsl.chave(caminho) if sistema.WINDOWS else os.path.normpath(caminho)
 
 
 def dentro(caminho, pasta: str) -> bool:
-    if not isinstance(caminho, str) or not caminho:
+    if not isinstance(caminho, str) or not caminho or not pasta:
         return False
-    c, p = os.path.normcase(os.path.normpath(caminho)), os.path.normcase(pasta)
+    c, p = _chave(caminho), _chave(pasta)
     return c == p or c.startswith(p.rstrip(os.sep) + os.sep)
 
 
-def _comeco(arquivo: str) -> str | None:
-    """A pasta em que a conversa começou: está nas primeiras linhas."""
+def _comeco(arquivo: str, distro=None) -> str | None:
+    """A pasta em que a conversa começou, no formato do computador que roda o Fio."""
+    if historicos_ia.agente(arquivo):
+        return historicos_ia.local(historicos_ia.comeco(arquivo, distro), distro)
     try:
-        with open(arquivo, encoding="utf-8", errors="replace") as f:
-            for _, linha in zip(range(40), f):
-                if '"cwd"' in linha:
-                    try:
-                        cwd = json.loads(linha).get("cwd")
-                    except (ValueError, AttributeError):
-                        continue
-                    if isinstance(cwd, str) and cwd:
-                        return cwd
+        for _, linha in zip(range(40), _linhas_claude(arquivo)):
+            if b'"cwd"' in linha:
+                try:
+                    cwd = json.loads(linha).get("cwd")
+                except (ValueError, AttributeError, RecursionError):
+                    continue
+                if isinstance(cwd, str) and cwd:
+                    return historicos_ia.local(cwd, distro)
     except OSError:
         pass
     return None
 
 
-def _conversas(desde: float = 0) -> list[tuple[str, float]]:
-    out = []
-    for f in glob.glob(os.path.join(glob.escape(_historico()), "*", "*.jsonl")):
-        try:
-            t = os.path.getmtime(f)
-        except OSError:
-            continue
-        if t >= desde:
-            out.append((f, t))
-    return out
+def _fonte(arquivo, distro):
+    nome = historicos_ia.agente(arquivo) or "Claude Code"
+    return f"{nome} (WSL · {distro.nome})" if distro else nome
+
+
+def _conversas(desde: float = 0):
+    """Cada arquivo conserva a distribuição de origem, inclusive na chave do cache."""
+    vistos = set()
+    # Se o Windows está configurado para usar o mesmo arquivo por UNC, os caminhos
+    # registrados no WSL ainda precisam da distribuição para ser interpretados.
+    for distro in (*wsl.distribuicoes(), None):
+        if distro:
+            pasta = distro.windows(distro.home)
+            if not pasta:
+                continue
+            home = Path(pasta)
+            claude = str(home / ".claude" / "projects")
+        else:
+            home, claude = None, _historico()
+        for f, t in historicos_ia.conversas(desde, home):
+            if _chave(f) not in vistos and historicos_ia.comeco(f, distro):
+                vistos.add(_chave(f))
+                yield f, t, distro
+        for f in glob.iglob(os.path.join(glob.escape(claude), "*", "*.jsonl")):
+            try:
+                if _chave(f) in vistos or os.path.islink(f) or not os.path.isfile(f):
+                    continue
+                t = os.path.getmtime(f)
+            except OSError:
+                continue
+            if t >= desde:
+                vistos.add(_chave(f))
+                yield f, t, distro
 
 
 def conhecidas() -> list[dict]:
-    """As pastas onde a pessoa já usou o Claude Code, da mais recente para a mais antiga."""
-    pastas: dict[str, float] = {}
-    for f, t in _conversas():
-        p = _comeco(f)
-        if p and os.path.isdir(p):
-            pastas[p] = max(t, pastas.get(p, 0))
-    return [{"pasta": p, "t": t} for p, t in sorted(pastas.items(), key=lambda x: -x[1])][:60]
+    """Pastas dos assistentes locais, da mais recente para a mais antiga."""
+    pastas = {}
+    for f, t, distro in _conversas():
+        p = _comeco(f, distro)
+        if not p:
+            continue
+        # Um caminho de rede arbitrário num histórico não deve iniciar uma conexão.
+        if sistema.WINDOWS and p.startswith("\\\\") and not p.lower().startswith("\\\\wsl$\\"):
+            continue
+        chave = _chave(p)
+        if (chave not in pastas or t > pastas[chave]["t"]) and os.path.isdir(p):
+            pastas[chave] = {"pasta": p, "t": t}
+    return sorted(pastas.values(), key=lambda x: -x["t"])[:60]
 
 
 class _Nomes:
@@ -93,11 +135,10 @@ class _Nomes:
     def __init__(self, pasta: str, repos: list[str]):
         self.pasta, self.caminhos = pasta, repos
         # mais fundo, vai com a pasta de cima: "nimbus/docs" e "aurora/docs", porque "docs" sozinho não diz qual é
-        self.repos = {os.path.normcase(r): "/".join(os.path.relpath(r, pasta).split(os.sep)[-2:]) if r != pasta
+        self.repos = {_chave(r): "/".join(os.path.relpath(r, pasta).split(os.sep)[-2:]) if r != pasta
                       else os.path.basename(pasta) for r in repos}
         self._projeto: dict[str, str] = {}      # nome -> a pasta do projeto
         self._junta: dict[str, bool] = {}
-        self._no_comando = re.compile(re.escape(pasta) + r"[\\/][^\s'\"`;|&<>()]+")
 
     def _filhos(self, pasta: str) -> list[str]:
         try:
@@ -109,11 +150,11 @@ class _Nomes:
     def so_junta(self, pasta: str) -> bool:
         """Se é só um lugar de guardar projetos: a maioria das pastas dela é, ou tem dentro, um repositório. "nimbus" com
         docs (repositório), scripts e fontes é um projeto. Na escolhida, metade já basta."""
-        c = os.path.normcase(pasta)
+        c = _chave(pasta)
         if c not in self._junta:
             filhos = self._filhos(pasta)
             com = 2 * sum(any(dentro(r, f) for r in self.caminhos) for f in filhos)
-            self._junta[c] = c not in self.repos and (com > len(filhos) or com == len(filhos) > 0 and c == os.path.normcase(self.pasta))
+            self._junta[c] = c not in self.repos and (com > len(filhos) or com == len(filhos) > 0 and c == _chave(self.pasta))
         return self._junta[c]
 
     def pasta_do_projeto(self, caminho: str) -> str:
@@ -124,7 +165,7 @@ class _Nomes:
                 return aqui
             alvo = os.path.join(aqui, x)
             # no Windows o mesmo caminho chega com maiúsculas diferentes: vale o nome que está no disco
-            aqui = next((f for f in self._filhos(aqui) if os.path.normcase(f) == os.path.normcase(alvo)), alvo)
+            aqui = next((f for f in self._filhos(aqui) if _chave(f) == _chave(alvo)), alvo)
             if not os.path.isdir(aqui):
                 return self.pasta
         return self.pasta if self.so_junta(aqui) else aqui
@@ -161,7 +202,7 @@ class _Nomes:
     def _de(self, caminho) -> str | None:
         if not isinstance(caminho, str) or not dentro(caminho, self.pasta):
             return None
-        c, p = os.path.normcase(os.path.normpath(caminho)), os.path.normcase(self.pasta)
+        c, p = _chave(os.path.normpath(caminho)), _chave(self.pasta)
         achado = c
         while len(achado) >= len(p):
             if achado in self.repos:
@@ -177,17 +218,46 @@ class _Nomes:
             if not os.path.isdir(aqui):
                 break
             nome.append(x)
-            if not any(r.startswith(os.path.normcase(aqui) + os.sep) for r in self.repos):
+            if not any(r.startswith(_chave(aqui) + os.sep) for r in self.repos):
                 break
         return "/".join(nome[-2:]) or None
 
-    def da_ferramenta(self, cwd, e: dict) -> list[str]:
-        """Os projetos em que uma ferramenta mexeu: pelo arquivo, pelo comando ou pela pasta em que ela rodou."""
-        cwd, comando = cwd if isinstance(cwd, str) else "", str(e.get("command") or "")
-        nomes = {self.de(e.get("file_path") or e.get("notebook_path") or e.get("path"))}
-        nomes |= {self.de(c) for c in self._no_comando.findall(comando)}
-        nomes |= {self.de(os.path.join(cwd, c.strip("'\""))) for c in re.findall(r"(?:^|[;&|(]\s*)cd\s+([^\s;&|)]+)", comando)}
-        return [n for n in (nomes - {None}) or {self.de(cwd)} if n]
+    def da_ferramenta(self, cwd, e: dict, distro=None) -> list[str]:
+        caminhos = self.caminhos_da_ferramenta(cwd, e, distro)
+        nomes = {self.de(c) for c in caminhos}
+        return [n for n in (nomes - {None}) or {self.de(historicos_ia.local(cwd, distro))} if n]
+
+    @staticmethod
+    def caminhos_da_ferramenta(cwd, e: dict, distro=None):
+        """Resolva os caminhos na origem, antes de mapear /mnt/d ou uma pasta interna do WSL."""
+        cwd = cwd if isinstance(cwd, str) else ""
+        base = historicos_ia.absoluto(e.get("workdir") or e.get("cwd"), cwd, distro)
+        if base:
+            yield historicos_ia.local(base, distro)
+        for campo in ("file_path", "notebook_path", "path"):
+            if caminho := historicos_ia.absoluto(e.get(campo), base or cwd, distro):
+                yield historicos_ia.local(caminho, distro)
+        if e.get("command"):
+            for c in comandos_projeto.caminhos(e["command"], base or cwd, windows=sistema.WINDOWS and not distro,
+                                               home=distro.home if distro else os.path.expanduser("~")):
+                yield historicos_ia.local(c, distro)
+
+
+# Uma menção no pedido sugere a associação, sem usar a resposta do assistente como prova.
+_GENERICOS = {"work", "trabalho", "projects", "projetos", "source", "docs", "documentation", "github",
+              "scripts", "client", "clientes", "backend", "frontend", "website", "documentacao", "monorepo"}
+
+
+@lru_cache(maxsize=128)
+def _nomes_no_pedido(pasta: str, assunto: str):
+    opcoes = {os.path.basename(pasta), assunto}
+    palavras = assunto.split()
+    if len(palavras) >= 3 and len("".join(palavras[:-1])) >= 7:
+        opcoes.add(" ".join(palavras[:-1]))
+    chaves = {re.sub(r"[\W_]+", "", s.casefold()) for s in opcoes}
+    # As letras podem estar juntas, como no diretório e no domínio, ou separadas por espaços ou hífens.
+    formas = [r"[\s._-]*".join(c) for c in chaves - _GENERICOS if 5 <= len(c) <= 100 and not c.isdigit()]
+    return re.compile(r"(?<!\w)(?:" + "|".join(formas) + r")(?!\w)", re.I) if formas else None
 
 
 # ---- as conversas ---------------------------------------------------------------------------
@@ -223,23 +293,74 @@ def _pedido(o: dict) -> str:
     return re.sub(r"\[Image #\d+\]", "", re.sub(r"</?pasted_content[^>]*>", "", texto)).strip()
 
 
-def _onde_trabalhou(o: dict, nomes: _Nomes) -> set[str]:
+def _onde_trabalhou(o: dict, nomes: _Nomes, distro) -> set[str]:
     """Os projetos em que esta linha trabalhou: a pasta em que rodou ou o arquivo que mudou (olhar não conta)."""
-    achados = {nomes.de(o.get("cwd"))}
+    achados = {nomes.de(historicos_ia.local(o.get("cwd"), distro))}
     conteudo = (o.get("message") or {}).get("content") if o.get("type") == "assistant" else None
     for b in conteudo if isinstance(conteudo, list) else []:
         if isinstance(b, dict) and b.get("type") == "tool_use" and b.get("name") in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
             e = b.get("input") if isinstance(b.get("input"), dict) else {}
-            achados.add(nomes.de(e.get("file_path") or e.get("notebook_path")))
+            achados.update(nomes.da_ferramenta(o.get("cwd"), e, distro))
     return {nomes.projeto(n) for n in achados if n}
 
 
-def _ler(arquivo: str, pasta: str, desde: float, inteira: bool, nomes: _Nomes, antigos: set) -> tuple[list[dict], tuple[float, str] | None]:
-    """Os pedidos de uma conversa e como cada um terminou, e o último resumo que o Claude Code fez dela.
-    Conversa aberta numa pasta acima (inteira=False): só os pedidos que mexeram nesta.
-    antigos: ganha os projetos em que já se trabalhava antes de `desde`."""
-    pedidos: list[dict] = []
+def _linhas_claude(arquivo):
+    # Claude Code. Os resultados de ferramentas e imagens podem ocupar centenas de MB.
+    with open(arquivo, "rb") as f:
+        limite = 1 << 20
+        while linha := f.readline(limite):
+            if len(linha) == limite and not linha.endswith(b"\n"):
+                while linha and not linha.endswith(b"\n"):
+                    linha = f.readline(limite)
+                continue
+            yield linha
+
+
+def _eventos(arquivo: str, distro=None):
+    if historicos_ia.agente(arquivo):
+        yield from historicos_ia.eventos(arquivo, distro)
+        return
+    for linha in _linhas_claude(arquivo):
+        if b'"timestamp"' not in linha or b'"type":"tool_result"' in linha[:4000]:
+            continue
+        try:
+            o = json.loads(linha)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(o, dict) or not o.get("timestamp") or o.get("isSidechain"):
+            continue
+        if o.get("message") is not None and not isinstance(o["message"], dict):
+            continue
+        # Várias pastas podem compartilhar a leitura. Não retenha imagens, raciocínio nem diffs.
+        if o.get("type") == "assistant":
+            blocos = (o.get("message") or {}).get("content")
+            if not isinstance(blocos, list):
+                continue
+            manter = []
+            for b in blocos:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "text" and isinstance(b.get("text"), str):
+                    manter.append({"type": "text", "text": b["text"]})
+                elif b.get("type") == "tool_use" and isinstance(b.get("input"), dict):
+                    campos = ("file_path", "notebook_path", "path", "workdir", "cwd", "command")
+                    manter.append({"type": "tool_use", "name": b.get("name"),
+                                   "input": {k: v for k, v in b["input"].items() if k in campos and isinstance(v, str)}})
+            if manter:
+                yield {"type": "assistant", "timestamp": o["timestamp"], "cwd": o.get("cwd"), "message": {"content": manter}}
+        elif o.get("isCompactSummary") or o.get("subtype") == "turn_duration":
+            yield o
+        elif pedido := _pedido(o):
+            yield {"type": "user", "timestamp": o["timestamp"], "cwd": o.get("cwd"), "message": {"content": pedido}}
+
+
+def _ler(arquivo: str, pasta: str, desde: float, inteira: bool, nomes: _Nomes, antigos: set,
+         assunto="", eventos=None, distro=None) -> tuple[list[dict], tuple[float, str] | None]:
+    """O vínculo de um turno nunca autoriza a conversa inteira iniciada fora da pasta."""
+    pedidos = []
     atual, ultima, resumo = None, "", None
+    mencao = _nomes_no_pedido(pasta, assunto)
+    caminho = re.compile(re.escape(pasta) + r"(?![\w.-])")
 
     def fechar():
         nonlocal ultima
@@ -248,35 +369,26 @@ def _ler(arquivo: str, pasta: str, desde: float, inteira: bool, nomes: _Nomes, a
         ultima = ""
 
     try:
-        f = open(arquivo, encoding="utf-8", errors="replace")
-    except OSError:
-        return [], None
-    with f:
-        for linha in f:
-            # o grosso do arquivo é o conteúdo que as ferramentas devolveram: nem precisa ser interpretado
-            if '"timestamp"' not in linha or '"type":"tool_result"' in linha[:4000]:
-                continue
-            try:
-                o = json.loads(linha)
-            except ValueError:
-                continue
-            if not isinstance(o, dict) or o.get("isSidechain"):
-                continue
+        for o in eventos if eventos is not None else _eventos(arquivo, distro):
             t = _hora(o.get("timestamp"))
             if o.get("isCompactSummary"):
-                resumo = (t, _texto_de((o.get("message") or {}).get("content")))
+                if inteira:
+                    resumo = (t, _texto_de((o.get("message") or {}).get("content")))
                 continue
             if t < desde:
-                antigos |= _onde_trabalhou(o, nomes)
+                antigos |= _onde_trabalhou(o, nomes, distro)
                 continue
             texto = _pedido(o)
+            cwd = historicos_ia.local(o.get("cwd"), distro)
             if texto:
                 fechar()
-                if atual is not None and len(texto) <= CURTO:
+                meu = dentro(cwd, pasta) if cwd else inteira
+                if atual is not None and meu and atual["interno"] and len(texto) <= CURTO:
                     atual["pedidos"].append(texto)
                 else:
-                    atual = {"t": t, "pedidos": [texto], "respostas": [], "onde": nomes.de(o.get("cwd")), "mexeu": Counter(),
-                             "meu": inteira or dentro(o.get("cwd"), pasta)}
+                    atual = {"t": t, "pedidos": [texto], "respostas": [], "onde": nomes.de(cwd), "mexeu": Counter(),
+                             "origem": os.path.basename(os.path.normpath(cwd)) if isinstance(cwd, str) and cwd else None,
+                             "meu": meu, "interno": meu, "mencao": bool(mencao and mencao.search(texto) or caminho.search(texto))}
                     pedidos.append(atual)
                 continue
             if atual is None:
@@ -292,15 +404,48 @@ def _ler(arquivo: str, pasta: str, desde: float, inteira: bool, nomes: _Nomes, a
                         ultima = b["text"].strip()
                     elif b.get("type") == "tool_use":
                         e = b.get("input") if isinstance(b.get("input"), dict) else {}
-                        atual["mexeu"].update(nomes.da_ferramenta(o.get("cwd"), e))
-                        atual["meu"] = (atual["meu"] or dentro(e.get("file_path"), pasta) or dentro(o.get("cwd"), pasta)
-                                        or bool(re.search(re.escape(pasta) + r"(?![\w.-])", str(e.get("command") or ""))))
+                        caminhos = list(nomes.caminhos_da_ferramenta(o.get("cwd"), e, distro))
+                        locais = {nomes.de(c) for c in caminhos} - {None}
+                        if not locais and (aqui := nomes.de(cwd)):
+                            locais.add(aqui)
+                        atual["mexeu"].update(locais)
+                        if dentro(cwd, pasta) or any(dentro(c, pasta) for c in caminhos):
+                            atual["meu"] = True
+    except OSError:
+        return [], None
     fechar()
-    # pedido feito da pasta de cima: vale o projeto em que o Claude mais mexeu; sem nenhum, o do pedido anterior
     antes = None
     for p in pedidos:
-        p["onde"] = antes = p["onde"] or (p["mexeu"].most_common(1)[0][0] if p["mexeu"] else antes)
-    return [p for p in pedidos if p["meu"]], resumo
+        p["onde"] = p["onde"] or (p["mexeu"].most_common(1)[0][0] if p["mexeu"] else antes if p["interno"] else None)
+        antes = p["onde"]
+    return [p for p in pedidos if p["meu"] or p["mencao"]], resumo
+
+
+@lru_cache(maxsize=384)
+def _da_sessao(arquivo, versao, desde, pastas, assunto, distro=None):
+    """Cache em memória por tamanho e data do arquivo. Guarde só turnos ligados às pastas da rotina."""
+    comeco = _comeco(arquivo, distro)
+    saida = {}
+    # Várias pastas na mesma rotina compartilham a leitura do arquivo.
+    eventos = _eventos(arquivo, distro)
+    if len(pastas) > 1:
+        eventos = list(eventos)
+    for pasta, repos in pastas:
+        nomes, antigos = _Nomes(pasta, list(repos)), set()
+        inteira = dentro(comeco, pasta)
+        pedidos, resumo = _ler(arquivo, pasta, desde, inteira, nomes, antigos, assunto, eventos, distro)
+        itens = []
+        for p in pedidos:
+            # A confirmação por nome vale só para este par pedido/resposta.
+            chave = (arquivo, p["t"], p["pedidos"], p["respostas"])
+            iid = hashlib.sha1(repr(chave).encode()).hexdigest()[:16]
+            itens.append({"id": iid, "t": p["t"], "tipo": "pedido", "titulo": p["pedidos"][0],
+                          "pedidos": p["pedidos"], "respostas": p["respostas"], "autor": None,
+                          "onde": p["onde"] or os.path.basename(pasta), "projeto": nomes.projeto(p["onde"]),
+                          "agente": _fonte(arquivo, distro), "revisar": not p["meu"],
+                          "origem": p["origem"] if not p["meu"] else None})
+        saida[pasta] = (itens, antigos, resumo)
+    return saida
 
 
 # ---- os commits -----------------------------------------------------------------------------
@@ -367,15 +512,15 @@ def _ja_vinham(candidatos: set[str], antigos: set[str], nomes: _Nomes, desde: fl
         if eu and _git(repo, "log", "--branches", "--remotes", "-F", "-i", f"--author=<{eu}>", "-n", "1", f"--until={int(desde) - 1}", "--format=%H").strip():
             achados.add(nomes.pasta_do_projeto(repo))
     # as conversas mexidas depois de `desde` já foram lidas: o que tinham de antes está em `antigos`
-    for arquivo, _ in sorted((x for x in _conversas(desde - ANTES) if x[1] < desde), key=lambda x: -x[1]):
+    for arquivo, _, distro in sorted((x for x in _conversas(desde - ANTES) if x[1] < desde), key=lambda x: -x[1]):
         if candidatos <= achados:
             break
         if time.monotonic() > fim:
             return candidatos
-        comeco = _comeco(arquivo)
+        comeco = _comeco(arquivo, distro)
         if dentro(comeco, nomes.pasta) or dentro(nomes.pasta, os.path.normpath(comeco or os.sep + "?")):
             aqui: set[str] = set()
-            _ler(arquivo, nomes.pasta, float("inf"), False, nomes, aqui)
+            _ler(arquivo, nomes.pasta, float("inf"), False, nomes, aqui, distro=distro)
             achados |= candidatos & aqui
     return achados
 
@@ -452,33 +597,39 @@ def _repartir(itens: list[dict], cabe) -> list[dict]:
     return sorted(ficam, key=lambda x: -x["t"])
 
 
-def feito(pastas: list[str], desde: float, fundo: bool = False) -> dict:
+def feito(pastas: list[str], desde: float, fundo: bool = False, *, assunto: str = "") -> dict:
     """{itens, projetos, sobre, cortados, faltam}: os pedidos e commits desde então, do mais novo para o mais velho.
     fundo: também o que apresenta o projeto (o LEIAME, as instruções e o último resumo de cada conversa)."""
-    itens, sobre, faltam, vistos, projs = [], [], [], set(), []
-    for pasta in pastas[:MAX_PASTAS]:
-        pasta = normal(pasta)
-        if not os.path.isdir(pasta):
-            faltam.append(pasta)
+    itens, sobre, vistos, projs = [], [], set(), []
+    pastas = list(dict.fromkeys(normal(p) for p in pastas[:MAX_PASTAS]))
+    faltam = [p for p in pastas if not os.path.isdir(p)]
+    fontes = tuple((p, tuple(_repos(p))) for p in pastas if p not in faltam)
+    origens = {"Git"} if any(repos for _, repos in fontes) else set()
+    atividade = {p: ([], [], set()) for p, _ in fontes}
+    if not fontes:
+        return {"itens": [], "projetos": [], "cortados": 0, "sobre": [], "faltam": faltam, "fontes": []}
+    # Cada sessão é lida uma vez, inclusive as que começaram em outro repositório.
+    for arquivo, _, distro in _conversas(desde - 30 * 86400 if fundo else desde):
+        try:
+            stat = os.stat(arquivo)
+            sessao = _da_sessao(arquivo, (stat.st_mtime_ns, stat.st_size), desde, fontes,
+                                assunto if len(pastas) == 1 else "", distro)
+            origens.add(_fonte(arquivo, distro))
+        except (OSError, ValueError, RecursionError):
             continue
-        repos, resumos, daqui, antigos = _repos(pasta), [], [], set()
-        nomes = _Nomes(pasta, repos)
-        # a fundo: o último resumo de uma conversa do mês apresenta o projeto mesmo sem trabalho novo
-        for arquivo, _ in _conversas(desde - 30 * 86400 if fundo else desde):
-            comeco = _comeco(arquivo)
-            inteira = dentro(comeco, pasta)
-            if not inteira and not dentro(pasta, os.path.normpath(comeco or os.sep + "?")):
-                continue
-            pedidos, resumo = _ler(arquivo, pasta, desde, inteira, nomes, antigos)
-            for p in pedidos:
-                iid = hashlib.sha1(f"{os.path.basename(arquivo)}:{p['t']}".encode()).hexdigest()[:12]
-                if iid not in vistos:
-                    vistos.add(iid)
-                    daqui.append({"id": iid, "t": p["t"], "tipo": "pedido", "titulo": p["pedidos"][0], "pedidos": p["pedidos"],
-                                  "respostas": p["respostas"], "autor": None, "onde": p["onde"] or os.path.basename(pasta),
-                                  "projeto": nomes.projeto(p["onde"])})
-            if fundo and resumo and (inteira or pasta in resumo[1]):
+        diretos = {i["id"] for pedidos, _, _ in sessao.values() for i in pedidos if not i["revisar"]}
+        for pasta, (pedidos, antes, resumo) in sessao.items():
+            daqui, resumos, antigos = atividade[pasta]
+            antigos.update(antes)
+            for i in pedidos:
+                if i["id"] not in vistos and not (i["revisar"] and i["id"] in diretos):
+                    vistos.add(i["id"])
+                    daqui.append(i)
+            if fundo and resumo:
                 resumos.append(resumo)
+    for pasta, repos in fontes:
+        nomes = _Nomes(pasta, list(repos))
+        daqui, resumos, antigos = atividade[pasta]
         for c in _commits(repos, nomes, desde):
             if c["id"] not in vistos:
                 vistos.add(c["id"])
@@ -504,12 +655,13 @@ def feito(pastas: list[str], desde: float, fundo: bool = False) -> dict:
         i["projeto"] = chamado[i["projeto"]]
     vagas = iter(range(MAX_ITENS))
     return {"itens": _repartir(itens, lambda _: next(vagas, None) is not None), "cortados": max(0, len(itens) - MAX_ITENS), "sobre": sobre, "faltam": faltam,
-            "projetos": sorted(projs, key=lambda x: -x["t"])}
+            "projetos": sorted(projs, key=lambda x: -x["t"]), "fontes": sorted(origens)}
 
 
 def para_tela(r: dict) -> list[dict]:
-    return [{"id": i["id"], "t": i["t"], "tipo": i["tipo"], "titulo": _corta(" ".join(i["titulo"].split()), 220),
-             "onde": i["onde"], "projeto": i["projeto"], "autor": i["autor"]} for i in r["itens"]]
+    return [{"id": i["id"], "t": i["t"], "tipo": i["tipo"], "titulo": _sem_segredo(" ".join(i["titulo"].split()), 220),
+             "agente": i.get("agente"), "revisar": bool(i.get("revisar")),
+             "onde": i.get("origem") or i["onde"], "projeto": i["projeto"], "autor": i["autor"]} for i in r["itens"]]
 
 
 def sobre(r: dict, fora=()) -> list[str]:
@@ -523,11 +675,13 @@ def sobre(r: dict, fora=()) -> list[str]:
             if pasta not in marcados or (all if mistura else any)(marcados[pasta].values())]
 
 
-def para_claude(r: dict, fora=(), fundo: bool = False) -> str:
+def para_claude(r: dict, fora=(), fundo: bool = False, *, incluir=()) -> str:
     """O material do relatório, do mais velho para o mais novo, no tamanho que a rotina pede.
     fora: ids de itens ou nomes de projetos desmarcados."""
     total, cada = FUNDO if fundo else ESSENCIAL
-    itens = [i for i in reversed(r["itens"]) if not {i["id"], i.get("projeto")} & set(fora)]
+    excluidos, permitidos = set(fora), set(incluir)
+    itens = [i for i in reversed(r["itens"]) if not {i["id"], i.get("projeto")} & excluidos
+             and (not i.get("revisar") or i["id"] in permitidos)]
     pedidos = [i for i in itens if i["tipo"] == "pedido"]
     # com muitos pedidos, cada resposta encolhe: melhor um pouco de tudo do que metade de fora
     limite = max(250, min(cada, total // max(1, len(pedidos))))

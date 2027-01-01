@@ -199,17 +199,26 @@ aviso da reunião. *Usar* abre o exemplo no editor; troque o que está entre `[`
 
 Para criar a partir de uma mensagem que você já mandou, use **Criar rotina com esta mensagem** no menu dela.
 
-**Relatório de um projeto.** Em *Projetos neste computador*, escolha as pastas em que você trabalha com o Claude Code: pelo
-nome, colando o caminho ou em *Procurar no computador*, que abre a janela de pastas do sistema. Pode ser uma pasta que junta
-vários projetos (a de todas as migrações, por exemplo): o Fio separa o que foi feito em cada um e diz de qual é.
-Projeto novo dentro da pasta aparece sozinho.
-No dia, a rotina mostra os projetos com trabalho desde o último envio, com *novo* nos que começaram depois dele, e embaixo
-o que você pediu e os commits. Desmarque um item ou um projeto inteiro, mude a data se quiser e clique em *Escrever com o
-Claude*. Quando uma pasta só teve arquivos mexidos, sem conversa com o Claude Code nem commit, o Fio avisa: clique em
-*Contar o que foi feito* e escreva uma linha. As mensagens antigas valem só para o formato. *Só o principal*
-serve para relatórios de uma ou duas linhas; *A fundo* lê também o que apresenta o projeto, menos o dos que
-você desmarcou. O Fio lê esses arquivos no seu computador e só quando você abre a rotina; o que ficou marcado vai para o
-Claude no clique. Só entra o que foi feito neste computador, e o Claude Code usado dentro do WSL ainda não é lido.
+**Relatório de um projeto.** Em *Projetos neste computador*, escolha as pastas pelo nome, cole o caminho ou
+use *Procurar no computador*. Se uma pasta reúne vários projetos, o Fio separa o trabalho de cada um.
+Ao abrir a rotina, *Fontes locais* mostra quais históricos o Fio encontrou neste computador.
+Ele consulta os commits do Git e as conversas locais do Claude Code, Codex CLI e Gemini CLI,
+independentemente da IA escolhida para escrever. O Fio não sincroniza conversas entre computadores.
+
+**Windows e WSL.** O Fio procura os históricos na pasta pessoal do usuário padrão
+de cada distribuição e identifica a origem em *Fontes locais*. A consulta pode iniciar
+uma distribuição que estava parada. Para desativar a consulta, inicie o Fio com `FIO_SEM_WSL=1`.
+O Fio reconhece `/mnt/d/Work` e `D:\Work` como a mesma pasta na montagem padrão.
+Se o projeto fica no Linux, você pode colar `/home/ana/Work/site`. Se a pasta existir em
+mais de uma distribuição, escolha a entrada correta na lista ou cole o caminho completo
+do Explorador, como `\\wsl.localhost\Ubuntu\home\ana\Work\site`.
+
+A rotina procura os pedidos desde o último envio. Uma conversa pode começar em outra pasta.
+Se uma ferramenta usou um caminho do projeto, o pedido correspondente aparece marcado.
+Se o pedido só menciona o projeto pelo nome, ele aparece desmarcado com o aviso *Menção em outra pasta*.
+Confira a origem e marque as menções que quiser aproveitar. Você pode mudar a data, desmarcar
+um item ou um projeto inteiro e pedir o rascunho. Se só houver arquivos modificados, use
+*Contar o que foi feito* para acrescentar uma linha. *A fundo* inclui contexto adicional do projeto.
 
 O modelo escolhido mais recente orienta a forma do relatório. Se ele tem um
 título em negrito, um link fixo e listas separadas por rótulos, o Fio monta essas
@@ -223,8 +232,6 @@ Ao pedir o texto inicial desses relatórios sem desmarcar itens, o Fio procura
 o projeto no canal de destino da rotina, mesmo sem uma pasta vinculada.
 Ele reconhece o nome escrito junto, separado ou com hífens. Entram até dez
 mensagens adicionais do período, inclusive respostas em threads.
-O histórico local de trabalho vem do Claude Code e do Git mesmo
-quando você escolhe o Codex para escrever.
 
 **Relatório na thread de um título.** Se o seu time abre "[Relatório - data] @pessoa" e responde na thread, marque *Vai na
 thread de um título*. A data acompanha o dia. Ao enviar, o Fio usa a thread de hoje, se alguém já abriu, ou abre uma.
@@ -301,9 +308,11 @@ conversas marcadas nela aparecem em *Favoritas do Fio*.
 - A caixa de mensagem permite formatar o texto, mencionar pessoas com **@**,
   usar emojis do workspace, respostas prontas e agendar mensagens de texto.
   Enter quebra a linha. Clique em **Enviar** para mandar a mensagem.
-  **Rascunhar** pede uma sugestão ao Claude. **Ajustar** permite rever o tom,
-  corrigir ou traduzir o texto. O envio de uma sugestão pede uma segunda
-  confirmação em *Revisei, enviar*.
+  **Rascunhar** pede uma sugestão à IA. **Ajustar** permite rever o tom,
+  corrigir ou traduzir o texto. Para enviar uma sugestão, confirme em *Revisei, enviar*.
+  O Fio não dá à IA ferramentas para publicar no Slack. Enviar, anexar ao envio,
+  agendar, cancelar um agendamento, editar, apagar e reagir dependem de você ativar
+  o botão correspondente. Com o foco no botão, Enter e Espaço também funcionam.
 - **Rascunhos** guarda um texto por conversa e por thread neste computador.
   Clique para retomar ou descarte com confirmação. Os anexos só ficam disponíveis
   enquanto a janela estiver aberta. Envios agendados aparecem em uma seção
@@ -363,7 +372,10 @@ o rascunho e os cadernos. Se uma chamada falhar, o Fio mantém o agente escolhid
 - **Claude** usa a sua conta do Claude Code. Conexões ajuda a instalar e entrar.
 - **Codex** e **Gemini** usam o [Codex CLI](https://developers.openai.com/codex/noninteractive/)
   e o [Gemini CLI](https://geminicli.com/docs/cli/headless/). Instale o escolhido
-  e rode `codex` ou `gemini` no terminal para entrar na conta. O Gemini CLI
+  e rode `codex` ou `gemini` no terminal para entrar na conta. O Fio exige
+  que o [app-server](https://developers.openai.com/codex/app-server/) do Codex
+  confirme o isolamento de ferramentas (`isolatedDynamicTools`) antes de receber o pedido.
+  Se a versão instalada não oferecer esse recurso, atualize o Codex CLI. O Gemini CLI
   pode guardar um [histórico local](https://geminicli.com/docs/cli/session-management/).
   Se o Fio não encontrar o programa,
   indique o caminho do executável em `FIO_CLAUDE`, `FIO_CODEX` ou `FIO_GEMINI`.
@@ -563,9 +575,8 @@ também limpa a conversa. Ao trocar de agente, modelo de perguntas, conta do Sla
 ou endereço da API, o Fio mantém o texto visível e separa o contexto enviado ao
 novo destino. Alterar apenas o modelo de escrita mantém a consulta em andamento.
 
-Com o Codex e o Claude, o Fio mantém um processo por conversa. O Codex
-precisa de uma versão com [app-server](https://developers.openai.com/codex/app-server/)
-e o Claude Code usa o [modo de entrada contínua](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode).
+Com o Codex e o Claude, o Fio mantém um processo por conversa. O Claude Code
+usa o [modo de entrada contínua](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode).
 Se o processo terminar antes da hora, o Fio pode recuperar até quatro pares
 recentes de perguntas e respostas. Com o Gemini CLI e a API, o Fio mantém
 um histórico limitado em memória e o envia a cada rodada. Limpar a conversa
@@ -813,6 +824,10 @@ python3 teste/bandeja.py   # fechar, reabrir, começar sem a janela e sair, nos 
 python3 teste/unidade.py   # o caderno: numerar, aplicar o que o Claude devolve, migrar o estado antigo
 python3 teste/perfil_temporario.py  # isolamento e limpeza da prévia ao fechar e reiniciar
 python3 teste/relatorio.py # modelos de rotinas, itens com fonte e links
+python3 teste/historicos_ia.py # leitura local dos históricos do Codex e do Gemini
+python3 teste/projetos_ia.py # associação por pasta, caminhos usados e menções a revisar
+python3 teste/wsl.py       # históricos fictícios de várias distribuições e caminhos do Windows
+python3 teste/comandos_projeto.py  # caminhos em comandos PowerShell, CMD e shell do Linux
 python3 teste/agentes.py   # escolha de agente, programas simulados, API e validação de respostas
 python3 teste/pesquisa.py  # buscas paginadas, lotes de mensagens, fontes, limites e troca de agente
 python3 teste/pesquisa_agente.py  # instruções, formato, cancelamento de processos e conexões
@@ -908,7 +923,10 @@ tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em
 | `fio/itens.py` | os itens de uma tarefa: marcar, ordenar, reescrever e tirar |
 | `fio/pessoais.py` | validação de tarefas locais e da mensagem de origem |
 | `fio/rotinas.py` | rotinas: que dia cai cada uma, o aviso na hora, a thread do dia e a mensagem escrita a pedido |
-| `fio/projetos.py` | o que foi feito nas pastas de um projeto: conversas do Claude Code e commits, só leitura |
+| `fio/projetos.py` | associação de pedidos e commits a cada projeto e leitura dos históricos do Claude Code |
+| `fio/historicos_ia.py` | leitura dos históricos locais do Codex CLI e Gemini CLI |
+| `fio/wsl.py` | localização das distribuições e conversão de caminhos entre Linux e Windows |
+| `fio/comandos_projeto.py` | leitura dos caminhos em comandos registrados nas conversas |
 | `fio/idioma.py` | idioma dos avisos, erros e bandeja; lê os mesmos dicionários da janela |
 | `fio/chat.py` | o chat: ler ao vivo, imagens, enviar com arquivos, reagir, editar, apagar, baixar |
 | `fio/app.py` | instância única no Linux, seleção da janela e WebKit |

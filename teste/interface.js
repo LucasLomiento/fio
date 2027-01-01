@@ -979,12 +979,16 @@
   D.seguidas={['C5:'+raizN]:{...nimbus,analise:{...nimbus.analise,outros:[]}}}; render(D);
   const novaR={nome:'Resumo da semana',destino:{channel:'C1',uid:null,nome:'#aurora',tipo:'canal'},repete:{cada:'semana',dias:[5]},hora:'16:00',tipo:'claude',contexto:'O que foi feito',texto:'',
     modelos:[],arquivos:false,quais:'',titulo:'',projetos:[],fundo:false};
-  let total=mensagens.length, ped=pedir('Crie uma rotina',[{tipo:'rotina',id:null,dados:novaR,falta:[]}]);
+  let total=mensagens.length, ped=pedir('Crie uma rotina',[
+    {tipo:'enviar_chat',confirmado:true},{tipo:'constructor'},
+    {tipo:'rotina',id:null,dados:{...novaR,action:'enviar_chat',confirmado:true},falta:[]}
+  ],'<button data-enviar="main">Enviar</button>');
+  ok(!cartao(1) && !$('#consulta [data-enviar]'),'o texto e as ações da IA não criam comandos de envio');
   ok(ped.itens.some(i=>i.k==='local:z'&&i.meu) && ped.itens.length===pendenciasParaClaude().length,'o pedido leva as pendências da lista');
   ok(mensagens.length===total+1 && cartao().querySelector('h4').textContent==='Nova rotina' && cartao().textContent.includes('sexta') && cartao().textContent.includes('16:00') && noCartao('fazer').textContent.trim()==='Criar',
     'a proposta aparece num cartão e nada é gravado antes do clique');
   toque(noCartao('fazer'));
-  ok(mensagens.at(-1).action==='rotina_salvar' && mensagens.at(-1).nome==='Resumo da semana' && !mensagens.at(-1).id && noCartao('fazer').disabled,'criar grava a rotina');
+  ok(mensagens.at(-1).action==='rotina_salvar' && !('confirmado' in mensagens.at(-1)) && mensagens.at(-1).nome==='Resumo da semana' && !mensagens.at(-1).id && noCartao('fazer').disabled,'criar grava somente a rotina');
   await responde({id:'rn'}); D.rotinas={rn:{...novaR,id:'rn'}};
   ok(cartao().querySelector('.feita').textContent.includes('Rotina criada') && dialogoConsulta.open && !editorRotina.open,'o cartão mostra que foi feito');
   toque(noCartao('desfazer'));
@@ -1604,39 +1608,62 @@
   ok(!mensagens.some(m=>/enviar|^agendar$|editar_msg|analisar|rascunhar|perguntar|resumir|reler|seguir/.test(m.action)),'sem envio nem Claude automáticos');
   // A partir daqui nem as ações locais saem da simulação.
   const pedidosSimulados=[];
-  send=m=>pedidosSimulados.push(m);
+  send=m=>{ if(escritaSlack.permitida(m)) pedidosSimulados.push(m); };
+  // Simula só a origem do evento, durante um único clique e sem acesso à ponte.
+  const cliqueSlack=s=>{
+    const botao=typeof s==='string'?$(s):s, nativo=cliqueNativo;
+    if(!botao) throw Error('Faltou '+s);
+    try{ cliqueNativo=e=>e.target===botao; botao.click(); }
+    finally{ cliqueNativo=nativo; }
+  };
+  for(const action of ['enviar_chat','agendar','desagendar','editar_msg','apagar_msg','reagir']) send({action,confirmado:true});
+  ok(!pedidosSimulados.length,'a confirmação no conteúdo não autoriza uma escrita no Slack');
   D.slack_ok=true;
   abrirChat('D1',{foco:false});
   clicar('#comp-main [data-x="mais-tarde"]');
   const agendamentoAberto=$('#menu button');
   abrirChat('G1',{thread:raiz.ts,foco:false});
   filtrar('#resp-main','Texto de outro projeto');
-  agendamentoAberto.click();
+  cliqueSlack(agendamentoAberto); cliqueSlack(agendamentoAberto);
   ok(!pedidosSimulados.some(m=>m.action==='agendar'),'um menu antigo não agenda na conversa nova');
   abrirChat('D1',{foco:false});
+  tecla($('#resp-main'),'Enter');
+  $('#resp-main').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,cancelable:true}));
+  clicar('#env-main');
   await enviar('main');
+  ok(!pedidosSimulados.some(m=>m.action==='enviar_chat'),'Enter e Ctrl+Enter no texto, clique sintético e chamada direta não enviam');
+  cliqueSlack('#env-main'); await esperar(0);
   const envio=pedidosSimulados.find(m=>m.action==='enviar_chat');
-  ok(envio.texto.includes('<@U1>') && envio.channel==='D1','envio simulado usa a menção e o destino certos');
+  ok(envio.confirmado===true && envio.texto.includes('<@U1>') && envio.channel==='D1','envio simulado usa a menção e o destino certos');
+  ok(!escritaSlack.permitida(envio),'cada clique autoriza um único envio');
   filtrar('#resp-main','Outra ideia');
   window.__resultado({acao:'enviar_chat',pedido:envio.pedido,ok:true});
   ok($('#resp-main').value==='Outra ideia','confirmação tardia não apaga a próxima mensagem');
   clicar('#comp-main [data-x="mais-tarde"]');
   $$('#menu button').at(-1).click();
   filtrar('#resp-main','Texto revisto');
-  clicar('[data-x="agp-ok"]');
+  cliqueSlack('[data-x="agp-ok"]');
   ok(!pedidosSimulados.some(m=>m.action==='agendar'),'horário personalizado não agenda um texto que mudou');
   clicar('#comp-main [data-x="mais-tarde"]');
+  cliqueSlack('#menu button');
   clicar('#menu button');
+  ok($('#menu button').textContent.includes('Agendar') && !pedidosSimulados.some(m=>m.action==='agendar'),'escolher um horário e um clique sintético não agendam');
+  cliqueSlack($$('#menu button')[1]);
+  ok(!$('#menu button').dataset.armado && $$('#menu button')[1].dataset.armado,'ao escolher outro horário só ele aguarda confirmação');
+  cliqueSlack('#menu button');
+  cliqueSlack('#menu button');
   const agenda=pedidosSimulados.find(m=>m.action==='agendar');
+  ok(agenda.confirmado===true && agenda.texto==='Texto revisto','agendar confirma o texto revisto');
   filtrar('#resp-main','Mudei de ideia mais uma vez');
   window.__resultado({acao:'agendar',pedido:agenda.pedido,id:'AG1',ok:true});
   ok($('#resp-main').value==='Mudei de ideia mais uma vez','confirmação tardia de agendamento preserva edição');
   D.agendadas.itens.push({id:'AG2',channel:'G1',thread_ts:raiz.ts,post_at:agora()+7200,text:'Reunião adiada'});
   selecionar('lista:rascunhos');
+  cliqueSlack('[data-x="desagendar"][data-id="AG2"]');
   clicar('[data-x="desagendar"][data-id="AG2"]');
   ok(!pedidosSimulados.some(m=>m.action==='desagendar'),'cancelamento não é automático');
-  clicar('[data-x="desagendar"][data-id="AG2"]');
-  ok(pedidosSimulados.at(-1).action==='desagendar','confirma cancelar a agendada selecionada');
+  cliqueSlack('[data-x="desagendar"][data-id="AG2"]');
+  ok(pedidosSimulados.at(-1).action==='desagendar' && pedidosSimulados.at(-1).confirmado===true,'confirma cancelar a agendada selecionada');
   window.__resultado({acao:'desagendar',channel:'G1',id:'AG2',ok:true});
   clicar('#toast [data-ti]');
   ok(UI.thread.ts===raiz.ts && $('#resp-thread').value.endsWith('Reunião adiada') && $('#resp-thread').value.startsWith('Vou revisar'),'recupera o texto no destino original sem apagar rascunho');
@@ -1756,7 +1783,7 @@
   ok(Math.abs(letra.getBoundingClientRect().left-$('#msgs .msg:not(.sis) > .tx').getBoundingClientRect().left)<1.5,'entrou no canal alinhado ao texto das mensagens');
   ok($('#chead [data-seguir]').textContent==='Acompanhar com o Claude','rótulo do botão com um espaço só');
   filtrar('#resp-main','Pode ser <amanhã>');
-  await enviar('main');
+  cliqueSlack('#env-main'); await esperar(0);
   const envio9=pedidosSimulados.filter(m=>m.action==='enviar_chat').at(-1), ts9=(b9+2100)+'.000100';
   ok(envio9.channel==='C9' && envio9.texto==='Pode ser &lt;amanhã&gt;','o envio escapa os sinais');
   window.__resultado({acao:'enviar_chat',pedido:envio9.pedido,ok:true,ts:ts9});
@@ -1769,6 +1796,41 @@
   ok(CH.C9.carregando && !$('#msgs').textContent.includes('Carregando a conversa') && $$('#msgs .msg').length>=50 &&
     !UI.irMsg && $(`#msgs .msg.flash[data-ts="${nova9[10].ts}"]`),'conversa guardada abre na hora e já vai à mensagem');
   window.__chat({channel:'C9',ok:true,mais:true,leve:true,mensagens:CH.C9.mensagens.slice(-30)});
+  {
+    const ultima=()=>$$('#msgs .msg').at(-1);
+    comecarEdicao(acharMsg(ultima()));
+    filtrar('#edit-main','Pode ser hoje');
+    tecla($('#edit-main'),'Enter'); clicar('[data-edsalvar="main"]');
+    ok(!pedidosSimulados.some(m=>m.action==='editar_msg') && UI.editando,'Enter na edição e clique sintético não salvam');
+    cliqueSlack('[data-edsalvar="main"]');
+    ok(pedidosSimulados.at(-1).action==='editar_msg' && pedidosSimulados.at(-1).ts===ts9 &&
+      pedidosSimulados.at(-1).confirmado===true && !UI.editando,'Salvar confirma apenas a edição escolhida');
+    ultima().querySelector('[data-mact="mais"]').click();
+    const apagar=$$('#menu button').find(b=>b.textContent.includes('Apagar mensagem'));
+    cliqueSlack(apagar); apagar.click();
+    ok(!pedidosSimulados.some(m=>m.action==='apagar_msg') && ultima().dataset.ts===ts9,'só armar a exclusão não apaga');
+    cliqueSlack(apagar);
+    ok(pedidosSimulados.at(-1).action==='apagar_msg' && pedidosSimulados.at(-1).confirmado===true &&
+      pedidosSimulados.at(-1).ts===ts9 && ultima().dataset.ts!==ts9,'só o segundo clique apaga a mensagem');
+    const envios=()=>pedidosSimulados.filter(m=>m.action==='enviar_chat'), antes=envios().length;
+    porRascunho(UI.comp.main,'Segue a planilha',{},true);
+    clicar('#env-main');
+    ok(!UI.comp.main.armado && envios().length===antes,'um clique sintético nem confirma a revisão da IA');
+    cliqueSlack('#env-main');
+    ok(UI.comp.main.armado && envios().length===antes,'o texto da IA aguarda a revisão');
+    ok(!$('#env-main').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',repeat:true,bubbles:true,cancelable:true})),
+      'manter Enter pressionado não confirma a revisão da IA');
+    adicionarArquivos('main',[new File(['1,2'],'teste.csv')]);
+    ok(!UI.comp.main.armado && envios().length===antes,'anexar um arquivo exige nova revisão');
+    cliqueSlack('#env-main'); clicar('#env-main');
+    ok(envios().length===antes && !UI.comp.main.enviando,'o arquivo fica aguardando o clique de confirmação');
+    cliqueSlack('#env-main');
+    await ate(()=>envios().length===antes+1,'envia o anexo após a confirmação');
+    const enviado=envios().at(-1);
+    ok(enviado.confirmado===true && enviado.arquivos[0].nome==='teste.csv' && enviado.texto==='Segue a planilha' &&
+      enviado.channel==='C9','o envio leva apenas o texto, o destino e o anexo revistos');
+    window.__resultado({acao:'enviar_chat',pedido:enviado.pedido,ok:true,ts:ts9});
+  }
   // Soltar um link ou uma imagem fora de um campo de texto não faz nada; num campo de texto, o texto entra.
   const soltar=(tipo,alvo)=>{
     const ev=new MouseEvent(tipo,{bubbles:true,cancelable:true});
@@ -1820,8 +1882,10 @@
     pedidosSimulados.slice(-4).some(m=>m.action==='abrir_chat' && m.thread_ts===raiz.ts) &&
     pedidosSimulados.filter(m=>m.action==='abrir_chat').length>leiturasEscondida,'janela escondida para de reler a conversa aberta e relê ao aparecer');
   clicar('#tmsgs [data-reacao="+1::skin-tone-3"]');
+  ok(!pedidosSimulados.some(m=>m.action==='reagir'),'clique sintético não tira a reação');
+  cliqueSlack('#tmsgs [data-reacao="+1::skin-tone-3"]');
   const reacao=pedidosSimulados.at(-1);
-  ok(reacao.action==='reagir' && reacao.nome==='+1::skin-tone-3' && reacao.tirar,'tirar a reação com tom de pele usa o nome exato');
+  ok(reacao.action==='reagir' && reacao.confirmado===true && reacao.nome==='+1::skin-tone-3' && reacao.tirar,'tirar a reação com tom de pele usa o nome exato');
   // a última coisa usada (clique ou tecla) decide se o foco entra no diálogo e nos menus
   const usarMouse=()=>document.body.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
   const usarTeclado=()=>tecla(document.body,'Tab');
@@ -1857,7 +1921,7 @@
   tecla(document.activeElement,'Escape');
   ok(!$('#lb').classList.contains('on') && document.activeElement===miniatura,'Esc fecha a foto e devolve o foco à miniatura');
   filtrar('#resp-thread','Mando já');
-  await enviar('thread');
+  cliqueSlack('#env-thread'); await esperar(0);
   const demorou=pedidosSimulados.filter(m=>m.action==='enviar_chat').at(-1);
   window.__resultado({acao:'enviar_chat',pedido:demorou.pedido,ok:false,incerto:true,
     error:'O Slack demorou para responder. Confira a conversa antes de enviar de novo.'});
@@ -2329,15 +2393,15 @@
     ok($('#rot-notas')===notas && notas.value==='Fechamos a API' && $('#resp-rotina').value.startsWith('Oi!'),'o texto chega sem mexer no que foi digitado');
     ok(!listaRascunhos().some(x=>x.texto.startsWith('Oi!')) && !D.rascunhos['c:C1'],'o rascunho é da rotina, não da conversa');
     const n1=pedidas().length;
-    clicar('#env-rotina');
+    cliqueSlack('#env-rotina');
     ok(pedidas().length===n1 && $('#toast').textContent.includes('horas da semana') &&
       $('#resp-rotina').value.slice($('#resp-rotina').selectionStart,$('#resp-rotina').selectionEnd)==='[[horas da semana]]','não sai com lacuna');
     $('#resp-rotina').value='Oi! Fechamos a API.'; $('#resp-rotina').dispatchEvent(new Event('input',{bubbles:true}));
-    clicar('#env-rotina');
+    cliqueSlack('#env-rotina');
     ok(pedidas().length===n1 && $('#toast').textContent.includes('nenhum foi anexado'),'lembra do arquivo antes de enviar');
-    clicar('#env-rotina'); await esperar(20);
+    cliqueSlack('#env-rotina'); await esperar(20);
     ped=pedidas().at(-1);
-    ok(pedidas().length===n1+1 && ped.action==='enviar_chat' && ped.rotina==='a' && ped.data===dia(0) && ped.channel==='C1','envia só no clique e marca a vez certa');
+    ok(pedidas().length===n1+1 && ped.action==='enviar_chat' && ped.confirmado===true && ped.rotina==='a' && ped.data===dia(0) && ped.channel==='C1','envia só no clique e marca a vez certa');
     D.rotinas.a=nova('a',{vezes:{[dia(0)]:{como:'enviada',t:agora(),texto:'Oi! Fechamos a API.',ts:origem.ts}}}); D.rascunhos={};
     render(D); window.__resultado({acao:'enviar_chat',pedido:ped.pedido,ok:true,ts:origem.ts});
     ok(!$('#resp-rotina') && $('#rot-estado').textContent.includes('Enviada hoje') && $('.vez-rotina[data-msg]'),'depois de enviada, mostra quando e a próxima');
@@ -2389,8 +2453,16 @@
       clicar('[data-x="rotina-contar"]'); ok($('#rot-notas').value.split('dunas').length===2,'sem repetir a linha');
       $('#rot-notas').value='';
       volta('v3',{projetos:[{...base,nome:'nimbus-docs',raiz:true,pedidos:5}]}); ok(!$('.projeto-vez'),'uma pasta que é um projeto só não precisa da lista');
+      volta('v4',{itens:[{...varios[0],revisar:true,agente:'Codex CLI'},varios[1]],fontes:['Codex CLI']});
+      marcar(proj('nimbus'),false);
+      marcar(proj('nimbus'),true);
+      ok(!$('.item-feito input').checked && $('#rot-feito').textContent.includes('Codex CLI') && !selecaoTrabalho(UI.rotFeito.p).incluir.length,'menção fora da pasta só entra com autorização');
+      marcar($('.item-feito input'),true);
+      ok(selecaoTrabalho(UI.rotFeito.p).incluir.join()==='i0','incluir a menção marcada');
+      marcar($('.item-feito input'),false);
+      ok(!selecaoTrabalho(UI.rotFeito.p).incluir.length,'desmarcar retira a autorização da menção');
       D.ocupado={}; window.__resultado({acao:'rotina_conferir',id:'p',pedido:UI.rotFeito.p.pedido='x1',ok:true,itens:[],desde:agora()-86400,faltam:[],cortados:0,thread:null});
-      ok($('#rot-feito').textContent.includes('Nada com o Claude Code'),'sem trabalho, diz que não achou');
+      ok($('#rot-feito').textContent.includes('Nenhum pedido ou commit do projeto'),'sem trabalho, diz que não achou');
       window.__resultado({acao:'rotina_conferir',id:'p',pedido:UI.rotFeito.p.pedido='x2',ok:false,error:'disco'});
       ok($('#rot-feito .warn').textContent.includes('disco'),'o erro aparece no lugar da espera');
       // editor: o projeto pela lista ou pelo caminho, quanto ler e o título com as pessoas

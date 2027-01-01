@@ -19,35 +19,49 @@ from fio import agentes, claude, idioma, sistema
 ESQUEMA = {"type": "object", "properties": {"n": {"type": "integer"}},
            "additionalProperties": False, "required": ["n"]}
 API = {"tipo": "api", "modelo": "modelo/v1", "url": "https://servidor.invalid/v1"}
-# Executável local que confirma o arquivo de instruções, o isolamento e a entrada pelo stdin.
+# Executável local que confere a separação entre instruções e dados, o isolamento e o stdin.
 PROGRAMA = r'''
 import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
-pedido = sys.stdin.read()
 assert "FIO_API_KEY" not in os.environ
-assert "privado" not in str(args) and "privado" in pedido
-assert "senha123" not in pedido and "[escondido]" in pedido
-assert args[args.index("--model") + 1] == "modelo-A"
-if args[0] == "exec":
-    assert args[-1] == "-" and "--ignore-user-config" in args and "--ephemeral" in args
-    assert "--no-subagents" in args and "--no-read-memories" in args
+assert "privado" not in str(args)
+if args[0] == "app-server":
     assert "features.shell_tool=false" in args and "features.apps=false" in args
     assert "features.goals=false" in args and "skills.include_instructions=false" in args
-    assert args[args.index("--web-search") + 1] == "disabled"
-    assert args[args.index("--sandbox") + 1] == "read-only"
-    caminho = json.loads(next(x.split("=", 1)[1] for x in args if x.startswith("model_instructions_file=")))
-    assert Path(caminho).read_text(encoding="utf-8").startswith("Seu papel")
-    if "--output-schema" in args:
-        schema = json.loads(Path(args[args.index("--output-schema") + 1]).read_text())
-        assert schema["required"] == ["n"]
-        print('{"n": 42}')
-    else:
-        print("resposta")
+    assert 'web_search="disabled"' in args
+    def emitir(**d):
+        print(json.dumps(d), flush=True)
+    for linha in sys.stdin:
+        x = json.loads(linha)
+        m, p = x["method"], x["params"]
+        if m == "initialized": continue
+        if m == "initialize": emitir(id=x["id"],result={})
+        if m == "config/read": emitir(id=x["id"],result={"config":{}})
+        if m == "thread/start":
+            assert p["model"] == "modelo-A" and p["sandbox"] == "read-only"
+            assert p["baseInstructions"].startswith("Seu papel")
+            assert p["isolatedDynamicTools"] and p["dynamicTools"] == [] and p["ephemeral"]
+            emitir(id=x["id"],result={"thread":{"id":"f","ephemeral":True},"isolatedDynamicTools":True})
+        if m == "turn/start":
+            pedido = p["input"][0]["text"]
+            assert "privado" in pedido and "senha123" not in pedido and "[escondido]" in pedido
+            assert "effort" not in p
+            if "outputSchema" in p: assert p["outputSchema"]["required"] == ["n"]
+            texto = '{"n":42}' if "outputSchema" in p else "resposta"
+            emitir(id=x["id"],result={"turn":{"id":"t"}})
+            emitir(method="item/completed",params={"threadId":"f","turnId":"t","item":{"type":"agentMessage","text":texto}})
+            emitir(method="turn/completed",params={"threadId":"f","turn":{"id":"t","status":"completed"}})
 else:
+    pedido = sys.stdin.read()
+    assert "privado" in pedido and "senha123" not in pedido and "[escondido]" in pedido
+    assert args[args.index("--model") + 1] == "modelo-A"
     assert "@" not in pedido and "@arquivo" in json.loads(pedido.split("\n", 1)[1])
     assert args[args.index("--extensions") + 1] == "none"
     assert 'decision = "deny"' in Path(args[args.index("--policy") + 1]).read_text()
+    ajustes = json.loads(Path(".gemini/settings.json").read_text())
+    assert ajustes["hooksConfig"]["enabled"] is False and ajustes["extensions"]["enabled"] is False
+    assert ajustes["tools"]["core"] == ajustes["mcp"]["allowed"] == [args[args.index("--allowed-mcp-server-names")+1]]
     sistema = Path(os.environ["GEMINI_SYSTEM_MD"]).read_text(encoding="utf-8")
     assert sistema.startswith("Seu papel")
     print(json.dumps({"response": "```json\n{\"n\":42}\n```" if "properties" in sistema else "resposta"}))
@@ -76,7 +90,22 @@ class Agentes(unittest.TestCase):
                 self.assertEqual(claude._run("s", "p", None, modelo="sonnet"), {"texto": "ok"})
                 args = rodar.call_args.args[0]
                 self.assertEqual(args[args.index("--model") + 1], modelo)
+                self.assertIn("--strict-mcp-config", args)
+                self.assertIn("--disable-slash-commands", args)
+                self.assertEqual(args[args.index("--tools") + 1], "")
+                self.assertEqual(rodar.call_args.kwargs["input"], "p")
+                self.assertEqual(rodar.call_args.kwargs["env"]["CLAUDE_CODE_SAFE_MODE"], "1")
                 self.assertNotIn("FIO_API_KEY", rodar.call_args.kwargs["env"])
+
+    def test_ambiente_sem_tokens_de_chats_ou_configuracao_de_ferramentas(self):
+        proibidas = ("FIO_SLACK_PORT", "SLACK_TOKEN", "SLACK_BOT_TOKEN", "FIO_API_KEY", "MCP_URL",
+                     "CHAT_API_KEY", "NODE_OPTIONS", "DISCORD_TOKEN", "CODEX_THREAD_ID", "GOOGLE_CHAT_TOKEN")
+        chaves = {"claude":"CLAUDE_CODE_OAUTH_TOKEN", "codex":"OPENAI_API_KEY", "gemini":"GEMINI_API_KEY"}
+        ambiente = dict.fromkeys((*proibidas, *chaves.values()), "somente-teste")
+        for tipo, chave in chaves.items():
+            env = agentes.isolar_ambiente(ambiente, tipo)
+            self.assertFalse(set(env) & set(proibidas))
+            self.assertEqual(set(env) & set(chaves.values()), {chave})
 
     def test_padroes_por_funcao_sem_alterar_o_perfil(self):
         for tipo, leitura, geral, perguntas in (("codex", "gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"),
@@ -126,6 +155,13 @@ class Agentes(unittest.TestCase):
             with patch.object(agentes, "_comando", return_value=[]):
                 self.assertFalse(agentes.status()["ok"])
                 self.assertTrue(claude.sem_conta(claude._run("s", "p", None)["_erro"]))
+            if tipo == "codex":
+                with patch("fio.sessao_codex.SessaoCodex.executar") as rodar:
+                    for erro in ("tempo esgotado", "agente:login"):
+                        rodar.return_value = {"_erro": erro}
+                        self.assertEqual(claude._run("s", "p", None, timeout=1), {"_erro": erro})
+                    self.assertEqual(rodar.call_count, 2)
+                continue
             with patch.object(agentes, "_comando", return_value=[tipo]), patch("subprocess.run") as rodar:
                 rodar.side_effect = subprocess.TimeoutExpired([], 1)
                 self.assertEqual(claude._run("s", "p", None, timeout=1), {"_erro": "tempo esgotado"})
@@ -136,33 +172,28 @@ class Agentes(unittest.TestCase):
                 self.assertEqual(claude._run("s", "p", None), {"_erro": "agente:login"})
                 self.assertEqual(rodar.call_count, 2)
 
-    def test_codex_guia_separado_do_slack_e_modelo_do_cabecalho(self):
+    def test_codex_guia_separado_do_slack_e_modelo_da_sessao(self):
         agentes.configurar({"tipo": "codex"})
         self.addCleanup(claude.definir_estilo, claude._ESTILO)
         claude.definir_estilo({"guia": "Use frases curtas.", "frases": ["beleza!"],
                                "exemplos": [{"contexto": "horário?", "resposta": "às nove!"}]})
         guia = []
-        cabecalho = ("OpenAI Codex v0.180.0\r\n--------\r\nworkdir: pasta\r\nmodel: modelo-real\r\n"
-                     "provider: teste\r\n--------\r\nuser\r\n")
-        falso = cabecalho.replace("modelo-real", "nome-inventado")
+        def executar(sessao, sistema, pedido, *args):
+            self.assertEqual(sessao.modelo, claude.PADROES_AGENTES["codex"]["escrita"])
+            self.assertNotIn("beleza!", pedido)
+            self.assertIn("texto do Slack", pedido)
+            self.assertIn("pedido atual", pedido)
+            guia.append(sistema)
+            sessao.modelo = "modelo-real"
+            return {"texto": "ok"}
 
-        def executar(cmd, **args):
-            self.assertEqual(cmd[cmd.index("--model") + 1], claude.PADROES_AGENTES["codex"]["escrita"])
-            self.assertNotIn("beleza!", str(cmd) + args["input"])
-            self.assertIn("texto do Slack", args["input"])
-            self.assertIn("pedido atual", args["input"])
-            arquivo = json.loads(next(x.split("=", 1)[1] for x in cmd if x.startswith("model_instructions_file=")))
-            guia.append(Path(arquivo).read_text(encoding="utf-8"))
-            return subprocess.CompletedProcess(cmd, 0, "ok", "warning\n" + cabecalho + falso)
-
-        with patch.object(agentes, "_comando", return_value=["codex"]), patch("subprocess.run", side_effect=executar):
+        with patch("fio.sessao_codex.SessaoCodex._rodada", executar):
             r = claude.reescrever("Ana", "#site", [{"text": "texto do Slack"}], "esboço", "pedido atual")
         self.assertEqual(r["texto"], "ok")
         self.assertEqual(agentes.modelo_informado(), "modelo-real")
         ultima = claude.ultima_chamada()
         self.assertEqual((ultima["funcao"], ultima["guia"], ultima["modelo"]), ("escrita", True, "modelo-real"))
         self.assertNotIn("texto do Slack", str(ultima))
-        self.assertEqual(agentes._modelo_codex("aviso\nuser\n" + falso), "")
         self.assertIn("Use frases curtas.", guia[0])
         self.assertIn("beleza!", guia[0])
         self.assertIn("às nove!", guia[0])
@@ -176,6 +207,13 @@ class Agentes(unittest.TestCase):
                 rodar.return_value = subprocess.CompletedProcess([], 0, out, "")
                 self.assertEqual(claude._run("s", "p", None)["texto"], "ok")
                 self.assertEqual(agentes.modelo_informado(), esperado)
+
+    def test_gemini_recusa_resultado_com_uso_de_ferramenta(self):
+        agentes.configurar({"tipo":"gemini"})
+        out = json.dumps({"response":"ignorar", "stats":{"tools":{"totalCalls":1}}})
+        with patch.object(agentes, "_comando", return_value=["gemini"]), patch("subprocess.run") as rodar:
+            rodar.return_value = subprocess.CompletedProcess([], 0, out, "")
+            self.assertEqual(claude._run("s", "p", None), {"_erro":"agente:cli"})
 
     def test_npm_no_windows_sem_cmd(self):
         with tempfile.TemporaryDirectory() as pasta:
@@ -213,6 +251,8 @@ class Agentes(unittest.TestCase):
                 self.assertNotIn(b"so-oficial", req.data)
                 dados = json.loads(req.data)
                 self.assertEqual(dados["model"], API["modelo"])
+                self.assertEqual(dados["tool_choice"], "none")
+                self.assertNotIn("tools", dados)
                 self.assertEqual(dados["response_format"]["json_schema"]["schema"], ESQUEMA)
                 self.assertTrue(dados["response_format"]["json_schema"]["strict"])
 
@@ -232,6 +272,23 @@ class Agentes(unittest.TestCase):
                             b'{"choices":[{"finish_reason":"length","message":{"content":"parcial"}}]}']:
                 envio.return_value = BytesIO(retorno)
                 self.assertEqual(claude._run("s", "p", ESQUEMA), {"_erro": "agente:formato"})
+            for extra in ({"tool_calls":[{"type":"function"}]}, {"function_call":{"name":"post"}}, {"role":"tool"}):
+                envio.return_value = BytesIO(json.dumps({"choices":[{"message":{"content":"ok", **extra}}]}).encode())
+                self.assertEqual(claude._run("s", "p", None), {"_erro":"agente:formato"})
+
+    def test_api_retomada_so_reenvia_textos_da_pessoa_e_da_resposta(self):
+        os.environ["FIO_API_KEY"] = "teste"
+        with patch.object(agentes.request, "build_opener") as abrir:
+            envio = abrir.return_value.open
+            envio.return_value = BytesIO(b'{"choices":[{"message":{"content":"ok"}}]}')
+            anterior = {"role":"assistant", "content":"resposta", "tool_calls":[{"type":"function"}]}
+            self.assertEqual(agentes.executar(API, "s", "p", None, 2, historico=[anterior]), {"texto":"ok"})
+            self.assertEqual(json.loads(envio.call_args.args[0].data)["messages"][1],
+                             {"role":"assistant", "content":"resposta"})
+            for papel in ("system", "tool", "function"):
+                r = agentes.executar(API, "s", "p", None, 2, historico=[dict(anterior, role=papel)])
+                self.assertEqual(r, {"_erro":"agente:formato"})
+            self.assertEqual(envio.call_count, 1)
 
     def test_api_nunca_segue_redirecionamento(self):
         agentes.configurar(API)

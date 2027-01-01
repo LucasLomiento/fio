@@ -124,6 +124,8 @@ def main() -> int:
         c.close()
 
         amb = dict(os.environ, FIO_IDIOMA="pt", FIO_SEM_AVISO="1", FIO_SLACK_PORT=str(PORTA), FIO_CADENCIA="6",
+                   FIO_SEM_WSL="1",
+                   CODEX_HOME=os.path.join(sb, "codex"), GEMINI_CLI_HOME=os.path.join(sb, "gemini"),
                    XDG_DATA_HOME=os.path.join(sb, "data"), FIO_APP_ID="io.writechoice.fio.teste",
                    FIO_DOWNLOADS=os.path.join(sb, "downloads"), PYTHONUTF8="1",
                    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=f"--remote-debugging-port={PORTA_JANELA}")
@@ -135,6 +137,7 @@ def main() -> int:
             f.write('@echo chamado>>"%~dp0slack-falso.log"\n')
         amb.update(FIO_SLACK_BIN=slack_falso, FIO_SLACK_PERFIL=os.path.join(sb, "slack-fio"))
         if os.environ.get("CLAUDE_REAL") != "1":
+            amb["CLAUDE_CONFIG_DIR"] = os.path.join(sb, "claude")
             amb["FIO_CLAUDE"] = os.path.join(AQUI, "teste", "claude-falso", "claude")
         amb.setdefault("FIO_SIZE", "1440x900")
         if js_teste:

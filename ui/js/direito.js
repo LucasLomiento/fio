@@ -105,7 +105,8 @@ function menuDireito(t){
   const el=t.closest('[data-abrir]')||t.closest('.linha-rascunho')?.querySelector('[data-abrir]');
   if(el){
     const {abrir:channel,thread,msg:ts}=el.dataset, itens=itensConversa({channel,thread,msg:ts});
-    if(agendada) itens.push('-',{t:T`Cancelar envio`,ic:ICON.x,perigo:true,confirmar:T`Clique de novo para cancelar`,fn:()=>desagendar(agendada.ch,agendada.id)});
+    if(agendada) itens.push('-',{t:T`Cancelar envio`,ic:ICON.x,perigo:true,confirmar:T`Clique de novo para cancelar`,slack:'desagendar',
+      fn:confirmar=>desagendar(agendada.ch,agendada.id,confirmar)});
     return {el,titulo:(thread?T`Thread em `:'')+nomeConversa(channel),itens};
   }
   const nav=t.closest('[data-sel]'), sel=nav?.dataset.sel;

@@ -33,6 +33,8 @@ _PASTA = tempfile.mkdtemp(prefix="fio-unidade-")
 atexit.register(shutil.rmtree, _PASTA, ignore_errors=True)
 _store.DATA_DIR, _store.STATE_FILE = _PASTA, os.path.join(_PASTA, "state.json")
 _store.ESTILO_FILE = os.path.join(_PASTA, "estilo.json")
+os.environ.update(FIO_SEM_WSL="1", CODEX_HOME=os.path.join(_PASTA, "codex"), GEMINI_CLI_HOME=os.path.join(_PASTA, "gemini"),
+                  CLAUDE_CONFIG_DIR=os.path.join(_PASTA, "claude"))
 
 K = "C0AURO1"
 ME, ME_NOME = "U0ME001", "Lucas Lomiento"
@@ -1911,11 +1913,17 @@ def conexoes_veem_a_porta_do_slack():
 @teste
 def nucleo_trata_so_acoes_que_a_janela_manda():
     import glob
+    from fio.nucleo import ESCRITA_SLACK
     raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    ui = set()
+    ui, botoes = set(), set()
     for p in glob.glob(os.path.join(raiz, "ui", "**", "*.js"), recursive=True):
         with open(p, encoding="utf-8") as f:
-            ui |= set(re.findall(r"action:\s*'([a-z_]+)'", f.read()))
+            js = f.read()
+            ui |= set(re.findall(r"action:\s*'([a-z_]+)'", js))
+            botoes |= set(re.findall(r"(?:\bslack:\s*|escritaSlack\.peloBotao\([^\n;]*?,\s*)'([a-z_]+)'", js))
+    igual(botoes, ESCRITA_SLACK, "as ações externas da janela e da ponte são as mesmas")
+    igual(ui & botoes, set(), "nenhuma ação externa pode ser montada diretamente por send")
+    ui |= botoes
     src = ""
     for nome in ("nucleo.py", "tela.py"):   # a tela dentro do Slack tem um pedido só dela
         with open(os.path.join(raiz, "fio", nome), encoding="utf-8") as f:
@@ -5900,7 +5908,8 @@ def rotina_responde_na_thread_do_dia():
                 certo(parte in str(e), str(e))
         rid = b.store.rotina_salvar(_rotina(titulo="[Relatório - 2026-12-18]  <@U0ANA01|Ana Prado>", repete={"cada": "dia"}))
         r = b.store.data["rotinas"][rid]
-        igual(b.store.snapshot()["rotinas"][rid]["titulo_hoje"], f"[Relatório - {hoje}] <@U0ANA01|Ana Prado>")
+        envio = b.store.snapshot()["rotinas"][rid]
+        igual(envio["titulo_hoje"], f"[Relatório - {hoje}] <@U0ANA01|Ana Prado>")
         msgs, posts = [{"ts": str(time.time() - 40 * 86400), "text": f"[Relatório - {hoje}]", "userName": "Rui"}], []
         def call(expr, timeout=25):
             if ".post(" in expr:
@@ -5911,12 +5920,14 @@ def rotina_responde_na_thread_do_dia():
             igual(b.thread_da_rotina(r), None, "a de outro dia não serve")
             msgs.append({"ts": str(time.time()), "text": f"*[Relatório - {hoje}]* <@U0BIA01|Bia>", "userName": "Bia Nunes", "eu": False})
             if dt.datetime.now().hour or dt.datetime.now().minute:
-                igual([b.thread_da_rotina(r)["de"], b.abrir_thread_da_rotina(rid)], ["Bia Nunes", {"ok": True, "ts": msgs[1]["ts"]}], "alguém já abriu: entra nela")
+                igual([b.thread_da_rotina(r)["de"], b.abrir_thread_da_rotina(envio)], ["Bia Nunes", {"ok": True, "ts": msgs[1]["ts"]}], "alguém já abriu: entra nela")
             certo(not posts, "sem publicar outro título")
             msgs.pop()
-            igual(b.abrir_thread_da_rotina(rid), {"ok": True, "ts": "99.5"}, "ninguém abriu: publica o título")
+            igual(b.abrir_thread_da_rotina(envio), {"ok": True, "ts": "99.5"}, "ninguém abriu: publica o título")
             certo(f"[Relat\\u00f3rio - {hoje}] <@U0ANA01>" in posts[0], posts[0])
-            igual([b.abrir_thread_da_rotina(rid)["ts"], len(posts)], ["99.5", 1], "tentar de novo não abre outra")
+            igual([b.abrir_thread_da_rotina(envio)["ts"], len(posts)], ["99.5", 1], "tentar de novo não abre outra")
+            igual(b.thread_da_rotina({**r, "destino": {"channel": "C0OUTRO"}}), None, "não reaproveita a thread de outro canal")
+            igual(b.thread_da_rotina({**r, "titulo": "Outro assunto"}), None, "a thread anterior tinha outro título")
 
 
 @teste
@@ -5962,6 +5973,30 @@ def rotina_usa_o_trabalho_dos_projetos():
 
 
 @teste
+def escrita_slack_exige_confirmacao_e_nao_e_proposta_da_ia():
+    import json
+    from fio import acoes, nucleo as N
+    from unittest.mock import Mock, patch
+    n = N.Nucleo.__new__(N.Nucleo)
+    n.bridge, n._resultado, n._enviar_chat = Mock(), Mock(), Mock()
+    proibidas = {"enviar_chat", "agendar", "desagendar", "editar_msg", "apagar_msg", "reagir"}
+    igual(N.ESCRITA_SLACK, proibidas)
+    certo(proibidas.isdisjoint(acoes.TIPOS), "o esquema do agente não contém ações de escrita no Slack")
+    conf = acoes.Conferente(acoes.Quadro([], {}), [], {}, "U1", [], {})
+    with patch.object(N, "_bg") as bg:
+        for acao in proibidas:
+            pedido = {"action": acao, "tipo": acao, "channel": "C1", "texto": "Teste",
+                      "arquivos": [{"nome":"a.txt","b64":"YQ=="}], "rotina": "r", "id": "1"}
+            igual(conf.tudo([{**pedido, "confirmado": True}]), ([], []))
+            for tentativa in (pedido, *({**pedido, "confirmado": v} for v in (False, "true", 1, None))):
+                n._mensagem(json.dumps(tentativa))
+                igual(n._resultado.call_args.args[0]["ok"], False)
+        bg.assert_not_called()
+        n._enviar_chat.assert_not_called()
+        igual(n.bridge.mock_calls, [])
+
+
+@teste
 def rotina_enviada_pela_tela_marca_a_vez():
     import json
     from fio import nucleo as N
@@ -5982,7 +6017,7 @@ def rotina_enviada_pela_tela_marca_a_vez():
             igual(n.store.data["rotinas"][rid]["destino"]["channel"], "D0NOVA")
             n._mensagem(json.dumps({"action": "rascunho_chat", "rotina": rid, "channel": "D0NOVA", "texto": "oi", "revisao": "r1"}))
             igual([list(n.store.data["rascunhos"]), saidas[-1]["key"]], [["r:" + rid], "r:" + rid], "o rascunho é da rotina, não da conversa")
-            envio = {"action": "enviar_chat", "pedido": "p1", "channel": "D0NOVA", "texto": "oi", "exibicao": "oi", "revisao": "r1",
+            envio = {"action": "enviar_chat", "confirmado": True, "pedido": "p1", "channel": "D0NOVA", "texto": "oi", "exibicao": "oi", "revisao": "r1",
                      "rotina": rid, "data": "2026-12-22", "arquivos": []}
             n.bridge.enviar_chat = Mock(return_value={"ok": False, "error": "x"})
             n._mensagem(json.dumps(envio))
@@ -5997,6 +6032,13 @@ def rotina_enviada_pela_tela_marca_a_vez():
             n.store.data["rotinas"][rid]["titulo"] = "[Relatório - 2026-12-18]"
             n.bridge.abrir_thread_da_rotina = Mock(return_value={"ok": False, "error": "is_archived"})
             n.bridge.enviar_chat.reset_mock()
+            for acao in ("enviar_chat", "agendar"):
+                for mudanca in ({"titulo_hoje": "Texto antigo"}, {"channel": "C0OUTRO", "titulo_hoje": f"[Relatório - {dt.date.today()}]"}):
+                    n._mensagem(json.dumps({**envio, "action": acao, **mudanca}))
+                    certo("destino mudou" in saidas[-1]["error"], "a outra janela mudou o destino ou o título")
+            for chamada in (n.bridge.abrir_thread_da_rotina, n.bridge.enviar_chat, n.bridge.agendar, n.bridge.thread_da_rotina):
+                chamada.assert_not_called()
+            envio["titulo_hoje"] = f"[Relatório - {dt.date.today()}]"
             n._mensagem(json.dumps(envio))
             certo(not n.bridge.enviar_chat.called and saidas[-1]["error"] == "is_archived", "sem a thread, o texto não cai solto no canal")
             n.bridge.abrir_thread_da_rotina = Mock(return_value={"ok": True, "ts": "7.7"})
@@ -6129,12 +6171,12 @@ def idioma_vale_para_o_claude_a_bandeja_e_o_slack():
     from fio import bridge, claude, nucleo
     pt = claude._sistema("Lara Souza", escrever=False)
     certo("Responda em português, do ponto" in pt and "outro idioma" not in pt, "em português, o pedido é o de sempre")
-    igual(json.loads(claude._cmd("s", "p", "m", claude._ANALISE_SCHEMA)[-2]), claude._ANALISE_SCHEMA)
+    igual(json.loads(claude._cmd("s", "m", claude._ANALISE_SCHEMA)[-1]), claude._ANALISE_SCHEMA)
     versao = bridge.carregar_agente()[1]
     with _no_idioma("en"):
         en = claude._sistema("Lara Souza", escrever=False)
         certo("Responda em inglês, do ponto" in en and "sai em inglês" in en and "segue o idioma da conversa" in en, en)
-        esquema = json.loads(claude._cmd("s", "p", "m", claude._ANALISE_SCHEMA)[-2])
+        esquema = json.loads(claude._cmd("s", "m", claude._ANALISE_SCHEMA)[-1])
         certo(esquema["properties"]["resumo"]["description"].endswith("em inglês"), "o resumo guardado também")
         with patch.object(claude, "_run", Mock(return_value={"texto": "ok"})) as run:
             claude.resumo_pessoa("Lara Souza", "Ana Prado", "", "")

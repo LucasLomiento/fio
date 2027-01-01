@@ -25,6 +25,7 @@ log = Path(os.environ["TESTE_FIO_LOG"])
 assert "app-server" in sys.argv and "--stdio" in sys.argv
 assert "features.multi_agent=false" in sys.argv and "features.shell_tool=false" in sys.argv
 assert "features.reasoning_effort_override=false" in sys.argv
+assert "SLACK_TOKEN" not in os.environ and "MCP_SERVER_URL" not in os.environ
 def responder(**dados):
     print(json.dumps(dados), flush=True)
 thread = str(os.getpid())
@@ -35,12 +36,16 @@ for linha in sys.stdin:
         f.write(json.dumps([thread,x])+"\n")
     metodo = x.get("method")
     p = x.get("params",{})
-    if metodo=="initialize": responder(id=x["id"],result={})
+    if metodo=="initialize":
+        assert p["capabilities"]["experimentalApi"]
+        responder(id=x["id"],result={})
     elif metodo=="config/read": responder(id=x["id"],result={"config":{"mcp_servers":{"servidor":{}}}})
     elif metodo=="thread/start":
         assert p["ephemeral"] and p["approvalPolicy"]=="never"
+        assert p["isolatedDynamicTools"] and p["dynamicTools"] == p["environments"] == []
         assert p["config"]["mcp_servers"]["servidor"]["enabled"] is False
-        responder(id=x["id"],result={"thread":{"id":thread,"ephemeral":True},"model":"especial"})
+        confirmado = {} if p["model"]=="antigo" else {"isolatedDynamicTools":True}
+        responder(id=x["id"],result={"thread":{"id":thread,"ephemeral":True},"model":"especial",**confirmado})
     elif metodo=="turn/interrupt":
         responder(id=x["id"],result={})
         responder(method="turn/completed",params={"threadId":thread,"turn":{"id":p["turnId"],"status":"interrupted"}})
@@ -50,6 +55,9 @@ for linha in sys.stdin:
         turno = "t"+str(n)
         responder(id=x["id"],result={"turn":{"id":turno}})
         entrada=p["input"][0]["text"]
+        if "pedir ferramenta" in entrada:
+            responder(method="item/tool/call",id=42,params={"threadId":thread,"tool":"send"})
+            continue
         if "esperar" in entrada: continue
         campos=p["outputSchema"]["properties"]
         r={"resposta":"Pronto.","buscas":[],"abrir":[]}
@@ -82,6 +90,7 @@ class Conversas(unittest.TestCase):
         cli = pasta / "fake.py"
         cli.write_text(CODEX, encoding="utf-8")
         env = patch.dict(os.environ, {"FIO_CODEX": str(cli), "TESTE_FIO_LOG": str(self.log),
+                                      "SLACK_TOKEN": "proibido", "MCP_SERVER_URL": "proibido",
                                       "OPENAI_API_KEY": "", "FIO_API_KEY": "", "PYTHONUTF8":"1"})
         env.start()
         self.addCleanup(env.stop)
@@ -165,6 +174,16 @@ class Conversas(unittest.TestCase):
         r = sessao.executar("base","outra",claude._CONSULTA_SCHEMA,3,lambda:False)
         self.assertEqual(r.get("resposta"), "Pronto.")
         self.assertEqual(len(self.eventos("thread/start")), 1)
+
+    def test_sem_isolamento_nenhum_turno_e_pedido_externo_fecha_a_sessao(self):
+        agentes.configurar({"tipo":"codex", "modelo":"antigo"})
+        self.assertEqual(claude._run("base", "confidencial", None), {"_erro":"agente:cli"})
+        self.assertEqual(self.eventos("turn/start"), [])
+        sessao = SessaoCodex({"modelo":"especial"})
+        self.addCleanup(sessao.fechar)
+        self.assertEqual(sessao.executar("base", "pedir ferramenta", claude._CONSULTA_SCHEMA, 3, lambda:False),
+                         {"_erro":"agente:cli"})
+        self.assertTrue(sessao.fechada)
 
     def test_nova_conversa_invalida_trabalho_que_ainda_nao_comecou(self):
         sessao = self.b.iniciar_consulta("anterior","chat")

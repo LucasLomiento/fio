@@ -56,12 +56,13 @@ class SessaoCodex:
         if "method" in evento and "id" in evento:
             # Nem ferramentas nem aprovações externas fazem parte deste protocolo.
             self._enviar({"id": evento["id"], "error": {"code": -32601, "message": "Unsupported"}})
+            raise OSError
 
     def _iniciar(self, instrucoes):
         cmd = agentes._comando("codex")
         if not cmd:
             raise _Erro("agente:ausente")
-        env = agentes.ambiente_cli("codex")
+        env = agentes.isolar_ambiente(os.environ, "codex")
         with self._vida:
             if self.fechada:
                 raise agentes.Cancelada
@@ -78,18 +79,21 @@ class SessaoCodex:
                                               stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace",
                                               cwd=pasta, env=env, start_new_session=not sistema.WINDOWS,
                                               **sistema.SEM_JANELA)
-        self._chamar("initialize", {"clientInfo": {"name": "fio", "title": "Fio", "version": __version__}})
+        self._chamar("initialize", {"clientInfo": {"name": "fio", "title": "Fio", "version": __version__},
+                                    "capabilities": {"experimentalApi": True}})
         self._enviar({"method": "initialized", "params": {}})
         # O app-server lê a configuração da conta. Uma tabela vazia não apaga servidores herdados.
         cfg = self._chamar("config/read", {"cwd": pasta, "includeLayers": False, "excludeOrigins": True})["config"]
         desativados = {nome: {"enabled": False} for nome in cfg.get("mcp_servers") or {}}
         params = {"cwd": pasta, "approvalPolicy": "never", "sandbox": "read-only", "ephemeral": True,
+                  "isolatedDynamicTools": True, "dynamicTools": [], "environments": [],
                   "baseInstructions": instrucoes, "developerInstructions": agentes.INSTRUCOES_CODEX,
                   "config": {"mcp_servers": desativados}}
         if self.modelo:
             params["model"] = self.modelo
         iniciado = self._chamar("thread/start", params)
-        if iniciado["thread"].get("ephemeral") is not True:
+        # Sem confirmação explícita do isolamento, não entregue o texto do usuário a essa versão do CLI.
+        if iniciado["thread"].get("ephemeral") is not True or iniciado.get("isolatedDynamicTools") is not True:
             raise _Erro("agente:cli")
         self._thread = iniciado["thread"]["id"]
         self.modelo = iniciado.get("model") or self.modelo
@@ -102,8 +106,12 @@ class SessaoCodex:
                 self._iniciar(instrucoes)
             if cancelar():
                 raise agentes.Cancelada
-            inicio = self._chamar("turn/start", {"threadId": self._thread, "input": [{"type": "text", "text": prompt}],
-                                                  "outputSchema": agentes._estrito(schema), "effort": effort})
+            pedido = {"threadId": self._thread, "input": [{"type": "text", "text": prompt}]}
+            if schema:
+                pedido["outputSchema"] = agentes._estrito(schema)
+            if effort:
+                pedido["effort"] = effort
+            inicio = self._chamar("turn/start", pedido)
             self._turno = inicio["turn"]["id"]
             texto = ""
             while True:

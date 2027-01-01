@@ -255,13 +255,20 @@ document.addEventListener('click', e=>{
   const ds=t.dataset;
   if(UI.q && t.closest('#list') && (ds.abrir||ds.irItem||ds.sel?.startsWith('rotina:'))){ limparFiltro(); renderSide(); }
   // boas-vindas
-  if(ds.x){ acaoExtra(ds.x, t); return; }
+  if(ds.x){ acaoExtra(ds.x, t, e); return; }
   if(ds.bv!==undefined){ bvAcao(ds.bv); return; }
   if(ds.bvesc){ BV.escolhidas.has(ds.bvesc)?BV.escolhidas.delete(ds.bvesc):BV.escolhidas.add(ds.bvesc); pintarBV(); return; }
   // menus e popovers
-  if(ds.ti!==undefined){ const a=($('#toast')._acoes||[])[+ds.ti]; $('#toast').classList.remove('on'); if(a&&a.fn) a.fn(); return; }
-  if(ds.mi!==undefined){ escolherMenu(+ds.mi, t); return; }
-  if(ds.emoji){ escolherEmoji(ds.emoji); return; }
+  if(ds.ti!==undefined){
+    const aviso=$('#toast'), a=aviso._acoes?.[+ds.ti];
+    const confirmar=a?.slack && escritaSlack.peloBotao(e,t,a.slack);
+    if(a?.slack && (!confirmar || !aviso.contains(t))) return;
+    aviso.classList.remove('on');
+    if(a?.fn) a.slack?a.fn(confirmar):a.fn();
+    return;
+  }
+  if(ds.mi!==undefined){ escolherMenu(+ds.mi, t, e); return; }
+  if(ds.emoji && t.closest('#emo')){ escolherEmoji(ds.emoji, escritaSlack.peloBotao(e,t,'reagir')); return; }
   if(ds.mencao){ escolherMencao(ds.onde, ds.mencao, ds.nome); return; }
   // linhas das listas
   if(ds.it){ e.stopPropagation(); const row=t.closest('[data-item]'); if(row) acaoItem(row.dataset.item, ds.it, t); return; }
@@ -355,12 +362,12 @@ document.addEventListener('click', e=>{
     else if(ds.mact==='mais') menuMensagem(alvo, t);
     return;
   }
-  if(ds.reacao){ const alvo=acharMsg(t); if(alvo) alternarReacao(alvo, ds.reacao); return; }
+  if(ds.reacao){ const alvo=acharMsg(t); if(alvo) alternarReacao(alvo,ds.reacao,escritaSlack.peloBotao(e,t,'reagir')); return; }
   if(ds.ver){ verImagem(ds.ver); return; }
   if(ds.baixar){ baixar(ds.baixar); return; }
   if(ds.arqslack){ const f=ARQ[ds.arqslack]; if(f&&f.permalink) send({action:'abrir', url:f.permalink}); return; }
   if(ds.fecharlb){ fecharLb(); return; }
-  if(ds.edsalvar){ salvarEdicao(); return; }
+  if(ds.edsalvar){ salvarEdicao(e); return; }
   if(ds.edcancelar){ cancelarEdicao(); return; }
   if(ds.antigas){ carregarAntigas(ds.antigas); return; }
   if(ds.recarregar){ const [ch,th]=ds.recarregar.split(':'); const c=CH[ds.recarregar]; if(c){ c.erro=null; c.carregando=true; }
@@ -379,7 +386,7 @@ document.addEventListener('click', e=>{
       mostrarPainel('thread'); renderTop(); renderRight();
     }
     if(ds.claude==='ajustar') menuAjustar(t, o); else claudeEscrever(o, null); return; }
-  if(ds.enviar){ enviar(ds.enviar); return; }
+  if(ds.enviar){ enviar(ds.enviar,e); return; }
   if(ds.rmanx){ const c=UI.comp[ds.onde]; if(c){ const a=c.arquivos.find(x=>x.id===ds.rmanx); if(a&&a.url) URL.revokeObjectURL(a.url);
     c.arquivos=c.arquivos.filter(x=>x.id!==ds.rmanx); pintarAnexos(ds.onde); pintarComposer(ds.onde); renderSide(); if(c.rotina) renderMain(); } return; }
   // aviso "fulano espera sua resposta" no topo do chat
@@ -533,6 +540,10 @@ document.addEventListener('change', e=>{
 document.addEventListener('keydown', e=>{
   const t=e.target;
   if(editorTarefa.open||editorRotina.open||editorAgente.open||dialogoRetorno.open||dialogoAtualizacao.open||dialogoPrevia.open) return;
+  // Segurar Enter no botão não conta como um segundo clique de confirmação.
+  if(e.key==='Enter' && e.repeat && t.matches?.('button[data-enviar],button[data-mi][data-armado],button[data-x="desagendar"]')){
+    e.preventDefault(); return;
+  }
   // num campo de texto, o Ctrl+Z é do próprio campo
   if((e.ctrlKey||e.metaKey) && !e.shiftKey && !e.altKey && /^z$/i.test(e.key) && D && !t.closest?.('input:not([type=checkbox],[type=radio]),textarea,[contenteditable]')){
     e.preventDefault(); desfazerUltima(); return;

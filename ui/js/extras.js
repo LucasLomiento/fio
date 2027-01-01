@@ -172,9 +172,10 @@ function menuMaisTarde(el, onde){
   }
   if(!ta.value.trim()){ toast(T`Escreva a mensagem na caixa primeiro`); focarComposer(onde); return; }
   if(c.rotina && !conferirRotina(c,ta.value)) return;
-  const origem={c,texto:ta.value,revisao:rascunhoDe(c)?.revisao};
-  const confirmar=c.doClaude?T`Revisei, agendar`:'';
-  const itens=opcoesMaisTarde().map(o=>({t:o.t, d:o.d, ic:ICON.clock, confirmar, fn:()=>agendarEnvio(onde,o.quando,origem)}));
+  const origem={c,revisao:revisaoEnvio(c,ta)};
+  const confirmar=c.doClaude?T`Revisei, agendar`:T`Agendar`;
+  const itens=opcoesMaisTarde().map(o=>({t:o.t,d:o.d,ic:ICON.clock,slack:'agendar',confirmar:confirmar+' · '+o.t,
+    fn:enviar=>agendarEnvio(onde,o.quando,origem,enviar)}));
   itens.push({t:T`Escolher dia e hora…`, ic:ICON.cal, fn:()=>abrirEscolha(onde,origem)});
   if(c.doClaude) itens.push('-', {nota:T`Revise o texto da IA antes de agendar.`});
   abrirMenu(el, itens, T`Enviar mais tarde`);
@@ -223,11 +224,12 @@ function pintarEscolha(reposicionar){
   }
   ((foco&&M.querySelector(foco))||(teclado?M.querySelector('.dchip.on'):null))?.focus();
 }
-function agendarEnvio(onde, quando, origem){
-  const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta) return;
-  if(origem && (c!==origem.c || ta.value!==origem.texto || rascunhoDe(c)?.revisao!==origem.revisao)){
+function agendarEnvio(onde, quando, origem, confirmar){
+  const c=UI.comp[onde], ta=$('#resp-'+onde); if(!confirmar||!c||!ta) return;
+  if(c!==origem?.c || revisaoEnvio(c,ta)!==origem.revisao){
     toast(T`A conversa ou o texto mudou. Confira antes de agendar.`); return;
   }
+  if(quando<agora()+120){ toast(T`Escolha um horário daqui a alguns minutos, pelo menos.`); return; }
   const txt=ta.value.trim();
   if(!txt){ toast(T`Escreva a mensagem na caixa primeiro`); return; }
   if(c.arquivos.length){ toast(T`Mensagem agendada vai só com texto: tire os arquivos para agendar`); return; }
@@ -236,7 +238,7 @@ function agendarEnvio(onde, quando, origem){
   const pedido='ag'+Date.now()+'-'+(++seqRascunho),revisao=rascunhoDe(c)?.revisao||'';
   c.agendando={pedido,quando,texto:txt,revisao};
   const vai=emListas(txt);
-  send({action:'agendar',revisao,exibicao:vai,channel:c.ch, thread_ts:c.th, texto:paraSlack(vai, c.mencoes), quando, pedido, ...(c.rotina?{rotina:c.rotina,data:c.data}:{})});
+  confirmar({revisao,exibicao:vai,channel:c.ch, thread_ts:c.th, texto:paraSlack(vai, c.mencoes), quando, pedido, ...(c.rotina?{rotina:c.rotina,data:c.data,titulo_hoje:c.tituloHoje}:{})});
   pintarComposer(onde);
 }
 function agendou(r){
@@ -250,18 +252,18 @@ function agendou(r){
       D.agendadas.itens=(D.agendadas.itens||[]).filter(x=>x.id!==r.id)
         .concat([{id:r.id,channel:c.ch,post_at:post,text:ag.texto,thread_ts:c.th||null}]);
     }
-    toast(r.aviso_local||T`Agendada para ${quandoFuturo(post)}${c.th?T` na thread`:T` em ${nomeConversa(c.ch)}`}`, r.id?[{t:T`Cancelar`, fn:()=>desagendar(c.ch, r.id)}]:[]);
+    toast(r.aviso_local||T`Agendada para ${quandoFuturo(post)}${c.th?T` na thread`:T` em ${nomeConversa(c.ch)}`}`, r.id?[{t:T`Cancelar`,slack:'desagendar',fn:confirmar=>desagendar(c.ch,r.id,confirmar)}]:[]);
   } else if(r.incerto) toast(T`${erroSlack(r.error)} O texto continua na caixa.`);   // pode ter agendado
   else toast(T`Não foi agendada. ${erroSlack(r.error)} O texto continua na caixa.`);
   if(onde) pintarComposer(onde);
   atualizarRascunhos();
 }
-function desagendar(ch, id){
-  if(AGD.cancelando || !D.slack_ok) return;
+function desagendar(ch, id, confirmar){
+  if(!confirmar || AGD.cancelando || !D.slack_ok) return;
   const x=listaAgendadas().find(i=>i.id===id && i.channel===ch);
   if(!x) return;
   AGD.cancelando={ch,id,th:x.thread_ts||null,texto:String(x.text||'').split('\n').map(textoPlano).join('\n')};
-  send({action:'desagendar',channel:ch,id});
+  confirmar({channel:ch,id});
   atualizarRascunhos();
 }
 function desagendou(r){
@@ -412,7 +414,7 @@ function frasePausa(ate){ const hoje=new Date(ate*1000).toDateString()===new Dat
 // ======================================================================
 // cliques (data-x) e o que chega da ponte
 // ======================================================================
-function acaoExtra(a, t){
+function acaoExtra(a, t, evento){
   const ds=t.dataset;
   if(a.startsWith('rotina-')){ acaoRotina(a,t); return; }
   if(a==='abrir-oferta'){ abrirOferta(ds.k); return; }
@@ -428,14 +430,21 @@ function acaoExtra(a, t){
   if(a==='agp-dia'){ const p=AGD.picker; p.dia=+ds.dia; if(p.auto) p.hora=horaSugerida(p.dia)||horaCheia(horaRetorno()); pintarEscolha(); return; }
   if(a==='agp-voltar'){ const o=AGD.picker&&AGD.picker.onde; AGD.picker=null; $('#menu').classList.remove('largo'); const b=$('#comp-'+o+' [data-x="mais-tarde"]'); if(b) menuMaisTarde(b, o); return; }
   if(a==='agp-ok'){
-    const p=AGD.picker; if(!p) return;
+    const p=AGD.picker, confirmar=escritaSlack.peloBotao(evento,$('#menu .agp [data-x="agp-ok"]'),'agendar');
+    if(!p || !confirmar) return;
     const q=quandoEscolha();
     // Se a janela passou a meia-noite aberta, o usuário precisa ver a nova data.
     if(q!==p.instante || hhmm(q)!==p.hora || q<agora()+120){ pintarEscolha(); return; }
     AGD.picker=null; fecharMenu(); $('#menu').classList.remove('largo');
-    agendarEnvio(p.onde,q,p.origem); return;
+    agendarEnvio(p.onde,q,p.origem,confirmar); return;
   }
-  if(a==='desagendar'){ const id=ds.id; if(armado('desag:'+id)){ UI.armado=null; desagendar(ds.ch, id); } else armar('desag:'+id, ()=>{['main','thread','rotina'].forEach(pintarAgendadas); if(UI.sel==='lista:rascunhos') renderMain();}); return; }
+  if(a==='desagendar'){
+    const id=ds.id, confirmar=escritaSlack.peloBotao(evento,t,'desagendar');
+    if(!confirmar) return;
+    if(armado('desag:'+id)){ UI.armado=null; desagendar(ds.ch,id,confirmar); }
+    else armar('desag:'+id,()=>{['main','thread','rotina'].forEach(pintarAgendadas); if(UI.sel==='lista:rascunhos') renderMain();});
+    return;
+  }
   if(a==='prontas'){ menuProntas(t, ds.onde); return; }
   if(a==='pr-editar'){ const p=prontas().find(x=>x.id===ds.id); if(!p) return; Object.assign(PRF, {id:p.id, t:nomeAuto(p)?'':p.titulo||'', x:p.texto}); renderAjustes($('#main'), true);
     const x=$('#pr-x'); if(x){ x.focus(); x.scrollIntoView({block:'center'}); } return; }

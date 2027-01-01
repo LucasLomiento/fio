@@ -26,11 +26,9 @@ class SessaoClaude:
     def _iniciar(self, base: str, effort: str):
         cmd = sistema.claude_cmd() + [
             "-p", "--model", self._modelo, "--effort", effort, "--verbose", "--input-format", "stream-json",
-            "--output-format", "stream-json", "--no-session-persistence", "--strict-mcp-config",
-            "--setting-sources", "", "--tools", "", "--disable-slash-commands",
+            "--output-format", "stream-json", *agentes.REGRAS_CLAUDE,
         ]
         env = claude._env()
-        env.update(CLAUDE_CODE_SAFE_MODE="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
         with self._estado:
             if self.fechada:
                 raise agentes.Cancelada
@@ -99,6 +97,8 @@ class SessaoClaude:
             evento = json.loads(linha)
             tipo = evento.get("type")
             if tipo == "system" and evento.get("subtype") == "init":
+                if evento.get("tools") or evento.get("mcp_servers"):
+                    raise OSError
                 self._modelo_real = evento.get("model")
             elif tipo == "system" and evento.get("subtype") == "compact_boundary":
                 self._esquema = ""  # a compactação pode ter descartado o último esquema

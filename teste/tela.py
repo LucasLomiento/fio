@@ -31,6 +31,7 @@ os.makedirs(os.path.join(DIR, "slack-perfil"))
 os.environ.update({
     "PATH": os.pathsep.join([os.path.join(AQUI, "teste", "bin-falso"), os.path.join(AQUI, "teste", "claude-falso"), os.environ["PATH"]]),
     "FIO_CODEX": os.path.join(DIR, "codex-inexistente"),
+    "CODEX_HOME": os.path.join(DIR, "codex"), "GEMINI_CLI_HOME": DIR, "CLAUDE_CONFIG_DIR": os.path.join(DIR, "claude"),
     "FIO_IDIOMA": "pt", "FIO_SEM_AVISO": "1", "FIO_ATUALIZACAO": "0", "FIO_SLACK_PORT": PORT,
     "XDG_DATA_HOME": os.path.join(DIR, "data"), "XDG_STATE_HOME": os.path.join(DIR, "state"), "FAKE_BIN_LOG": BIN_LOG,
     "FIO_SLACK_BIN": os.path.join(AQUI, "teste", "bin-falso", "slack"), "FIO_SLACK_PERFIL": os.path.join(DIR, "slack-perfil"),
@@ -370,6 +371,11 @@ def rodar():
     ok("o Claude escreve a mensagem na caixa", bool(na_tela("document.querySelector('#resp-rotina').value.trim()")) and not enviadas())
     para_janela.clear()
     na_tela("(document.querySelector('#resp-rotina').value = 'Hoje saiu a revisão', digitou('rotina'), document.querySelector('[data-enviar=rotina]').click(), 1)")
+    ok("o clique sintético não publica o rascunho", bool(na_tela("!UI.comp.rotina.enviando")) and not enviadas())
+    ok("o botão de envio recebe foco", na_tela("(document.querySelector('[data-enviar=rotina]').focus(), document.activeElement.matches('[data-enviar=rotina]'))"))
+    for evento in ("rawKeyDown", "char", "keyUp"):
+        b.cdp.call("Input.dispatchKeyEvent", {"type": evento, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13,
+                                              **({"text": "\r"} if evento == "char" else {})})
     ok("Enviar manda no Slack e marca a vez", ate(lambda: any(x.get("text") == "Hoje saiu a revisão" and x.get("channel") == "C0SALES" for x in enviadas()))
        and ate(lambda: any(v["como"] == "enviada" for v in store.data["rotinas"][rotina]["vezes"].values())) and bool(na_tela("document.querySelector('#rot-estado').textContent.includes('Enviada hoje')")))
     ok("e a confirmação fica só nela", not para_janela, str(para_janela)[:200])

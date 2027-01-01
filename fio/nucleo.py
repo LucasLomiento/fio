@@ -23,6 +23,7 @@ from .bridge import Bridge
 from .cdp import CDP
 from .chat import MAX_ARQUIVO, pasta_downloads
 from .idioma import T
+from .rotinas import titulo_do_dia
 from .store import Store
 from .tela import Tela
 
@@ -61,6 +62,8 @@ else:
         "~/.var/app/com.slack.Slack/config/Slack-fio" if _slack_flatpak()
         else "~/snap/slack/common/Slack-fio" if _slack_snap() else "~/.config/Slack-fio")
 PASTA_ENVIO = os.path.join(sistema.pasta_temporaria(), "fio-envio")
+# O protocolo da janela é separado do conjunto de propostas que a IA pode gerar.
+ESCRITA_SLACK = frozenset(("enviar_chat", "agendar", "desagendar", "reagir", "editar_msg", "apagar_msg"))
 
 
 def _bg(fn, *args):
@@ -222,9 +225,17 @@ class Nucleo:
             msg = json.loads(txt)
         except Exception:
             return
-        a = msg.get("action")
+        if not isinstance(msg, dict) or not isinstance(msg.get("action"), str):
+            return
+        a = msg["action"]
         if self.tela:
             self.tela.pediu(msg)
+        if a in ESCRITA_SLACK and msg.get("confirmado") is not True:
+            # Antes de preparar arquivos, abrir a thread de uma rotina ou chamar a ponte.
+            self._resultado({"acao": a, "pedido": msg.get("pedido"), "ts": msg.get("ts"),
+                             "id": msg.get("id"), "channel": msg.get("channel"), "ok": False,
+                             "error": T("Use o botão correspondente para confirmar a ação no Slack.")})
+            return
         if a == "pronto":
             if sistema.WINDOWS and self.bridge and not self._pronto and os.environ.get("FIO_SEM_PONTE") != "1":
                 _bg(self._slack_sozinho)
@@ -354,7 +365,8 @@ class Nucleo:
         elif a == "rotina_escrever":
             if self.bridge and msg.get("id"):
                 _bg(self.bridge.rotina_escrever, msg["id"], msg.get("notas", ""), msg.get("arquivos"),
-                    msg.get("instrucao"), msg.get("texto", ""), msg.get("revisao"), msg.get("desde"), msg.get("fora"))
+                    msg.get("instrucao"), msg.get("texto", ""), msg.get("revisao"), msg.get("desde"), msg.get("fora"),
+                    msg.get("incluir"))
         elif a in ("dispensar", "adiar", "etapa", "item"):
             try:
                 if a == "item":
@@ -513,8 +525,9 @@ class Nucleo:
                 def _ag(m=msg):
                     th = m.get("thread_ts")
                     try:
-                        if self._tem_titulo(m):      # a thread do dia precisa existir para receber depois
-                            th = (self.bridge.thread_da_rotina(self.store.data["rotinas"][m["rotina"]], m.get("data")) or {}).get("ts")
+                        rotina = self._rotina_do_envio(m)
+                        if rotina and rotina["titulo"]:      # a thread do dia precisa existir para receber depois
+                            th = (self.bridge.thread_da_rotina(rotina, m.get("data")) or {}).get("ts")
                             if not th:
                                 raise ValueError(T("A thread de hoje ainda não foi aberta. Envie agora ou agende depois que alguém abrir."))
                     except Exception as e:
@@ -643,8 +656,13 @@ class Nucleo:
                 descartar()
                 return falha(T("não consegui preparar os arquivos ({erro})", erro=e))
             th = m.get("thread_ts")
-            if self._tem_titulo(m):
-                t = self.bridge.abrir_thread_da_rotina(m["rotina"], m.get("data"))
+            try:
+                rotina = self._rotina_do_envio(m)
+            except ValueError as e:
+                descartar()
+                return falha(str(e))
+            if rotina and rotina["titulo"]:
+                t = self.bridge.abrir_thread_da_rotina(rotina, m.get("data"))
                 if not t.get("ok"):
                     descartar()
                     return falha(t.get("error"))
@@ -687,8 +705,18 @@ class Nucleo:
         else:
             gravar()
 
-    def _tem_titulo(self, m) -> bool:
-        return bool(m.get("rotina") and (self.store.data["rotinas"].get(m["rotina"]) or {}).get("titulo"))
+    def _rotina_do_envio(self, m):
+        """Canal e título revisados no clique. A outra janela pode ter alterado a rotina."""
+        rid = m.get("rotina")
+        if not rid:
+            return None
+        r = self.store.data["rotinas"].get(rid) or {}
+        canal = (r.get("destino") or {}).get("channel")
+        titulo = r.get("titulo") or ""
+        hoje = titulo_do_dia(titulo, dt.date.today())
+        if not canal or canal != m.get("channel") or hoje != m.get("titulo_hoje", ""):
+            raise ValueError(T("O destino mudou. Revise a mensagem antes de enviar."))
+        return {"id": rid, "destino": {"channel": canal}, "titulo": titulo, "titulo_hoje": hoje}
 
     def _rotina_foi(self, m, r, como, **extra):
         """A mensagem escrita na tela de uma rotina saiu: marca a vez e tira o rascunho dela."""

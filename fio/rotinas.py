@@ -80,9 +80,12 @@ def _pastas(lista, antes):
     for p in lista if isinstance(lista, list) else []:
         if not isinstance(p, str) or not p.strip():
             continue
+        original = p
         p = projetos.normal(p)[:1000]
+        if not p:
+            raise ValueError(T("Não consegui identificar a pasta do WSL. Escolha a pasta na lista ou cole o caminho do Explorador de Arquivos."))
         # a que já estava na rotina pode ter saído do lugar (um disco desligado): só avisa na hora de ler
-        if p not in antes and not (os.path.isabs(p) and os.path.isdir(p)):
+        if original not in antes and p not in antes and not (os.path.isabs(p) and os.path.isdir(p)):
             raise ValueError(T("Não achei esta pasta no computador: {pasta}", pasta=p))
         if p not in antes and os.path.dirname(p) == p:
             raise ValueError(T("{pasta} é o disco inteiro. Escolha a pasta do projeto.", pasta=p))
@@ -332,7 +335,7 @@ class RotinasMixin:
             dias = sorted({dt.date.fromisoformat(data) if data else hoje, hoje})
         except ValueError:
             dias = [hoje]
-        guardada = getattr(self, "_threads_rotina", {}).get((r["id"], hoje))
+        guardada = getattr(self, "_threads_rotina", {}).get((r["id"], canal, r["titulo"], hoje))
         if guardada:
             return guardada
         res = self._call(f"window.__FIO.chat({json.dumps(canal)}, null, 60, null, true)", timeout=45) or {}
@@ -345,9 +348,8 @@ class RotinasMixin:
                     return {"ts": m.get("thread_ts") or m["ts"], "de": m.get("userName"), "eu": bool(m.get("eu")), "t": float(m["ts"])}
         return None
 
-    def abrir_thread_da_rotina(self, rid: str, data: str | None = None) -> dict:
+    def abrir_thread_da_rotina(self, r: dict, data: str | None = None) -> dict:
         """No clique de enviar: acha a thread do dia ou publica o título. {ok, ts} ou {ok: False, error}."""
-        r = (self.store.data.get("rotinas") or {}).get(rid) or {}
         if not r.get("titulo"):
             return {"ok": True, "ts": None}
         if not self._slack():
@@ -356,15 +358,19 @@ class RotinasMixin:
             t = self.thread_da_rotina(r, data)
             if t:
                 return {"ok": True, "ts": t["ts"]}
-            titulo = _MENCAO.sub(r"<@\1>", titulo_do_dia(r["titulo"], dt.date.today()))
+            hoje = dt.date.today()
+            if r["titulo_hoje"] != titulo_do_dia(r["titulo"], hoje):
+                return {"ok": False, "error": T("O destino mudou. Revise a mensagem antes de enviar.")}
+            titulo = _MENCAO.sub(r"<@\1>", r["titulo_hoje"])
             p = self._call(f"window.__FIO.post({json.dumps(r['destino']['channel'])}, {json.dumps(titulo)}, null)") or {}
         except Exception as e:
             return {"ok": False, "error": str(e)[:160]}
         if not p.get("ok") or not p.get("ts"):
             return {"ok": False, "error": p.get("error") or T("sem resposta")}
         # se o texto falhar agora, a próxima tentativa entra nesta thread em vez de abrir outra
+        chave = (r["id"], r["destino"]["channel"], r["titulo"], hoje)
         self._threads_rotina = {**getattr(self, "_threads_rotina", {}),
-                                (rid, dt.date.today()): {"ts": p["ts"], "de": None, "eu": True, "t": float(p["ts"])}}
+                                chave: {"ts": p["ts"], "de": None, "eu": True, "t": float(p["ts"])}}
         return {"ok": True, "ts": p["ts"]}
 
     # ---- o que foi feito nos projetos ----
@@ -381,7 +387,8 @@ class RotinasMixin:
                 saida["thread_erro"] = str(e)[:160]
         if r.get("projetos"):
             lido = self._feito(r, desde)
-            saida.update(desde=lido["desde"], itens=projetos.para_tela(lido), projetos=lido["projetos"], cortados=lido["cortados"], faltam=lido["faltam"])
+            saida.update(desde=lido["desde"], itens=projetos.para_tela(lido), projetos=lido["projetos"],
+                         cortados=lido["cortados"], faltam=lido["faltam"], fontes=lido["fontes"])
         return saida
 
     def _feito(self, r: dict, desde: str | None = None) -> dict:
@@ -391,7 +398,9 @@ class RotinasMixin:
                 inicio = dt.datetime.combine(dt.date.fromisoformat(desde), dt.time()).timestamp()
             except ValueError:
                 pass
-        return {**projetos.feito(r["projetos"], inicio, bool(r.get("fundo"))), "desde": inicio}
+        modelo = relatorio.da_rotina(r)
+        assunto = modelo.titulo.strip("* ") if modelo else ""
+        return {**projetos.feito(r["projetos"], inicio, bool(r.get("fundo")), assunto=assunto), "desde": inicio}
 
     def canal_da_rotina(self, destino: dict) -> str:
         """O id da conversa. Uma pessoa com quem nunca se falou ainda não tem conversa: o Slack cria uma, vazia."""
@@ -451,7 +460,7 @@ class RotinasMixin:
             return []  # sem busca, as notas e o material selecionado ainda servem
 
     def rotina_escrever(self, rid: str, notas: str = "", arquivos=None, instrucao: str | None = None,
-                        rascunho: str = "", revisao=None, desde: str | None = None, fora=None):
+                        rascunho: str = "", revisao=None, desde: str | None = None, fora=None, incluir=None):
         """Só por clique: o texto desta vez, com o contexto, os modelos, as últimas enviadas e o que foi feito."""
         from . import claude
 
@@ -480,8 +489,9 @@ class RotinasMixin:
             fora = [x for x in fora or [] if isinstance(x, str)]
             if r.get("projetos"):
                 lido, fundo = self._feito(r, desde), bool(r.get("fundo"))
+                incluir = [x for x in incluir if isinstance(x, str)] if isinstance(incluir, list) else []
                 trabalho = {"desde": lido["desde"], "sobre": projetos.sobre(lido, fora), "faltam": lido["faltam"],
-                            "feito": projetos.para_claude(lido, fora, fundo)}
+                            "feito": projetos.para_claude(lido, fora, fundo, incluir=incluir)}
             elif modelo:
                 trabalho = {"desde": desde_quando(r)}
             if conectado and modelo and not fora:

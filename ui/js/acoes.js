@@ -122,10 +122,10 @@ function contextoAcao(p){ return [p.quem,p.kind==='pessoal'&&!p.o?'':p.onde].fil
 const CAMPOS_ROTINA=['nome','destino','repete','hora','tipo','contexto','texto','modelos','arquivos','quais','titulo','projetos','fundo'];
 function camposRotina(r){ return Object.fromEntries(CAMPOS_ROTINA.map(k=>[k,r[k]])); }
 function dadosRotina(a){
-  if(!a.id) return a.dados;
+  if(!a.id) return camposRotina(a.dados);
   // só o que ele propôs mudar: o resto é o de agora, que pode ter mudado depois da proposta
   const atual=D.rotinas?.[a.id]; if(!atual) throw Error(T`Esta rotina já foi removida.`);
-  return {...camposRotina(atual),...Object.fromEntries(a.mudou.map(k=>[k,a.dados[k]]))};
+  return {...camposRotina(atual),...Object.fromEntries(a.mudou.filter(k=>CAMPOS_ROTINA.includes(k)).map(k=>[k,a.dados[k]]))};
 }
 async function canalDaAcao(a){
   if(a.channel) return a.channel;
@@ -178,7 +178,7 @@ const FAZER={
 function rotinaFeita(a,id,antes){
   a.antes=antes;
   // volta só o que mudou aqui: o resto pode ter mudado depois
-  const mudou=a.mudou||[];
+  const mudou=(a.mudou||[]).filter(k=>CAMPOS_ROTINA.includes(k));
   a.desfazer=()=>feitoOuErro(antes?{action:'rotina_salvar',id,...camposRotina(D.rotinas?.[id]||antes),...Object.fromEntries(mudou.map(k=>[k,antes[k]]))}:{action:'rotina_excluir',id});
   a.ver=()=>selecionar('rotina:'+id);
 }

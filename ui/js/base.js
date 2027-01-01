@@ -38,7 +38,30 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 // No Linux pelo Electron (fioLocal) ou WebKit (window.webkit). No Windows pelo pywebview,
 // que só fica pronto depois do evento "pywebviewready": até lá as mensagens esperam na fila
 const FILA_PV = [];
+// Uma resposta da IA (mesmo com campos "action" e "confirmado") não é uma
+// ativação do botão. O navegador também gera click nativo no Enter e Espaço
+// do botão focado. A autorização vale só para o pedido criado por esse clique.
+function cliqueNativo(e){ return e instanceof MouseEvent && e.isTrusted; }
+const escritaSlack=(()=>{
+  const acoes=new Set(['enviar_chat','agendar','desagendar','editar_msg','apagar_msg','reagir']);
+  const aceitos=new WeakSet();
+  function peloBotao(e,botao,action){
+    if(!acoes.has(action) || e?.type!=='click' || e.currentTarget!==document || !cliqueNativo(e) ||
+       !botao?.matches('button:enabled') || e.target.closest('button')!==botao || !botao.getClientRects().length) return;
+    // Os anexos podem terminar de carregar depois de o clique acabar.
+    let usado=false;
+    return dados=>{
+      if(usado) return;
+      usado=true;
+      const msg={...dados,action,confirmado:true};
+      aceitos.add(msg);
+      send(msg);
+    };
+  }
+  return {peloBotao,permitida:msg=>!acoes.has(msg.action)||aceitos.delete(msg)};
+})();
 function send(msg){
+  if(!escritaSlack.permitida(msg)) return;
   const t = JSON.stringify(msg);
   try{
     if(window.fioLocal){ window.fioLocal.enviar(t); return; }

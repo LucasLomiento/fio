@@ -118,30 +118,19 @@ def _env() -> dict:
     for k in ("FIO_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
         env.pop(k, None)
     env["OMARCHY_AGENT_CLAUDE_HOME"] = ""
-    return env
+    return agentes.isolar_ambiente(env, "claude")
 
 
-def _cmd(system: str, prompt: Optional[str], modelo: str, schema: Optional[dict], arquivo_sistema: str = "") -> list[str]:
+def _cmd(system: str, modelo: str, schema: Optional[dict], arquivo_sistema: str = "") -> list[str]:
     cmd = sistema.claude_cmd() + ["-p",
            "--model", modelo,
-           "--no-session-persistence",
-           "--strict-mcp-config",
-           "--setting-sources", "",
-           "--tools", "",
+           *agentes.REGRAS_CLAUDE,
            "--output-format", "json"]
     # a linha de comando do Windows aguenta ~32 mil caracteres: lá o sistema vai por arquivo
     cmd += ["--system-prompt-file", arquivo_sistema] if arquivo_sistema else ["--system-prompt", system]
     if schema:
         cmd += ["--json-schema", json.dumps(schema).replace(json.dumps("português")[1:-1], json.dumps(idioma.nome())[1:-1])]
-    # Os lotes de pesquisa, prompts grandes e todas as chamadas no Windows vão pela entrada padrão.
-    return cmd if prompt is None or _pela_entrada(prompt) else cmd + [prompt]
-
-
-def _pela_entrada(prompt: str) -> bool:
-    return sistema.WINDOWS or len(prompt.encode("utf-8")) > GRANDE
-
-
-GRANDE = 100_000
+    return cmd
 
 
 _LIMITE = re.compile(r"usage limit|limit reached|rate.?limit|hit your limit|out of extra usage|limite de uso", re.I)
@@ -261,9 +250,10 @@ def _executar_claude(system: str, prompt: str, schema: Optional[dict], timeout: 
             fd, arq = tempfile.mkstemp(prefix="fio-sistema-", suffix=".txt")
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 f.write(system)
-        pela_entrada = cancelar is not None or _pela_entrada(prompt)
-        cmd = _cmd(system, None if pela_entrada else prompt, modelo, schema, arq)
-        p = agentes.rodar_cli(cmd, prompt if pela_entrada else "", _env(), timeout, cancelar)
+        # A entrada do Slack não pode virar uma opção da CLI, inclusive se começar com "--".
+        cmd = _cmd(system, modelo, schema, arq)
+        with tempfile.TemporaryDirectory(prefix="fio-claude-") as pasta:
+            p = agentes.rodar_cli(cmd, prompt, _env(), timeout, cancelar, cwd=pasta)
         if p.returncode != 0:
             return {"_erro": _erro_de(p)}
         out = json.loads(p.stdout)

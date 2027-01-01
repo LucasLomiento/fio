@@ -36,6 +36,7 @@ os.environ.update({
     "PATH": os.pathsep.join([os.path.join(AQUI, "teste", "bin-falso"), os.path.join(AQUI, "teste", "claude-falso"),
                              os.environ["PATH"]]),
     "FIO_IDIOMA": "pt", "FIO_SEM_AVISO": "1", "FIO_SLACK_PORT": str(PORT), "XDG_DATA_HOME": os.path.join(DIR, "data"),
+    "CODEX_HOME": os.path.join(DIR, "codex"), "GEMINI_CLI_HOME": DIR, "CLAUDE_CONFIG_DIR": os.path.join(DIR, "claude"),
     "FIO_RITMO_ESCALA": str(ESCALA), "FAKE_CLAUDE_LOG": LOG, "FIO_CADENCIA": "2",
     "FAKE_BIN_LOG": BIN_LOG, "FIO_SLACK_BIN": os.path.join(AQUI, "teste", "bin-falso", "slack"),
     "FIO_SLACK_PERFIL": os.path.join(DIR, "slack-perfil"), "XDG_STATE_HOME": os.path.join(DIR, "state"),
@@ -628,10 +629,13 @@ def rodar() -> int:
     ras = store.data["rascunhos"].get("r:" + rid) or {}
     ok("rotina: o Claude escreve quando pedem, e o texto espera a revisão", bool(ras.get("texto")) and ras.get("do_claude")
        and len(chamadas()) == antes + 1 and chamadas()[-1]["modelo"] == "sonnet" and len(enviadas()) == mandadas, str(ras)[:200])
-    n._mensagem(json.dumps({"action": "enviar_chat", "pedido": "r1", "channel": "C0GERAL", "texto": "Resumo de hoje", "exibicao": "Resumo de hoje",
+    n._mensagem(json.dumps({"action": "enviar_chat", "pedido": "sem-clique", "channel": "C0GERAL", "texto": "Rascunho", "rotina": rid, "data": hoje}))
+    ok("rotina: a ponte recusa envio sem confirmação", saidas[-1].get("pedido") == "sem-clique" and not saidas[-1]["ok"]
+       and len(enviadas()) == mandadas and store.data["rascunhos"]["r:" + rid] == ras)
+    n._mensagem(json.dumps({"action": "enviar_chat", "confirmado": True, "pedido": "r1", "channel": "C0GERAL", "texto": "Resumo de hoje", "exibicao": "Resumo de hoje",
                             "arquivos": [], "revisao": ras.get("revisao"), "rotina": rid, "data": hoje}))
     fim = time.time() + 20
-    while time.time() < fim and not any(x.get("acao") == "enviar_chat" for x in saidas):
+    while time.time() < fim and not any(x.get("pedido") == "r1" for x in saidas):
         time.sleep(0.2)
     v = store.data["rotinas"][rid]["vezes"].get(hoje) or {}
     ok("rotina: enviada pela tela, marca a vez e tira o rascunho", v.get("como") == "enviada" and bool(v.get("ts"))
@@ -643,8 +647,9 @@ def rodar() -> int:
     rid = saidas[-1].get("id")
     ok("relatório: antes de alguém abrir, não há thread", b.rotina_conferir(rid).get("thread") is None and len(enviadas()) == mandadas + 1)
     for i in (1, 2):
-        n._mensagem(json.dumps({"action": "enviar_chat", "pedido": f"t{i}", "channel": "C0GERAL", "texto": f"parte {i}", "exibicao": f"parte {i}",
-                                "arquivos": [], "revisao": "", "rotina": rid, "data": hoje}))
+        n._mensagem(json.dumps({"action": "enviar_chat", "confirmado": True, "pedido": f"t{i}", "channel": "C0GERAL", "texto": f"parte {i}", "exibicao": f"parte {i}",
+                                "arquivos": [], "revisao": "", "rotina": rid, "data": hoje,
+                                "titulo_hoje": store.snapshot()["rotinas"][rid]["titulo_hoje"]}))
         fim = time.time() + 20
         while time.time() < fim and not any(x.get("pedido") == f"t{i}" for x in saidas):
             time.sleep(0.2)

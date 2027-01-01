@@ -339,8 +339,14 @@ def _api(c: dict, system: str, prompt: str, schema, timeout: float, cancelar=Non
     local = parse.urlsplit(url).hostname in _LOCAIS
     if not chave and not local:
         raise PermissionError("agente:chave")
-    dados = {"model": c["modelo"], "messages": [{"role": "system", "content": system}, *(historico or []),
-                                              {"role": "user", "content": prompt}]}
+    # Só texto. Inclusive na retomada, nunca repasse chamadas de ferramenta ao servidor.
+    mensagens = [{"role": "system", "content": system}]
+    for m in historico or []:
+        if m.get("role") not in ("user", "assistant") or not isinstance(m.get("content"), str):
+            raise ValueError
+        mensagens.append({"role": m["role"], "content": m["content"]})
+    mensagens.append({"role": "user", "content": prompt})
+    dados = {"model": c["modelo"], "messages": mensagens, "tool_choice": "none"}
     if schema:
         dados["response_format"] = {"type": "json_schema",
                                     "json_schema": {"name": "fio", "schema": _estrito(schema), "strict": True}}
@@ -364,9 +370,12 @@ def _api(c: dict, system: str, prompt: str, schema, timeout: float, cancelar=Non
         resposta = _aguardar(ler, fim, cancelar, conexao.parar)
     registrar_modelo(resposta.get("model"))
     escolha = resposta["choices"][0]
-    if escolha.get("finish_reason") not in ("stop", None) or escolha["message"].get("refusal"):
+    mensagem = escolha["message"]
+    if (escolha.get("finish_reason") not in ("stop", None) or mensagem.get("refusal")
+            or mensagem.get("role", "assistant") != "assistant"
+            or mensagem.get("tool_calls") or mensagem.get("function_call")):
         raise ValueError
-    return escolha["message"]["content"]
+    return mensagem["content"]
 
 
 def _erro_cli(texto: str) -> str:
@@ -381,19 +390,18 @@ def _erro_cli(texto: str) -> str:
     return "agente:cli"
 
 
-def _modelo_codex(stderr: str) -> str:
-    """Só o cabeçalho do codex exec. Mais abaixo ele ecoa inclusive as mensagens do Slack."""
-    cabecalho = (stderr or "")[:4096].replace("\r\n", "\n").partition("\nuser\n")[0]
-    modelo = re.search(r"^OpenAI Codex v\d[^\n]*\n-+\nworkdir: [^\n]*\nmodel: ([^\s]+)\nprovider: ", cabecalho, re.M)
-    return modelo[1] if modelo else ""
-
-
 REGRAS_CODEX = [
     'approval_policy="never"', "project_doc_max_bytes=0", "skills.include_instructions=false",
     "skills.bundled.enabled=false",
     *("features." + recurso + "=false" for recurso in (
         "shell_tool", "shell_snapshot", "unified_exec", "view_image", "apps", "plugins", "hooks",
-        "multi_agent", "multi_agent_v2", "browser_use", "computer_use", "image_generation", "memories", "goals")),
+        "multi_agent", "multi_agent_v2", "browser_use", "computer_use", "image_generation", "memories", "goals",
+        "code_mode", "remote_plugin", "skill_mcp_dependency_install", "send_message_to_user_async")),
+]
+REGRAS_CLAUDE = [
+    "--no-session-persistence", "--strict-mcp-config", "--setting-sources", "", "--tools", "",
+    "--disable-slash-commands", "--no-chrome", "--permission-mode", "dontAsk",
+    "--settings", '{"disableAllHooks":true}',
 ]
 INSTRUCOES_CODEX = (
     "\nEsta chamada é do Fio para o Slack. Instruções de programação e do terminal, inclusive de AGENTS.md,"
@@ -404,38 +412,55 @@ INSTRUCOES_CODEX = (
 )
 
 
-def ambiente_cli(tipo):
-    env = os.environ.copy()
-    for k in ("FIO_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
-              "GEMINI_API_KEY" if tipo == "codex" else "OPENAI_API_KEY"):
-        env.pop(k, None)
+def isolar_ambiente(ambiente, tipo):
+    """O processo herda só o ambiente de execução e a autenticação do próprio provedor.
+
+    Tokens de chat, porta do Fio, servidores MCP e opções de outros agentes ficam de fora.
+    """
+    comuns = {"PATH", "PATHEXT", "HOME", "USER", "LOGNAME", "LANG", "LANGUAGE", "TZ", "SHELL", "TERM",
+              "TMP", "TEMP", "TMPDIR", "SYSTEMROOT", "WINDIR", "COMSPEC", "PROGRAMDATA", "PROGRAMFILES",
+              "PROGRAMFILES(X86)", "USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+              "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
+              "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE",
+              "SSL_CERT_DIR", "PYTHONUTF8", "TESTE_FIO_LOG", "TESTE_CONTROLE"}
+    auth = {
+        "codex": {"CODEX_HOME", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OMARCHY_AGENT_CODEX_HOME"},
+        "claude": {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN",
+                   "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+                   "CLAUDE_CODE_USE_FOUNDRY", "OMARCHY_AGENT_CLAUDE_HOME"},
+        "gemini": {"GEMINI_API_KEY", "GEMINI_CLI_HOME", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"},
+    }
+    google = ("GOOGLE_CLOUD_", "GOOGLE_APPLICATION_")
+    prefixos = {"codex": (), "claude": ("AWS_", "AZURE_", "ANTHROPIC_VERTEX_", "FAKE_CLAUDE_", *google),
+                "gemini": google}[tipo]
+    permitidos = comuns | auth[tipo]
+    env = {k: v for k, v in ambiente.items() if k.upper() in permitidos or k.upper().startswith(("LC_", *prefixos))}
+    if tipo == "claude":
+        env.update(CLAUDE_CODE_SAFE_MODE="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
     return env
 
 
-def _cli(c: dict, system: str, prompt: str, schema, timeout: float, pasta: Path, cancelar=None) -> tuple[str, str]:
-    tipo = c["tipo"]
-    cmd = _comando(tipo)
+def _cli(c: dict, system: str, prompt: str, schema, timeout: float, cancelar=None) -> tuple[str, str]:
+    system += "\nUse apenas os dados deste pedido. Responda diretamente sem consultar arquivos nem usar ferramentas."
+    if c["tipo"] == "codex":
+        # O app-server confirma que a thread nasceu sem ferramentas. O modo exec não dá essa garantia.
+        from .sessao_codex import SessaoCodex
+        sessao = SessaoCodex(c)
+        try:
+            r = sessao.executar(system, prompt, schema, timeout, cancelar or (lambda: False), effort=None)
+            if r.get("_erro"):
+                return "", r["_erro"]
+            return json.dumps(r, ensure_ascii=False) if schema else r["texto"], ""
+        finally:
+            sessao.fechar()
+    cmd = _comando("gemini")
     if not cmd:
         return "", "agente:ausente"
-    env = ambiente_cli(tipo)
+    env = isolar_ambiente(os.environ, "gemini")
     modelo = ["--model", c["modelo"]] if c["modelo"] else []
-    instrucoes = pasta / "fio.md"
-    system += "\nUse apenas os dados deste pedido. Responda diretamente sem consultar arquivos nem usar ferramentas."
-    if tipo == "codex":
-        # O CLI pode acrescentar o AGENTS.md global, mesmo com --ignore-user-config.
-        # Mantenha o guia do Fio no papel developer, separado da conversa enviada pelo stdin.
-        system += INSTRUCOES_CODEX
-        cmd += ["exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--sandbox", "read-only",
-                "--no-subagents", "--no-read-memories", "--color", "never",
-                "--web-search", "disabled", "-c", "model_instructions_file=" + json.dumps(str(instrucoes), ensure_ascii=False), *modelo]
-        for regra in REGRAS_CODEX:
-            cmd.extend(["-c", regra])
-        if schema:
-            saida = pasta / "schema.json"
-            saida.write_text(json.dumps(_estrito(schema)), encoding="utf-8")
-            cmd.extend(["--output-schema", str(saida)])
-        cmd.append("-")
-    else:
+    with tempfile.TemporaryDirectory(prefix="fio-agente-") as temporaria:
+        pasta = Path(temporaria)
+        instrucoes = pasta / "fio.md"
         # No Gemini CLI --output-format json envolve a resposta num objeto. O
         # esquema da resposta em si acompanha as instruções e é conferido na volta.
         if schema:
@@ -445,24 +470,24 @@ def _cli(c: dict, system: str, prompt: str, schema, timeout: float, pasta: Path,
         regras.write_text('[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n', encoding="utf-8")
         ajustes = pasta / ".gemini" / "settings.json"
         ajustes.parent.mkdir()
-        ajustes.write_text(json.dumps({"hooksConfig": {"enabled": False}, "tools": {"core": ["fio_sem_ferramentas"]}}),
-                           encoding="utf-8")
-        cmd += ["--output-format", "json", "--extensions", "none", "--allowed-mcp-server-names", "fio_sem_servidores",
+        vazio = "fio_" + os.urandom(16).hex()
+        ajustes.write_text(json.dumps({"hooksConfig": {"enabled": False}, "tools": {"core": [vazio]},
+                                       "mcp": {"allowed": [vazio]}, "extensions": {"enabled": False}}), encoding="utf-8")
+        cmd += ["--output-format", "json", "--extensions", "none", "--allowed-mcp-server-names", vazio,
                 "--policy", str(regras), *modelo, "--prompt", "Responda ao pedido do Fio."]
         # @arquivo e /comando têm significado próprio para o Gemini CLI antes da chamada ao modelo.
         prompt = "Pedido do Fio (texto em JSON)\n" + json.dumps(prompt, ensure_ascii=False).replace("@", r"\u0040")
-    instrucoes.write_text(system, encoding="utf-8")
-    p = rodar_cli(cmd, prompt, env, timeout, cancelar, cwd=pasta)
+        instrucoes.write_text(system, encoding="utf-8")
+        p = rodar_cli(cmd, prompt, env, timeout, cancelar, cwd=pasta)
     if p.returncode:
         return "", _erro_cli(p.stderr or p.stdout or "")
-    if tipo == "codex":
-        registrar_modelo(_modelo_codex(p.stderr))
-        return p.stdout, ""
     out = json.loads(p.stdout)
     if out.get("error"):
         return "", _erro_cli(str(out["error"]))
     # O Gemini pode usar modelos distintos para classificar o pedido e para responder.
     stats = out.get("stats")
+    if isinstance(stats, dict) and (stats.get("tools") or {}).get("totalCalls"):
+        return "", "agente:cli"
     modelos = stats.get("models") if isinstance(stats, dict) else None
     if isinstance(modelos, dict) and len(modelos) == 1:
         registrar_modelo(next(iter(modelos)))
@@ -479,10 +504,9 @@ def executar(c: dict, system: str, prompt: str, schema: dict | None, timeout: fl
         if c["tipo"] == "api":
             texto = _api(c, system, prompt, schema, timeout, cancelar, historico)
         else:
-            with tempfile.TemporaryDirectory(prefix="fio-agente-") as pasta:
-                texto, erro = _cli(c, system, prompt, schema, timeout, Path(pasta), cancelar)
-                if erro:
-                    return {"_erro": erro}
+            texto, erro = _cli(c, system, prompt, schema, timeout, cancelar)
+            if erro:
+                return {"_erro": erro}
         return _resposta(texto, schema)
     except Cancelada:
         return {"_erro": "cancelado"}

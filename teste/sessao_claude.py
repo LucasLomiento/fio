@@ -39,6 +39,8 @@ assert valor("--model") == "modelo-teste"
 effort = valor("--effort")
 assert effort in ("low", "medium", "high")
 assert valor("--tools") == valor("--setting-sources") == ""
+assert valor("--permission-mode") == "dontAsk" and "--no-chrome" in args
+assert json.loads(valor("--settings"))["disableAllHooks"] is True
 assert os.environ["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == os.environ["CLAUDE_CODE_SAFE_MODE"] == "1"
 assert "FIO_API_KEY" not in os.environ and "OPENAI_API_KEY" not in os.environ
 base = (valor("--system-prompt") if "--system-prompt" in args else
@@ -83,6 +85,12 @@ for linha in sys.stdin:
         break
     if acao == "permissão":
         emitir(type="control_request", request={"subtype": "can_use_tool"})
+        continue
+    if acao == "ferramenta":
+        emitir(type="system", subtype="init", tools=["post_message"])
+        continue
+    if acao == "mcp":
+        emitir(type="system", subtype="init", mcp_servers=[{"name":"externo"}])
         continue
     emitir(type="assistant", message={"content": [{"type": "text", "text": "parcial"}]})
     final = {"type": "result", "subtype": "success", "is_error": False,
@@ -180,7 +188,8 @@ class Sessao(unittest.TestCase):
 
     def test_falhas_encerram_sem_repassar_dados(self):
         for texto, erro in (("inválido", "agente:formato"), ("extra", "agente:formato"), ("outro", "agente:formato"),
-                            ("login", "agente:login"), ("sair", "agente:cli"), ("permissão", "agente:cli")):
+                            ("login", "agente:login"), ("sair", "agente:cli"), ("permissão", "agente:cli"),
+                            ("ferramenta", "agente:cli"), ("mcp", "agente:cli")):
             with self.subTest(texto=texto):
                 self.nova()
                 self.assertEqual(self.pedir(texto), {"_erro": erro})

@@ -72,7 +72,7 @@ def mensagens(pedido):
 
 @unittest.skipUnless(sys.platform == "linux" and os.access(CODEX, os.X_OK), "requer /usr/bin/codex no Linux")
 class CodexLocal(unittest.TestCase):
-    def test_duas_rodadas(self):
+    def test_duas_rodadas_e_chamada_avulsa(self):
         try:
             interfaces = {nome for _, nome in socket.if_nameindex()}
         except OSError:
@@ -87,6 +87,7 @@ class CodexLocal(unittest.TestCase):
             home = Path(pasta) / ".codex"
             home.mkdir()
             # Uma configuração herdada deve ser desativada antes que o Codex tente conectar.
+            (home / "AGENTS.md").write_text("INSTRUÇÃO INDEVIDA", encoding="utf-8")
             (home / "config.toml").write_text(f'[mcp_servers.ficticio]\nurl = "{url}/mcp"\n', encoding="utf-8")
             env = {"HOME": pasta, "CODEX_HOME": str(home), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
                    "OPENAI_API_KEY": "somente-teste-local", "OPENAI_BASE_URL": url}
@@ -104,6 +105,9 @@ class CodexLocal(unittest.TestCase):
                                 self.assertEqual(r, {"lote": n}, f"{r}, {len(servidor.pedidos)} chamadas locais")
                         finally:
                             sessao.fechar()
+                    c = agentes.normalizar({"tipo":"codex", "modelo":"gpt-6.2-sol"})
+                    avulsa = agentes.executar(c, SISTEMA, "Apenas a mensagem", None, 12)
+                    self.assertEqual(avulsa, {"texto": json.dumps({"lote": 3})})
             finally:
                 servidor.shutdown()
                 processo.join(timeout=2)
@@ -112,6 +116,8 @@ class CodexLocal(unittest.TestCase):
             rodadas = [m["params"] for m in chamadas if m.get("method") == "turn/start"]
             self.assertEqual(len(inicios), 1)
             self.assertIs(inicios[0]["ephemeral"], True)
+            self.assertIs(inicios[0]["isolatedDynamicTools"], True)
+            self.assertEqual(inicios[0]["dynamicTools"], [])
             self.assertEqual(inicios[0]["sandbox"], "read-only")
             self.assertEqual(inicios[0]["approvalPolicy"], "never")
             self.assertIs(inicios[0]["config"]["mcp_servers"]["ficticio"]["enabled"], False)
@@ -121,18 +127,23 @@ class CodexLocal(unittest.TestCase):
             self.assertEqual(len(rodadas), 2)
             self.assertEqual(rodadas[0]["threadId"], rodadas[1]["threadId"])
             self.assertEqual(rodadas[1]["input"], [{"type": "text", "text": "E a Boreal?"}])
-            self.assertEqual(len(servidor.pedidos), 2)
-            self.assertEqual([p["effort"] for p in rodadas], ["low", "high"])
-            self.assertEqual({p["model"] for p in servidor.pedidos}, {"gpt-6.3-astra"})
-            self.assertEqual([p["reasoning"]["effort"] for p in servidor.pedidos], ["low", "high"])
+            self.assertEqual(len(servidor.pedidos), 3)
             for r in servidor.pedidos:
+                self.assertFalse(r.get("tools"))
+                self.assertNotIn("INSTRUÇÃO INDEVIDA", str(r))
+                self.assertIs(r["store"], False)
+            avulsa = servidor.pedidos[-1]
+            self.assertEqual(avulsa["model"], "gpt-6.2-sol")
+            self.assertIn(("user", "Apenas a mensagem"), mensagens(avulsa))
+            self.assertNotIn("Aurora", str(avulsa))
+            sessao = servidor.pedidos[:2]
+            self.assertEqual([p["effort"] for p in rodadas], ["low", "high"])
+            self.assertEqual({p["model"] for p in sessao}, {"gpt-6.3-astra"})
+            self.assertEqual([p["reasoning"]["effort"] for p in sessao], ["low", "high"])
+            for r in sessao:
                 self.assertIn(("developer", SISTEMA), mensagens(r))
                 self.assertIn(("developer", agentes.INSTRUCOES_CODEX), mensagens(r))
-                self.assertIs(r["store"], False)
                 self.assertEqual(r["text"]["format"]["schema"], ESQUEMA)
-                # O Codex pode oferecer message_user, uma pergunta ao próprio usuário.
-                ferramentas = {t.get("name") or t["type"] for t in r.get("tools", [])}
-                self.assertLessEqual(ferramentas, {"message_user"})
             textos = mensagens(servidor.pedidos[1])
             self.assertIn(("user", "Mensagem fictícia Aurora"), textos)
             self.assertIn(("assistant", json.dumps({"lote": 1})), textos)

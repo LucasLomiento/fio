@@ -102,7 +102,8 @@ window.__consulta=function(json){
     i.fase=r.fase; i.onde=r.onde||'';
     if(r.q) i.buscas.push(r.q);
   } else if(r.ok){
-    i.texto=r.texto||''; i.fontes=r.fontes||[]; i.buscas=r.buscas||i.buscas; i.acoes=i.pesquisa?[]:r.acoes||[];
+    i.texto=r.texto||''; i.fontes=r.fontes||[]; i.buscas=r.buscas||i.buscas;
+    i.acoes=i.pesquisa||!Array.isArray(r.acoes)?[]:r.acoes.filter(a=>typeof a?.tipo==='string' && Object.hasOwn(FAZER,a.tipo));
     aposentarPropostas(i);
   } else i.erro=r.error||T`Não consegui responder agora. Tente de novo.`;
   if(dialogoConsulta.open && r.ok===undefined){

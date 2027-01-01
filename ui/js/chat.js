@@ -500,7 +500,8 @@ function acharMsg(el){
 function repintarOnde(onde){ pintarMensagens(onde); }
 
 // ---------- reações, editar, apagar ----------
-function alternarReacao(alvo, nome){
+function alternarReacao(alvo, nome, confirmar){
+  if(!confirmar) return;
   const {m, ch, th, onde}=alvo;
   // o nome exato (com o tom de pele): 👍🏽 e 👍 são reações diferentes no Slack
   const r=(m.reacoes||(m.reacoes=[])).find(x=>x.nome===nome);
@@ -508,7 +509,7 @@ function alternarReacao(alvo, nome){
   if(r){ r.eu=!tirar; r.n+=tirar?-1:1; if(r.n<=0) m.reacoes=m.reacoes.filter(x=>x!==r); }
   else m.reacoes.push({nome, n:1, eu:true, quem:[(D.me&&D.me.nomeCompleto)||T`você`]});
   repintarOnde(onde);
-  send({action:'reagir', channel:ch, ts:m.ts, nome:r?r.nome:emojiNome(nome), tirar, thread_ts:th});
+  confirmar({channel:ch, ts:m.ts, nome:r?r.nome:emojiNome(nome), tirar, thread_ts:th});
 }
 // a caixa mostra o texto decodificado; seqs guarda as sequências <…> que a mensagem já tinha
 // (como aparecem e como eram), para o salvar devolver só essas como sequências
@@ -524,15 +525,18 @@ function comecarEdicao(alvo){
   repintarOnde(alvo.onde);
   setTimeout(()=>{ const t=$('#edit-'+alvo.onde); if(t){ t.focus(); t.setSelectionRange(t.value.length,t.value.length); autoAltura(t); } },30);
 }
-function salvarEdicao(){
+function salvarEdicao(evento){
   const e=UI.editando; if(!e) return;
-  const t=$('#edit-'+e.onde); const novo=emListas((t?t.value:e.texto).trim());
+  const t=$('#edit-'+e.onde), botao=t?.closest('.editbox')?.querySelector('button[data-edsalvar]');
+  const confirmar=escritaSlack.peloBotao(evento,botao,'editar_msg');
+  if(!confirmar || botao.closest('.msg')?.dataset.ts!==e.ts) return;
+  const novo=emListas(t.value.trim());
   if(!novo){ toast(T`A mensagem não pode ficar vazia (use Apagar)`); return; }
   const texto=paraSlack(novo, e.mapa, e.seqs);
   const c=CH[chaveCH(e.ch,e.th)], m=c&&c.mensagens.find(x=>x.ts===e.ts);
   if(m){ m.text=texto.replace(/<@([UW][A-Z0-9]+)>/g,(x,id)=>{ const n=Object.keys(e.mapa).find(k=>e.mapa[k]===id); return n?`<@${id}|${n}>`:x; }); m.editada=true; }
   UI.editando=null; repintarOnde(e.onde);
-  send({action:'editar_msg', channel:e.ch, ts:e.ts, texto, thread_ts:e.th});
+  confirmar({channel:e.ch, ts:e.ts, texto, thread_ts:e.th});
 }
 function cancelarEdicao(){ const e=UI.editando; UI.editando=null; if(e) repintarOnde(e.onde); }
 function menuMensagem(alvo, el){
@@ -551,9 +555,10 @@ function menuMensagem(alvo, el){
     else itens.push({t:T`Lembrar se ninguém responder`, ic:ICON.clock, fn:()=>menuCobrar(alvo)});
     itens.push({t:T`Criar rotina com esta mensagem`, ic:ICON.repetir, fn:()=>rotinaDaMensagem(alvo)});
     itens.push({t:T`Editar mensagem`, ic:ICON.pen, fn:()=>comecarEdicao(alvo)});
-    itens.push({t:T`Apagar mensagem`, ic:ICON.trash, perigo:true, confirmar:T`Clique de novo para apagar`, fn:()=>{
+    itens.push({t:T`Apagar mensagem`, ic:ICON.trash, perigo:true, confirmar:T`Clique de novo para apagar`, slack:'apagar_msg', fn:confirmar=>{
+      if(!confirmar) return;
       const c=CH[chaveCH(ch,th)]; if(c) c.mensagens=c.mensagens.filter(x=>x.ts!==m.ts); repintarOnde(onde);
-      send({action:'apagar_msg', channel:ch, ts:m.ts, thread_ts:th}); toast(T`Mensagem apagada`); }});
+      confirmar({channel:ch, ts:m.ts, thread_ts:th}); toast(T`Mensagem apagada`); }});
   }
   abrirMenu(el, itens);
 }
@@ -631,6 +636,7 @@ function pintarComposer(onde){
     c.servidor=serv;
   }
   c.doClaude = !!(rs && rs.do_claude && serv && ta.value===serv);
+  if(c.armado && c.armado!==revisaoEnvio(c,ta)) c.armado=false;
   const oc=(D.ocupado||{})[k];
   const cl=$('#cl-'+onde);
   const sugestao=oc==='escrevendo'?`<span class="fb claude"><span class="spin"></span><span>${T`Escrevendo…`}</span></span>`
@@ -775,28 +781,36 @@ function pintarAnexos(onde){
 function lerArquivo(a){
   return new Promise((ok, erro)=>{ const fr=new FileReader(); fr.onload=()=>ok({nome:a.nome, mime:a.mime, b64:String(fr.result).split(',')[1]||''}); fr.onerror=erro; fr.readAsDataURL(a.file); });
 }
-async function enviar(onde){
+function revisaoEnvio(c,ta){
+  return JSON.stringify([c.ch,c.th,c.data,c.tituloHoje,ta.value,rascunhoDe(c)?.revisao,c.mencoes,c.arquivos.map(a=>a.id)]);
+}
+async function enviar(onde,evento){
   const c=UI.comp[onde], ta=$('#resp-'+onde); if(!c||!ta||c.enviando||c.agendando) return;
+  const confirmar=escritaSlack.peloBotao(evento,$('#env-'+onde),'enviar_chat');
+  if(!confirmar) return;
   const txt=emListas(ta.value.trim());
   if(!txt && !c.arquivos.length){ toast(T`Escreva algo ou anexe um arquivo`); return; }
   if(!D.slack_ok){ toast(T`O Slack não está conectado ao Fio`); return; }
   if(c.rotina && !conferirRotina(c,txt)) return;
-  if(c.doClaude && !c.armado){
-    c.armado=true; pintarComposer(onde); clearTimeout(c._t);
+  if(c.doClaude && c.armado!==revisaoEnvio(c,ta)){
+    c.armado=revisaoEnvio(c,ta); pintarComposer(onde); clearTimeout(c._t);
     c._t=setTimeout(()=>{ c.armado=false; pintarComposer(onde); }, 6000); return;
   }
   salvarRascunho(c);
   const revisao=rascunhoDe(c)?.revisao||'', texto=paraSlack(txt,c.mencoes);
-  const anexos=c.arquivos.slice();
+  const anexos=c.arquivos.slice(), {ch,th,data,tituloHoje}=c;
   c.armado=false; c.enviando=true; pintarComposer(onde);
   let arquivos=[];
   try{ arquivos=await Promise.all(anexos.map(lerArquivo)); }
   catch(e){ c.enviando=false; pintarComposer(onde); toast(T`Não consegui ler um dos arquivos`); return; }
+  if(ch!==c.ch||th!==c.th||data!==c.data||tituloHoje!==c.tituloHoje){
+    c.enviando=false; pintarComposer(onde); toast(T`O destino mudou. Revise a mensagem antes de enviar.`); return;
+  }
   const pedido='p'+Date.now()+'-'+(++seqRascunho), k=chaveCH(c.ch,c.th);
   // depois: a última mensagem antes do envio (para reconhecer a enviada sem o ts do Slack)
   ENVIOS[pedido]={c,revisao,anexos,k, texto:txt, arquivos:anexos.map(a=>a.nome), onde, depois:CH[k]?.mensagens.at(-1)?.ts||0};
   if(caixaDe(c)) pintarMensagens(onde, true);
-  send({action:'enviar_chat',pedido,channel:c.ch,thread_ts:c.th,texto,arquivos,revisao,...(c.rotina?{rotina:c.rotina,data:c.data,exibicao:txt}:{})});
+  confirmar({pedido,channel:ch,thread_ts:th,texto,arquivos,revisao,...(c.rotina?{rotina:c.rotina,data,titulo_hoje:tituloHoje,exibicao:txt}:{})});
 }
 // A mensagem enviada chegou na releitura: pelo ts que o Slack devolveu ou, com arquivos
 // (sem ts), por uma mensagem sua mais nova que a última de antes do envio.
@@ -896,9 +910,9 @@ function pintarEmojis(q){
   }
   $('#emo-g').innerHTML=h;
 }
-function escolherEmoji(nome){
+function escolherEmoji(nome,confirmar){
   const a=emoAlvo; fecharPop('#emo'); if(!a) return;
-  if(a.tipo==='reagir') alternarReacao(a.alvo, nome);
+  if(a.tipo==='reagir') alternarReacao(a.alvo, nome, confirmar);
   else inserir(a.onde, EMOJI[nome] ? EMOJI[nome] : ':'+nome+':');
 }
 
@@ -948,11 +962,22 @@ function abrirMenu(el, itens, titulo){
   M.classList.add('on'); posicionar(M, el);
   if(teclado) (M.querySelector('.cur:not([disabled])')||M.querySelector('[data-mi]:not([disabled])'))?.focus();
 }
-function escolherMenu(i, btn){
+function escolherMenu(i, btn, evento){
   const M=$('#menu'), it=(M._itens||[])[i]; if(!it || it.desab || it.nota) return;
-  if(it.confirmar && !btn.dataset.armado){ btn.dataset.armado='1'; btn.querySelector('span').textContent=it.confirmar; return; }
+  const confirmar=it.slack && escritaSlack.peloBotao(evento,btn,it.slack);
+  if(it.slack && (!confirmar || !M.contains(btn))) return;
+  if(it.confirmar && !btn.dataset.armado){
+    // Trocar o horário também troca qual botão pode confirmar o agendamento.
+    const anterior=M.querySelector('[data-mi][data-armado]');
+    if(anterior){
+      delete anterior.dataset.armado;
+      anterior.querySelector('span').textContent=M._itens[+anterior.dataset.mi].t;
+    }
+    btn.dataset.armado='1'; btn.querySelector('span').textContent=it.confirmar;
+    return;
+  }
   const msg=M._origem?.closest?.('.msg[data-ts]'), ts=msg?.dataset.ts, onde=msg?.dataset.onde;
-  fecharMenu(); it.fn && it.fn();
+  fecharMenu(); if(it.fn) it.slack?it.fn(confirmar):it.fn();
   // a ação redesenhou a mensagem (lembrete, edição): pelo teclado, o foco vai para a mensagem nova
   if(ts && UI.teclado && document.activeElement===document.body) $(`.msg[data-ts="${CSS.escape(ts)}"][data-onde="${onde}"]`)?.focus({preventScroll:true});
 }
