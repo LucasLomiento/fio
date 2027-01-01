@@ -767,9 +767,16 @@
       const conv=(channel,thread_ts,name,titulo,tarefas,mais={})=>({channel,thread_ts,name,titulo,mensagens:[],analise:{titulo,resumo:'',tarefas,feitas:[],outros:[],...mais}});
       D.pendencias={voce:[],outros:[],promessas:[]}; D.feitos={}; D.projeto_de={'D5:7.0':{nome:'Aurora',em:t0}}; D.ocupado={};
       D.pessoais={'ps:1':{key:'ps:1',texto:'Comprar <i>café</i>',criada:t0}};
-      D.seguidas={'C5:1.0':conv('C5','1.0','#ext-aurora-docs','Logo',[t(1,'Trocar o logo','1.0')],{outros:[{id:9,quem:'Bia Nunes',texto:'Revisar o logo'}],feitas:[{id:4,texto:'Mandar o logo antigo',dono:'eu',tipo:'pediram',origem:{ts:'1.5'},prova:{ts:String(t0-20)},feita_em:t0-20}]}),
+      const prova={channel:'D5',thread_ts:null,ts:String(t0-20),de:'Rui Campos',texto:'Recebi o logo, valeu!'};
+      D.seguidas={'C5:1.0':conv('C5','1.0','#ext-aurora-docs','Logo',[t(1,'Trocar o logo','1.0')],{outros:[{id:9,quem:'Bia Nunes',texto:'Revisar o logo'}],feitas:[{id:4,texto:'Mandar o logo antigo',dono:'eu',tipo:'pediram',origem:{ts:'1.5'},prova,feita_em:t0-20}]}),
         'C5:2.0':conv('C5','2.0','#ext-aurora-docs','Busca',[t(1,'Arrumar a busca','2.0')]), D5:conv('D5',null,'@Rui Campos','',[t(1,'Separar o app','7.0')]), C6:conv('C6',null,'#nimbus','Nimbus',[t(1,'Mandar as horas','8.0')])};
       D.historico={h:{key:'as:C9:1.0:2.0',tipo:'passou',texto:'trocar a capa',quem:'Rui Campos',channel:'C9',thread_ts:'1.0',conv:'#aurora-app',origem:{ts:String(t0-99)},feito_em:t0-10}};
+      const alvo=alvoOrigem(D.seguidas['C5:1.0'],prova), logo=todasFechadas().find(i=>i.key==='tar:C5:1.0:t4');
+      ok(alvo.channel==='D5' && !alvo.thread && alvo.msg===prova.ts,'a confirmação na direta não herda a thread do pedido');
+      const detalhe=document.createElement('div'); detalhe.innerHTML=detalheFechado(logo,true);
+      const link=detalhe.querySelector('.passo-fila[data-abrir="D5"]');
+      ok(logo.alvo.channel==='C5' && logo.alvo.thread==='1.0' && link?.dataset.msg===prova.ts && !link.dataset.thread,
+        'a tarefa continua na thread de origem e a confirmação abre na mensagem direta');
       const quantos=mensagens.length, quadros=(onde='.quadros')=>$$(onde+' .quadro').map(q=>$('.cab-quadro b',q).textContent+': '+$$('.texto-fila>span:first-child',q).map(x=>x.textContent).join(', '));
       clicar('[data-act="agrupar-fila"]'); $$('#menu button')[0].click();
       const abertas=()=>quadros('.agora>.quadros'), fechadas=()=>quadros('.concluidas-fila'), de=(n,l)=>l.find(x=>x.startsWith(n+': '))||'';
@@ -856,6 +863,10 @@
   clicar('#consulta-enviar');
   const cons=mensagens.at(-1);
   ok(cons.action==='consultar' && cons.q==='Quando é a entrega?' && !cons.historico.length && $('#consulta-enviar').textContent.includes('Parar'),'perguntar só por clique');
+  ok(/^[a-f0-9]{32}$/.test(cons.conversa) && cons.id!==cons.conversa && criarIdConversa()!==cons.conversa,
+    'cada janela inicia uma conversa com identificador aleatório separado do pedido');
+  ok(cons.effort==='medium' && !('modo' in cons || 'chamadas' in cons || 'minutos' in cons) &&
+    $('#consulta-agente').textContent.includes('sonnet'),'o padrão de perguntas é Sonnet com esforço médio, sem orçamentos por modo');
   window.__consulta({id:cons.id,fase:'buscando',q:'from:<@U1> entrega after:2026-07-01'});
   ok($('#consulta .trabalhando').textContent.includes('Procurando') && $('#consulta .procurou').textContent==='“entrega”, de Ana Prado, desde 01/07','mostra o que está procurando');
   dialogoConsulta.close();
@@ -867,15 +878,98 @@
     $$('#consulta .linha-fonte').length===2 && !$('#status .pronta'),'a resposta traz as fontes e não aceita HTML');
   filtrar('#consulta-q','E quem cuida?');
   tecla($('#consulta-q'),'Enter');
-  ok(mensagens.at(-1).historico.length===1 && mensagens.at(-1).historico[0].q==='Quando é a entrega?','a pergunta seguinte leva a anterior');
+  ok(mensagens.at(-1).historico.length===1 && mensagens.at(-1).historico[0].q==='Quando é a entrega?' &&
+    mensagens.at(-1).conversa===cons.conversa && mensagens.at(-1).id!==cons.id,'reabrir o diálogo continua a mesma conversa com outro pedido');
   clicar('#consulta-enviar');
   ok(mensagens.at(-1).action==='consulta_parar' && $('#consulta .err').textContent.includes('Você parou'),'parar');
   clicar('#consulta .resposta .fonte');
   ok(!dialogoConsulta.open && chatAberto()==='C1' && $$('#msgs .msg').some(m=>m.textContent.includes(origem.texto)),'a fonte abre a conversa na mensagem');
   window.__consulta({id:cons.id,ok:true,texto:'atrasada'});
   ok(CONSULTA.itens[0].texto.startsWith('Ficou'),'resposta repetida não troca a que já veio');
-  abrirConsulta(); clicar('#consulta-nova');
-  ok(!CONSULTA.itens.length && $('#consulta .exemplos'),'nova conversa limpa a anterior');
+  abrirConsulta();
+  {
+    const nivel=n=>clicar('#consulta-esforco [data-effort="'+n+'"]');
+    const enviar=q=>{ filtrar('#consulta-q',q); clicar('#consulta-enviar'); return mensagens.at(-1); };
+    const ultimo=s=>$('#consulta .consulta-item:last-child '+s);
+    filtrar('#consulta-q','rascunho ao configurar');
+    clicar('#consulta-agente');
+    ok(dialogoConsulta.open && editorAgente.open,'atalho de agente sobre a conversa');
+    clicar('#cancelar-agente');
+    ok(dialogoConsulta.open && $('#consulta-q').value==='rascunho ao configurar','configurar não perde a pergunta');
+    nivel('low');
+    ok(mensagens.at(-1).mudancas.vista.esforco==='low','o esforço fica salvo para as duas telas');
+    const ap=enviar('Conferir o período');
+    ok(ap.action==='consultar' && ap.effort==='low' && ap.conversa===cons.conversa && !('modo' in ap) &&
+      ap.historico.length===1 && ap.historico[0].q===cons.q && ap.itens.length===cons.itens.length && $('#consulta-opcoes').hidden,
+      'mudar o esforço preserva o histórico, as pendências e o modelo');
+    window.__consulta({id:ap.id,fase:'lendo',onde:'<img>'});
+    ok(!ultimo('img') && ultimo('.pesquisa-dados').textContent.includes('Esforço baixo'),'o nível fica visível por pergunta');
+    window.__consulta({id:ap.id,ok:true,texto:'Resposta da pesquisa.'});
+    const outra=enviar('Alguma mudança?');
+    ok(outra.historico.length===2 && outra.historico.at(-1).q===ap.q,'o histórico mantém a continuação');
+    const pesquisa={chamadas:2,max_chamadas:3,minutos:3,paginas:4,mensagens:71,threads:1,projetos:0,falhas:0,cortes:2,segundos:63,motivo:''};
+    window.__consulta({id:outra.id,fase:'pensando',pesquisa});
+    consultaAndando().avisoEm-=3000; relogioPesquisa();
+    const tempo=ultimo('.pesquisa-tempo').textContent;
+    ok(tempo==='1 min 6 s' && ultimo('.pesquisa-dados').textContent.includes('71 mensagens'),'entre avisos, só o tempo avança');
+    clicar('#consulta-enviar'); window.__consulta({id:outra.id,ok:true,texto:'resposta tardia'});
+    ok(mensagens.at(-1).action==='consulta_parar' && mensagens.at(-1).id===outra.id && ultimo('.err') && !ultimo('.resposta') &&
+      ultimo('.pesquisa-tempo').textContent===tempo,'parar descarta a resposta atrasada');
+    nivel('high');
+    const completa=enviar('Quantas páginas por projeto?');
+    ok(completa.effort==='high' && completa.conversa===cons.conversa &&
+      completa.historico.map(i=>i.q).join('|')===[cons.q,ap.q].join('|'),'esforço alto continua a conversa');
+    const fim={...pesquisa,projetos:5,falhas:1,motivo:'tempo'};
+    window.__consulta({id:completa.id,ok:true,pesquisa:fim,texto:'**Total geral**\n- 12 entregas [1]',fontes:CONSULTA.itens[0].fontes.slice(0,1)});
+    const aviso=ultimo('.pesquisa-parcial').textContent;
+    ok(aviso.includes('Cobertura parcial') && aviso.includes('O tempo acabou') && aviso.includes('2 itens') && aviso.includes('1 falha') &&
+      ultimo('.pesquisa-dados').textContent.includes('5 projetos') && ultimo('.resposta b').textContent==='Total geral' &&
+      ultimo('.resposta .fonte').dataset.abrir==='C1','o total mantém as evidências e explicita limites e cobertura parcial');
+    const original=cfg();
+    const testarPerfil=(url,modelo,perguntas)=>{
+      render({...D,config:{...original,agente:{tipo:'api',url,modelo,modelos:{perguntas}}}});
+      ok($('#consulta-esforco').hidden && $('#consulta-agente').textContent.includes(perguntas),'API mostra o modelo efetivo sem oferecer esforço');
+      const p=enviar('Pergunta à API');
+      ok(p.effort===null,'sem esforço para API genérica');
+      window.__consulta({id:p.id,ok:true,texto:'Nova resposta'});
+      return p.historico.length;
+    };
+    ok(testarPerfil('https://a.test','geral','especial')===0 && testarPerfil('https://a.test','outro','especial')===1 &&
+      testarPerfil('https://a.test','outro','diferente')===0 && testarPerfil('https://b.test','outro','diferente')===0 &&
+      $('#consulta .resposta b').textContent==='sexta','a troca de agente, modelo efetivo ou URL separa o histórico sem apagar a tela');
+    render({...D,config:original});
+    dialogoConsulta.close(); abrirConsulta();
+    ok($('#consulta-esforco [data-effort="high"]').getAttribute('aria-pressed')==='true','a preferência acompanha a janela');
+    nivel('medium');
+    const volta=enviar('E agora?');
+    ok(volta.conversa===cons.conversa && volta.historico.map(i=>i.q).join('|')===[cons.q,ap.q,completa.q].join('|'),
+      'voltar ao mesmo agente recupera a sua sequência sem o histórico da API');
+    window.__consulta({id:volta.id,ok:true,texto:'Confirmado.'});
+    filtrar('#consulta-q','rascunho da conversa anterior');
+    clicar('#consulta-nova');
+    ok(mensagens.at(-1).action==='consulta_nova' && mensagens.at(-1).conversa===cons.conversa &&
+      !CONSULTA.itens.length && !CONSULTA.rascunho && !$('#consulta-q').value && $('#consulta .exemplos'),
+      'nova conversa limpa histórico e rascunho e avisa o núcleo mesmo sem pedido em andamento');
+    const pendente=enviar('Pedido em andamento');
+    ok(!pendente.historico.length && pendente.conversa!==cons.conversa,'o próximo pedido tem conversa nova e nenhum histórico');
+    clicar('#consulta-nova');
+    ok(mensagens.at(-2).action==='consulta_parar' && mensagens.at(-2).id===pendente.id && mensagens.at(-1).action==='consulta_nova' &&
+      mensagens.at(-1).conversa===pendente.conversa,'nova conversa para o pedido antes de apagar seu contexto');
+    window.__consulta({id:pendente.id,ok:true,texto:'atrasada'});
+    ok(!CONSULTA.itens.length && !$('#consulta .resposta') && ![cons.conversa,pendente.conversa].includes(CONSULTA.conversa),
+      'uma resposta atrasada não entra em outra conversa nem reaproveita o identificador');
+    const antiga=enviar('Pesquisa em outra janela');
+    filtrar('#consulta-q','rascunho que fica');
+    render({...D,config:{...original,agente:{tipo:'claude',modelos:{escrita:'opus'}}}});
+    ok(consultaAndando()?.id===antiga.id,'mudar só o modelo de escrita não cancela a consulta');
+    render({...D,config:{...original,agente:{tipo:'codex',modelo:'teste'}}});
+    window.__consulta({id:antiga.id,ok:true,texto:'atrasada'});
+    ok(!consultaAndando() && !$('#consulta-opcoes').hidden && ultimo('.err') && !ultimo('.resposta') &&
+      $('#consulta-q').value==='rascunho que fica' && $('#consulta-agente').textContent.includes('teste'),
+      'a troca de modelo na outra janela libera o botão, preserva o rascunho e descarta a resposta antiga');
+    render({...D,config:original});
+    clicar('#consulta-nova');
+  }
   // ---------- pedir ao Claude: o que ele propõe só vale com o clique ----------
   const toque=el=>el.click(), mandadas=mensagens.length, rotinasAntes=D.rotinas, tick=()=>new Promise(r=>setTimeout(r));
   const cartao=(n=0)=>$$('#consulta .consulta-item:last-child .acao')[n], noCartao=(x,n=0)=>cartao(n).querySelector('[data-x="consulta-acao-'+x+'"]');
@@ -975,6 +1069,13 @@
   ok(mensagens.at(-1).action==='voltar_a_acompanhar','desfazer volta a acompanhar');
   pedir('Oi',[{tipo:'pausa',id:'rn',nome:'<img src=x>',sim:true}],'');
   ok(!$('#consulta img') && cartao().textContent.includes('<img'),'o cartão não aceita HTML');
+  {
+    const original=cfg(), anterior=CONSULTA.itens.at(-1).acoes[0];
+    render({...D,config:{...original,agente:{tipo:'gemini',modelo:'flash'}}});
+    const outro=pedir('Trocar a proposta',[{tipo:'pausa',id:'rn',nome:'Outra',sim:false,troca:true}]);
+    ok(!outro.historico.length && !anterior.estado,'outro agente não recebe nem substitui cartões do histórico anterior');
+    render({...D,config:original});
+  }
   clicar('#consulta-nova'); dialogoConsulta.close();
   D.rotinas=rotinasAntes; selecionar(null); mensagens.length=mandadas; delete COMP['c:C1']; delete DMNOME.D77; D.rascunhos={};
   $('#toast').classList.remove('on');
@@ -1022,6 +1123,31 @@
   ok(CHK===null && checagens()===checadas+1,'Ajustes aberto ao iniciar confere as conexões uma vez');
   UI.sel=selAntes;
   selecionar('ajustes');
+  {
+    const pedidos=()=>mensagens.filter(m=>m.action==='reiniciar_previa');
+    ok(!$('#aj-previa'),'a instalação normal não tem controle para reiniciar o teste');
+    D.previa_temporaria='false'; render(D);
+    ok(!$('#previa-reiniciar'),'só o booleano verdadeiro libera o controle da prévia');
+    D.previa_temporaria=true; render(D);
+    ok($('#aj-previa').textContent.includes('Ao fechar a janela') && $('#previa-reiniciar').textContent.includes('Reiniciar teste'),
+      'Geral avisa que fechar a janela da prévia apaga os dados do teste');
+    clicar('#previa-reiniciar');
+    ok(dialogoPrevia.open && document.activeElement===$('#previa-cancelar') && !pedidos().length &&
+      dialogoPrevia.textContent.includes('rascunhos e análises') && dialogoPrevia.textContent.includes('escolha de IA') &&
+      dialogoPrevia.textContent.includes('leitura automática') && dialogoPrevia.textContent.includes('ações no Slack'),
+      'a confirmação explica o que muda e recebe o foco em Cancelar');
+    render(D); clicar('#previa-cancelar'); clicar('#previa-confirmar');
+    ok(!dialogoPrevia.open && !pedidos().length,'cancelar ou confirmar fora do diálogo não reinicia');
+    clicar('#previa-reiniciar'); D.previa_temporaria=false; render(D); clicar('#previa-confirmar');
+    ok(!dialogoPrevia.open && !pedidos().length && !$('#aj-previa'),'a saída da prévia invalida uma confirmação em aberto');
+    DENTRO=true; D.previa_temporaria=true; render(D);
+    clicar('#previa-reiniciar'); clicar('#previa-fechar');
+    ok(!dialogoPrevia.open && !pedidos().length,'o X também cancela dentro do Slack');
+    clicar('#previa-reiniciar'); clicar('#previa-confirmar'); clicar('#previa-confirmar');
+    ok(!dialogoPrevia.open && pedidos().length===1 && Object.keys(pedidos()[0]).length===1,
+      'confirmar na tela interna envia um único pedido, sem dados da conta');
+    DENTRO=false; delete D.previa_temporaria; render(D);
+  }
   const pedidosAtualizacao=()=>mensagens.filter(m=>m.action==='atualizacao_instalar');
   ok($('#main [data-act="atu-instalar"]')&&!$('[data-act="atu-pasta"]'),'atualizações no Linux sem a pasta do Windows');
   renderStatus();
@@ -1349,6 +1475,33 @@
   await ate(()=>!!$('#exp-de'),'intervalo personalizado');
   clicar('[data-exp="dia"]');
   await ate(()=>!$('#exp-de') && !limitesDia().personalizado,'voltar ao dia inteiro');
+  // Salva na pasta temporária do teste. Sem chamar o agente nem consultar as contas.
+  abrirSecaoAjustes('conexoes');
+  for(const tipo of ['api','gemini','claude']){
+    clicar('#main [data-act="agente"]');
+    if(tipo==='claude'){
+      clicar('#agente-tipo input[value=api]');
+      ok(modeloAgente.value==='teste' && urlAgente.value==='https://example.test/v1' && $('#modelo-leitura').value==='rapido' &&
+        $('#modelo-escrita').value==='provedor/autor:1','ao voltar à API, a janela recupera o endereço e os modelos salvos');
+    }
+    clicar('#agente-tipo input[value="'+tipo+'"]');
+    if(tipo==='api'){
+      filtrar('#agente-modelo','teste');
+      clicar('#agente-modelos summary');
+      filtrar('#modelo-leitura','rapido');
+      filtrar('#modelo-escrita',' provedor/autor:1 ');
+      urlAgente.value='http://example.test/v1'; clicar('#salvar-agente');
+      await ate(()=>editorAgente.open && erroAgente.textContent.includes('HTTPS') && cfg().agente.tipo==='claude','uma URL remota sem HTTPS mantém a escolha anterior');
+      urlAgente.value='https://example.test/v1/';
+    }else ok(!modeloAgente.value && modelosFuncao.every(campo=>!campo.value),'os modelos da API não passam para '+tipo);
+    clicar('#salvar-agente');
+    await ate(()=>!editorAgente.open && cfg().agente.tipo===tipo,'salvou o agente '+tipo);
+    if(tipo==='api'){
+      ok(cfg().agente.modelo==='teste' && cfg().agente.url==='https://example.test/v1','a janela usa a configuração validada pelo núcleo');
+      const m=cfg().agente.modelos;
+      ok(m?.leitura==='rapido' && m.escrita==='provedor/autor:1' && Object.keys(m).length===2,'o núcleo salvou só as funções preenchidas');
+    }
+  }
   selecionar('lista:tarefas');
   clicar('.nova-tarefa');
   const antesDeSalvar=mensagens.length;
@@ -1500,6 +1653,19 @@
   filtrar('#guia','Seja breve. Use frases curtas.');
   render(D);
   ok($('#guia')===campoGuia && $('#meta-guia').textContent.endsWith('Editado por você'),'editar o guia mostra a marca sem refazer o campo');
+  {
+    const edicoes=()=>pedidosSimulados.filter(m=>m.action==='estilo_editar').map(m=>m.guia);
+    filtrar('#guia','Sem emojis.');
+    abrirConsulta();
+    ok(edicoes().join('|')==='Sem emojis.','abrir a consulta já salva a última edição do guia');
+    dialogoConsulta.close();
+    filtrar('#guia','Só minúsculas.');
+    selecionar('ajustes');
+    ok(edicoes().join('|')==='Sem emojis.|Só minúsculas.','trocar de tela salva o guia imediatamente e uma única vez');
+    selecionar('estilo');
+    filtrar('#guia','  '); $('#guia').blur();
+    ok(edicoes().length===2,'sair do guia em branco preserva o último texto salvo');
+  }
   // Texto para o Slack: & < > escapados; menções, canais e links continuam sequências do Slack.
   ok(paraSlack('a < b & c > d @Ana Prado <https://x.com/?a=1&b=2|R&D> <#C1|geral> @here',{'Ana Prado':'U1'})===
     'a &lt; b &amp; c &gt; d <@U1> <https://x.com/?a=1&amp;b=2|R&amp;D> <#C1|geral> <!here>','envio escapa o texto e mantém menções e links');
@@ -1854,6 +2020,105 @@
     ok(conexoesHTML().includes('Falta entrar na sua conta do Claude') && conexoesHTML().includes('entrar-claude'),'instalado: pede o login');
     aguardar('login',1); ok(conexoesHTML().includes('Esperando você entrar'),'e espera por ele');
     delete ESPERA.login; clearInterval(vigia); vigia=null;
+    // A escolha só muda quando o núcleo confirma a gravação.
+    { const original=D.config;
+      D.config={...original,perfis_agentes:{},padroes_claude:{leitura:'teste-leitura',estilo:'teste-estilo'},
+        padroes_agentes:{codex:{leitura:'gpt-rapido',perguntas:'gpt-pesquisa'},gemini:{notas:'pro'}}}; render(D);
+      ok($('#aj-cruzar_tarefas').getAttribute('aria-checked')==='true','confirmações entre conversas começam ligadas');
+      clicar('#aj-cruzar_tarefas');
+      ok(idas.at(-1).mudancas?.cruzar_tarefas===false,'desliga a conferência entre conversas');
+      const escolher=tipo=>clicar('#agente-tipo input[value="'+tipo+'"]');
+      const sugestoes=()=>{
+        modeloAgente.focus(); modeloAgente.click();
+        const modelos=listaModelo.hidden?[]:$$('[role=option]',listaModelo).map(o=>o.dataset.modelo).filter(Boolean);
+        tecla(modeloAgente,'Escape');
+        return modelos;
+      };
+      clicar('#main [data-act="agente"]');
+      ok(editorAgente.open && $('#agente-tipo input:checked').value==='claude' && $$('#agente-tipo input').length===4,
+        'Claude é o padrão, com quatro opções de agente');
+      clicar('#agente-modelos summary');
+      ok(modelosFuncao.length===6 && modelosFuncao.every(campo=>campo.getAttribute('aria-controls')===listaModelo.id && campo.maxLength===160)
+        && sugestoes().includes('haiku') && $('#modelo-estilo').placeholder==='teste-estilo' && $('#modelo-leitura').placeholder==='teste-leitura',
+        'os seis campos têm sugestões editáveis e os padrões enviados pelo núcleo');
+      filtrar('#agente-modelo','son');
+      ok(listaModelo.children.length===1 && modeloAgente.getAttribute('aria-expanded')==='true','digitar filtra as sugestões de modelo');
+      tecla(modeloAgente,'ArrowDown');
+      ok(document.getElementById(modeloAgente.getAttribute('aria-activedescendant')).dataset.modelo==='sonnet',
+        'a seta indica o modelo para o leitor de tela');
+      tecla(modeloAgente,'Enter');
+      ok(modeloAgente.value==='sonnet' && listaModelo.hidden && editorAgente.open,'Enter aplica a sugestão sem fechar o editor');
+      ok(modelosFuncao.every(campo=>campo.placeholder==='sonnet' && !campo.value),'o modelo geral aparece em cada função sem virar uma exceção');
+      clicar('#modelo-perguntas'); clicar('#agente-sugestoes [data-modelo=opus]');
+      ok($('#modelo-perguntas').value==='opus' && $('#agente-contagem').textContent==='(1)','clique muda apenas uma função');
+      clicar('#modelo-perguntas'); clicar('#agente-sugestoes [data-modelo=""]');
+      ok(!$('#modelo-perguntas').value && $('#modelo-perguntas').placeholder==='sonnet','escolher o padrão restaura o modelo herdado');
+      filtrar('#modelo-perguntas','nome inválido');
+      clicar('#agente-modelos summary'); clicar('#salvar-agente');
+      ok(erroAgente.textContent.includes('modelo') && $('#agente-modelos').open && document.activeElement===$('#modelo-perguntas'),
+        'um modelo inválido abre a seção e mostra qual função corrigir');
+      filtrar('#modelo-perguntas','opus');
+      escolher('codex');
+      ok(!modeloAgente.required && $('#agente-api').hidden && $('#agente-info').textContent.includes('codex') &&
+        $('#modelo-leitura').placeholder==='gpt-rapido' && $('#modelo-perguntas').placeholder==='gpt-pesquisa' &&
+        sugestoes().includes('gpt-pesquisa') && !sugestoes().includes('haiku'),'o Codex oferece os modelos por função do núcleo');
+      escolher('gemini');
+      ok(sugestoes().includes('flash') && $('#modelo-notas').placeholder==='pro','o Gemini sugere os próprios modelos');
+      escolher('claude');
+      ok($('#modelo-perguntas').value==='opus' && modeloAgente.value==='sonnet','trocar de agente preserva os campos até fechar o editor');
+      clicar('#cancelar-agente');
+      ok(!editorAgente.open && tipoAgente==='claude','cancelar mantém o agente anterior');
+      clicar('#main [data-act="agente"]');
+      ok(!modeloAgente.value && !$('#modelo-perguntas').value,'cancelar descarta as edições');
+      escolher('api');
+      clicar('#salvar-agente');
+      ok(modeloAgente.required && erroAgente.textContent && urlAgente.value===URL_API && sugestoes().length,'a API pede o modelo e sugere o endereço padrão');
+      filtrar('#agente-modelo','modelo-teste'); filtrar('#agente-url','');
+      escolher('gemini'); escolher('api'); clicar('#salvar-agente');
+      ok(!urlAgente.value && erroAgente.textContent.includes('endereço'),'apagar o endereço e trocar de agente não substitui o provedor pela OpenAI');
+      filtrar('#agente-url','https://example.test/v1');
+      ok(!sugestoes().length,'a lista de exemplos da OpenAI não aparece em outro endereço');
+      clicar('#agente-modelos summary');
+      filtrar('#modelo-resumos','teste'); filtrar('#modelo-resumos','');
+      render(D); clicar('#salvar-agente');
+      const p=idas.at(-1);
+      ok(p.action==='config' && p.pedido && JSON.stringify(p.mudancas)===JSON.stringify({agente:{tipo:'api',modelo:'modelo-teste',url:'https://example.test/v1'}}),
+        'a sincronização preserva os campos, apagar restaura o geral e só o agente ativo segue para o núcleo');
+      window.__resultado({acao:'config',pedido:p.pedido,ok:false,error:'Ajuste inválido'}); await esperar(0);
+      ok(editorAgente.open && erroAgente.textContent==='Ajuste inválido','o erro do núcleo mantém o editor aberto');
+      escolher('codex'); clicar('#salvar-agente');
+      const q=idas.at(-1);
+      ok(q.mudancas.agente.tipo==='codex' && !q.mudancas.agente.url && !q.mudancas.agente.modelo,'trocar de agente descarta a configuração da API');
+      render({...D,config:{...D.config,...q.mudancas}});
+      window.__resultado({acao:'config',pedido:q.pedido,ok:true}); await esperar(0);
+      window.__resultado({acao:'checar',agente:{tipo:'codex',ok:true,logado:null},claude:true,claude_logado:true});
+      ok(!editorAgente.open && $('#main').textContent.includes('execute codex') && !$('#main [data-act="entrar-claude"]') && $('#titulo-consulta').textContent==='Pedir ao Codex',
+        'a conta do Codex dispensa o login do Claude e o título acompanha a escolha');
+      ok(T`O Claude está lendo ${'Claude'}`==='O Codex está lendo Claude' && comNomeAgente('Claude Code')==='Claude Code','preserva nomes vindos do Slack e a fonte de histórico');
+      const ultima=D.ultimo_agente, chamada={tipo:'claude',funcao:'escrita',modelo:'modelo<teste>',guia:true,ok:true,t:agora()};
+      render({...D,ultimo_agente:chamada});
+      const status=()=>$('#main .ultima-chamada').textContent;
+      ok(status().includes('Última chamada concluída') && status().includes('Claude · modelo<teste> · Escrita · Com guia de escrita') &&
+        !$('#main .ultima-chamada teste'),'o histórico indica o agente usado, mesmo após a troca, e escapa o modelo');
+      render({...D,ultimo_agente:{...chamada,ok:false,guia:false,erro:'Falhou <teste>'}});
+      ok(status().includes('Falha na última chamada') && status().includes('Sem guia de escrita') && status().includes('Falhou <teste>'),
+        'a última falha informa se o guia foi incluído e escapa o erro');
+      render({...D,config:original,ultimo_agente:ultima});
+      ok($('#titulo-consulta').textContent==='Pedir ao Claude','voltar ao Claude restaura os rótulos');
+      // No Slack, só o endereço fica restrito à janela. Os modelos continuam editáveis.
+      DENTRO=true;
+      D.config={...original,perfis_agentes:{}};
+      abrirEditorAgente(); escolher('api');
+      ok(!$('#agente-janela').hidden && salvarAgente.hidden && !urlAgente.value && $('#agente-geral').hidden,
+        'sem API cadastrada, o Slack oferece abrir a janela e não sugere um endereço');
+      clicar('#cancelar-agente');
+      D.config.perfis_agentes.api={tipo:'api',url:'https://example.test/v1',modelo:'modelo-local'};
+      abrirEditorAgente(); escolher('api'); filtrar('#agente-modelo','novo-modelo');
+      ok(!salvarAgente.hidden && urlAgente.readOnly && urlAgente.value==='https://example.test/v1' &&
+         agenteDoEditor().modelo==='novo-modelo','no Slack, permite trocar o modelo da API sem editar o endereço');
+      clicar('#cancelar-agente');
+      DENTRO=false; D.config=original;
+    }
     // rotinas: exemplos
     D.slack_ok=true; selecionar('lista:rotinas');
     ok($$('.exemplo-rotina').length===3,'sem rotina, três exemplos');

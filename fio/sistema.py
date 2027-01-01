@@ -30,6 +30,15 @@ def pasta_dados() -> str:
     return os.path.expanduser("~/.local/share/fio")
 
 
+# Código de saída reconhecido apenas pelo lançador de teste local no Linux.
+REINICIAR_PREVIA = 42
+
+
+def previa_temporaria() -> bool:
+    return (not WINDOWS and os.getenv("FIO_PREVIA_TEMPORARIA") == "1"
+            and os.getenv("FIO_APP_ID") == "io.writechoice.fio.previa")
+
+
 def pasta_temporaria() -> str:
     return os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
 

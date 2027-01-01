@@ -30,6 +30,7 @@ BIN_LOG = os.path.join(DIR, "bin-falso.log")
 os.makedirs(os.path.join(DIR, "slack-perfil"))
 os.environ.update({
     "PATH": os.pathsep.join([os.path.join(AQUI, "teste", "bin-falso"), os.path.join(AQUI, "teste", "claude-falso"), os.environ["PATH"]]),
+    "FIO_CODEX": os.path.join(DIR, "codex-inexistente"),
     "FIO_IDIOMA": "pt", "FIO_SEM_AVISO": "1", "FIO_ATUALIZACAO": "0", "FIO_SLACK_PORT": PORT,
     "XDG_DATA_HOME": os.path.join(DIR, "data"), "XDG_STATE_HOME": os.path.join(DIR, "state"), "FAKE_BIN_LOG": BIN_LOG,
     "FIO_SLACK_BIN": os.path.join(AQUI, "teste", "bin-falso", "slack"), "FIO_SLACK_PERFIL": os.path.join(DIR, "slack-perfil"),
@@ -325,7 +326,30 @@ def rodar():
     para_janela.clear()
     na_tela("(document.querySelector('#faixa [data-sel=ajustes]').click(), 1)")
     ok("Ajustes confere as conexões e responde aqui", bool(na_tela("CHK?.slack_porta && !!document.querySelector('#main .aj')")) and not para_janela)
-    na_tela("(document.querySelector('[data-act=janela]').click(), 1)")
+    # A escolha vale nas duas superfícies. Passe pelos mesmos ciclos que antes desmontavam a aba.
+    na_tela("($('#aj-sec-conexoes').click(), $('#main [data-act=agente]').click(), 1)")
+    ok("o editor abre em Conexões dentro do Slack", na_tela("editorAgente.open && tipoEmEdicao === 'claude'") and not abertos)
+    na_tela("($('#agente-tipo input[value=codex]').click(), $('#agente-modelos').open=true, 1)")
+    ok("o Slack mostra os padrões do Codex por função", na_tela("$('#modelo-perguntas').placeholder === cfg().padroes_agentes.codex.perguntas"))
+    na_tela("($('#modelo-perguntas').value='modelo-teste', $('#salvar-agente').click(), 1)")
+    ok("a troca é salva sem abrir a janela", na_tela("!editorAgente.open && tipoAgente === 'codex'") and not abertos
+       and store.config()["agente"].get("modelos") == {"perguntas": "modelo-teste"})
+    na_tela("(abrirConsulta('Minha pergunta antes da troca'), $('#consulta-esforco [data-effort=high]').click(), 1)")
+    inicial = n.tela._onde
+    conversa = na_tela("CONSULTA.conversa")
+    for _ in range(2):
+        b._garantir_agente()
+    ok("a aba sobrevive aos ciclos e o botão do Slack muda de nome", inicial == n.tela._onde and b._call(aberta)
+       and b._call("document.querySelector('.fio-follow-btn')?.title") == "Acompanhar com o Codex"
+       and na_tela("$('#consulta-agente').textContent.includes('modelo-teste') && dialogoConsulta.open"))
+    na_tela("($('#consulta-agente').click(), $('#agente-tipo input[value=claude]').click(), $('#salvar-agente').click(), 1)")
+    ok("dá para voltar ao próprio Claude pelo diálogo", na_tela("!editorAgente.open && tipoAgente==='claude' && $('#consulta-agente').textContent.includes('sonnet')"))
+    b._garantir_agente()
+    ok("a troca preserva rascunho, conversa, esforço e seção", not para_janela and not abertos and inicial == n.tela._onde
+       and na_tela("CONSULTA.conversa") == conversa and na_tela("dialogoConsulta.open && $('#consulta-q').value==='Minha pergunta antes da troca'"
+       " && perfilConsulta().effort==='high' && UI.ajSecao==='conexoes'"))
+    na_tela("(novaConsulta(), dialogoConsulta.close(), $('#aj-sec-geral').click(), 1)")
+    na_tela("(document.querySelector('#main [data-act=janela]').click(), 1)")
     ok("a janela só abre por um pedido", ate(lambda: abertos) == ["janela"], str(abertos))
     b._call("(window.__teclas = [], document.addEventListener('keydown', e => window.__teclas.push(e.key)), 1)")
     na_tela("(['k', 'c'].forEach(key => document.body.dispatchEvent(new KeyboardEvent('keydown', {key, ctrlKey: true, bubbles: true, cancelable: true}))), document.body.dispatchEvent(new KeyboardEvent('keydown', {key: 'j', bubbles: true})), 1)")

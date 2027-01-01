@@ -66,7 +66,7 @@ document.addEventListener('click',e=>{
     if(v) irPara(v.lugar);
   };
   const passo=(pilha,andar)=>e=>{
-    const d=$('dialog[open]');
+    const d=$('#editor-agente[open]')||$('dialog[open]');
     if(!d && !UI[pilha].length) return;
     e.preventDefault();
     if(!d) andar();

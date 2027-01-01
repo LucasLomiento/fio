@@ -18,7 +18,7 @@ from typing import Callable, Optional
 
 import datetime as dt
 
-from . import assumidas, caderno, calendario, claude, historico, itens as partes, pendencias, porprojeto, segredos, sistema
+from . import agentes, assumidas, caderno, calendario, claude, entregas, historico, itens as partes, pendencias, porprojeto, segredos, sistema
 from .cdp import CDP, CDPError
 from .chat import ChatMixin
 from .consulta import ConsultaMixin
@@ -36,7 +36,9 @@ def carregar_agente() -> tuple[str, str]:
     idioma do ✦), o Slack já aberto troca o agente (sem número para lembrar de subir)."""
     with open(AGENT_JS, encoding="utf-8") as f:
         src = f.read()
-    textos = {"seguir": T("Acompanhar com o Claude"), "seguindo": T("Acompanhando esta conversa com o Claude"),
+    # O nome do provedor é configuração, não parte da versão do script. Se entrar no hash,
+    # mudar de IA desmonta o quadro inteiro do Fio no próximo ciclo do Slack.
+    textos = {"seguir": T("Acompanhar com o Fio"), "seguindo": T("Acompanhando esta conversa com o Fio"),
               "semId": T("Não consegui identificar esta conversa"),
               "semTela": T("O Fio não respondeu. Clique de novo no botão Fio.")}
     src = re.sub(r"const TXT = \{.*?\};", lambda _: f"const TXT = {json.dumps(textos, ensure_ascii=False)};", src, count=1)
@@ -247,6 +249,8 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
 
     def despedir(self):
         """O Fio vai fechar: tira o placar do Slack."""
+        self.parar_consulta()
+        self.limpar_consulta()
         self._placar = None
         self._mostrar_placar(timeout=1)
 
@@ -292,7 +296,9 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
             if not tem:
                 self.cdp.evaluate(self._agent_src, await_promise=False, timeout=10)
                 self._placar_novo.set()   # o agente novo começa sem o placar
-            me = self.cdp.evaluate("window.__FIO.me()", await_promise=False, timeout=8) or {}
+            seguir, seguindo = T("Acompanhar com o Claude"), T("Acompanhando esta conversa com o Claude")
+            me = self.cdp.evaluate(f"window.__FIO.rotulos({json.dumps(seguir)}, {json.dumps(seguindo)}); "
+                                   "window.__FIO.me()", await_promise=False, timeout=8) or {}
             if not me.get("userId") or not me.get("hasToken") or me.get("erroLogin"):
                 # saiu da conta, a sessão venceu ou o Slack recusou o token: o que ficou da sessão anterior não
                 # vale mais. Nada a ler, e Conexões pede para entrar na conta
@@ -323,23 +329,27 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         return self.cdp.evaluate(expr, await_promise=True, timeout=timeout)
 
     # ---- nomes --------------------------------------------------------------
-    def _resolver(self, texts: list[str]) -> dict:
+    def _resolver(self, texts: list[str], timeout=25) -> dict:
         ids = sorted({m for t in texts for m in _MENTION.findall(t or "")})
         if not ids:
             return {}
         try:
-            return self._call(f"window.__FIO.names({json.dumps(ids)})") or {}
+            return self._call(f"window.__FIO.names({json.dumps(ids)})", timeout=timeout) or {}
         except Exception:
             return {}
 
-    def _preparar(self, msgs: list[dict]) -> list[dict]:
-        names = self._resolver([m.get("text", "") for m in msgs] + [p.get("text") or "" for m in msgs for p in m.get("partilha") or []])
+    def _preparar(self, msgs: list[dict], *, timeout=25) -> list[dict]:
+        nomes = [m.get("text", "") for m in msgs] + [p.get("text") or "" for m in msgs for p in m.get("partilha") or []]
+        names = self._resolver(nomes, timeout=timeout)
         eu = self._me.get("userId")
         for m in msgs:
             m["eu"] = bool(eu and m.get("user") == eu)
             marquei = m["eu"] and sorted(set(_MENTION.findall(m.get("text") or "")) - {eu})
             if marquei:
                 m["marquei"] = marquei   # de quem a sua pergunta espera resposta
+            # O Slack às vezes substitui o link por um rótulo. Guarde o destino antes de expandir.
+            if "|" in m.get("text", "") and entregas.links(m["text"]):
+                m.setdefault("comentario", m["text"])
             m["text"] = _expand(m.get("text", ""), names)
             for p in m.get("partilha") or []:
                 p["raw"], p["text"] = p.get("text") or "", _expand(p.get("text") or "", names)
@@ -381,14 +391,16 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         self.store.chat_add(k, "eu", pergunta.strip())
         self._marcar(k, "pensando")
         try:
+            memoria = caderno.texto(c["caderno"], k, self.store.data["feitos"], self._nome()) if c.get("caderno") else ""
             r = claude.perguntar(self._nome(), self._rotulo(c), c.get("mensagens", []),
-                                 c.get("analise"), c.get("chat", []), pergunta.strip())
+                                 c.get("analise"), c.get("chat", []), pergunta.strip(), memoria=memoria,
+                                 resumo_chat=c.get("resumo_chat") or "")
             if r.get("_erro"):
                 _log("pergunta ao Claude", RuntimeError(r["_erro"]))
                 self.store.chat_add(k, "claude", T("Não consegui responder agora: {motivo}.", motivo=claude.explicar(r["_erro"])),
                                     erro=True)
             else:
-                self.store.chat_add(k, "claude", r.get("texto") or T("(sem resposta)"))
+                self.store.chat_add(k, "claude", r.get("texto") or T("(sem resposta)"), resumo_chat=r.get("resumo_chat"))
         finally:
             self._marcar(k, None)
 
@@ -409,7 +421,8 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         pausa = self.store.data.get("claude_pausa") or {}
         if pausa.get("conta") and float(pausa.get("ate") or 0) > time.time():
             # sem login no Claude: nem lê as centenas de mensagens que ele não vai poder estudar
-            self.store.evento(T("Instale o Claude Code para criar o guia de escrita") if pausa.get("instalar")
+            self.store.evento(claude.explicar(pausa["erro"]) if pausa.get("erro") else
+                              T("Instale o Claude Code para criar o guia de escrita") if pausa.get("instalar")
                               else T("Entre na sua conta do Claude para criar o guia de escrita"))
             self.on_change()
             return
@@ -921,18 +934,32 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         if c.get("notas"):   # só as notas da última semana para cá: as antigas já tiveram a sua vez
             last = max(float(last), float(c.get("adicionado") or time.time()) - pendencias.SETE_DIAS)
         # canal: até onde as respostas de cada thread já foram lidas (resposta nova em thread antiga não se perde)
-        conhecidas = {} if th else (c.get("threads") or {})
+        conhecidas = {} if th else dict(c.get("threads") or {})
+        abertas = set()
+        if not th and last and not c.get("notas"):
+            # Guarde o ponteiro da thread enquanto o pedido estiver em aberto. Uma mensagem nova
+            # no canal pode adiantar last_ts para além de uma resposta a um pedido de semanas atrás.
+            for t in (c.get("caderno") or {}).get("tarefas") or []:
+                o = t.get("origem") or {}
+                raiz = o.get("thread_ts") or o.get("ts")
+                if (raiz and t.get("status") == "aberta" and f"{ch}:{raiz}" not in self.store.data["seguidas"]
+                        and not caderno.feita(k, t, self.store.data["feitos"])):
+                    abertas.add(raiz)
+                    conhecidas.setdefault(raiz, str(last))
+        extra = ", true" if inteira else ""
+        if abertas:
+            extra = f", {json.dumps(inteira)}, {json.dumps(sorted(abertas))}"
         try:
             h = self._call(f"window.__FIO.history({json.dumps(ch)}, {json.dumps(str(last))}, "
-                           f"{json.dumps(th)}, {json.dumps(conhecidas)}{', true' if inteira else ''})", timeout=40)
+                           f"{json.dumps(th)}, {json.dumps(conhecidas)}{extra})", timeout=40)
         except Exception:
             return 0
         self._buscado[k] = time.time()
         if not h or not h.get("ok"):
             return 0
         if not th and isinstance(h.get("threads"), dict):
-            limite = time.time() - 8 * 86400   # o agente só olha a última semana do canal
-            c["threads"] = {r: v for r, v in {**conhecidas, **h["threads"]}.items() if float(r) > limite}
+            limite = time.time() - 8 * 86400
+            c["threads"] = {r: v for r, v in {**conhecidas, **h["threads"]}.items() if r in abertas or float(r) > limite}
         seg = self.store.data["seguidas"]
         # mensagem já guardada e editada depois no Slack (o prazo corrigido): o texto novo volta para a fila do
         # Claude. A que o Fio não guardou (de antes de acompanhar) fica de fora
@@ -1212,30 +1239,55 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
             return False
         ctx_txt, novas_txt, mapa = caderno.numerar(contexto, novas)
         lidas_antes = {m["ts"] for m in contexto} | ({m["ts"] for m in novas if m["ts"] not in pend} if modo in ("zero", "rever") else set())
-        equipe = [p["nome"] for p in self.store.equipe()] if self.store.config().get("modo_lider") else []
+        cfg = self.store.config()
+        equipe = [p["nome"] for p in self.store.equipe()] if cfg.get("modo_lider") else []
+        texto = caderno.texto(cad, k, feitos, me_nome, zero=(modo == "zero"), sem_assunto=(modo == "rever"))
+        resumo = (c.get("analise") or {}).get("resumo")
+        if modo == "novas" and isinstance(resumo, str) and resumo.strip():
+            texto += "\nResumo da última leitura (as tarefas acima prevalecem): " + " ".join(resumo.split())[:1000]
+        opcoes = {}
+        if cfg["cruzar_tarefas"] and not c.get("notas"):
+            with self.store._lock:
+                # O ciclo pode atualizar o destino de um link enquanto o agente lê o pedido.
+                mapa = {n: m.copy() for n, m in mapa.items()}
+                opcoes = entregas.candidatas(self.store.data["seguidas"], k, feitos, mapa, len(contexto))
+        externas = "\n".join(f"{ref} · {op.linha}" for ref, op in opcoes.items())
         if not self._marcado(k):
             self._marcar(k, "lendo")
         try:
-            delta = claude.ler_notas(me_nome, caderno.texto(cad, k, feitos, me_nome, zero=(modo == "zero"), sem_assunto=(modo == "rever")),
-                                     ctx_txt, novas_txt, self._projetos_das_notas(c)) if c.get("notas") else \
-                claude.ler_conversa(me_nome, self._rotulo(c), caderno.texto(cad, k, feitos, me_nome, zero=(modo == "zero"),
-                                                                  sem_assunto=(modo == "rever")),
-                                        ctx_txt, novas_txt, equipe, primeira=(modo != "novas"),
-                                        passada=assumidas.para_o_claude(c["passada"], me_nome, caderno._data(c["passada"]["ts"])) if c.get("passada") else "")
+            if c.get("notas"):
+                delta = claude.ler_notas(me_nome, texto, ctx_txt, novas_txt, self._projetos_das_notas(c))
+            else:
+                passada = assumidas.para_o_claude(c["passada"], me_nome, caderno._data(c["passada"]["ts"])) if c.get("passada") else ""
+                delta = claude.ler_conversa(me_nome, self._rotulo(c), texto, ctx_txt, novas_txt, equipe,
+                                            primeira=(modo != "novas"), passada=passada, externas=externas)
         finally:
             if self.ocupado.get(k) == "lendo":
                 self._marcar(k, None)
         agora = time.time()
+        if self.store.data["seguidas"].get(k) is not c or cfg["agente"] != self.store.config()["agente"]:
+            return False   # a leitura terminou depois de parar de acompanhar ou trocar o agente
         if not isinstance(delta, dict) or delta.get("_erro"):
             erro = (delta or {}).get("_erro", "sem resposta") if isinstance(delta, dict) else "resposta estranha"
             self._falhou(c, k, str(erro), agora)
             return True
         try:
             # A pessoa pode ter concluído uma tarefa durante a leitura.
-            res = caderno.aplicar(cad, delta, mapa, k, self.store.data["feitos"], me_id, me_nome, self._nomes(msgs), agora,
-                                  zero=(modo == "zero"), relendo=(modo in ("zero", "rever")), lidas=lidas_antes,
-                                  andamento=self.store.data.get("andamento"))
-            c["caderno"] = cad
+            with self.store._lock:
+                if opcoes:
+                    atuais = {m["ts"]: m for m in c.get("mensagens") or []}
+                    if any(m["ts"] in atuais and atuais[m["ts"]] != m for m in mapa.values()):
+                        return False  # houve uma edição. A fila preserva a mensagem para a próxima leitura.
+                res = caderno.aplicar(cad, delta, mapa, k, self.store.data["feitos"], me_id, me_nome, self._nomes(msgs), agora,
+                                      zero=(modo == "zero"), relendo=(modo in ("zero", "rever")), lidas=lidas_antes,
+                                      andamento=self.store.data.get("andamento"))
+                c["caderno"] = cad
+                if opcoes and self.store.config()["cruzar_tarefas"]:
+                    outras = entregas.aplicar(self.store.data["seguidas"], k, self.store.data["feitos"], mapa, opcoes,
+                                              delta.get("entregas_externas"), agora)
+                    for destino, mudancas in outras.items():
+                        self._recalcular_visao(destino)
+                        self._avisar_conclusoes(destino, self.store.data["seguidas"][destino].get("name", destino), mudancas)
             if res["itens_novos"]:
                 self.store.tarefa_voltou(k, [t for t, _ in res["itens_novos"]])
             self.store.promessa_no_caderno(k, res["novas"])
@@ -1293,13 +1345,16 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
         self._avisar_itens_novos(k, c, res["itens_novos"])
         # em toda leitura (também na releitura das regras novas e no Reler do zero): o que foi fechado aparece na
         # Atividade, para você conferir e desfazer
+        self._avisar_conclusoes(k, nome, res)
+        self.store.limpar_feitos()   # o Claude já não vê o pedido: o "Já resolvi" dele não vale para o próximo
+        self.store.save()
+        return True
+
+    def _avisar_conclusoes(self, k, nome, res):
         for t in res["concluidas"]:
             self.store.evento(T("Concluída em {nome}: {tarefa}", nome=nome, tarefa=t["texto"][:70]), k)
         for t, i in res["itens_feitos"]:
             self.store.evento(T("Item feito em {tarefa}: {item}", tarefa=t["texto"][:60], item=i["texto"][:60]), k)
-        self.store.limpar_feitos()   # o Claude já não vê o pedido: o "Já resolvi" dele não vale para o próximo
-        self.store.save()
-        return True
 
     def _chaves_antigas(self) -> list:
         """Onde mais a chave antiga de uma tarefa aparece (adiar e lembretes já dados)."""
@@ -1321,12 +1376,13 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
             # sem login no Claude (ou ele não está instalado): não é falha da conversa. A leitura automática para e
             # tenta de novo a cada 10 min; Conexões vendo o login (ou um "Ler agora" que dá certo) volta na hora.
             # A conversa não marca falha: com a pausa tirada, ela é lida já, sem esperar os 5 min de uma falha
-            instalar = erro == claude.SEM_CLAUDE   # sem o Claude Code, a barra manda instalar, não entrar na conta
+            instalar = erro in (claude.SEM_CLAUDE, "agente:ausente")
             self.store.data["claude_pausa"] = {"ate": agora + SEM_CONTA * RITMO_ESCALA, "t": agora, "conta": True,
-                                               "instalar": instalar}
+                                               "instalar": instalar, **({"erro": erro} if erro in agentes.SEM_CONTA else {})}
             if not getattr(self, "_avisou_conta", False):
                 self._avisou_conta = True
-                self.store.evento(T("Instale o Claude Code para o Fio ler as conversas") if instalar
+                self.store.evento(claude.explicar(erro) if erro in agentes.SEM_CONTA else
+                                  T("Instale o Claude Code para o Fio ler as conversas") if instalar
                                   else T("Entre na sua conta do Claude para o Fio voltar a ler as conversas"), k)
         else:
             c["falhou_em"] = agora
@@ -2012,6 +2068,8 @@ class Bridge(ChatMixin, ExtrasMixin, ConsultaMixin, RotinasMixin):
             return False   # ainda fechado, ou abrindo
 
     def parar(self):
+        self.parar_consulta()
+        self.limpar_consulta()
         self._stop.set()
         self._acordar.set()
         if self.cdp:

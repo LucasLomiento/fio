@@ -654,8 +654,8 @@ function pintarComposer(onde){
   const aviso = !D.slack_ok ? `<span class="err">${T`Slack desconectado`}</span>${status?' · '+status:''}`
     : c.agendando ? `<span class="st"><span class="spin"></span>${T`Agendando para ${esc(quandoFuturo(c.agendando.quando))}…`}</span>`
     : oc==='escrevendo' ? `<span class="st"><span class="spin"></span>${T`O Claude está escrevendo a resposta…`}</span>`
-    : c.armado ? `<span class="warn">${T`Revise o texto do Claude e confirme o envio.`}</span>`
-    : c.doClaude ? `<span>${T`Sugestão do Claude. Revise antes de enviar.`}</span>`
+    : c.armado ? `<span class="warn">${T`Revise o texto da IA e confirme o envio.`}</span>`
+    : c.doClaude ? `<span>${T`Sugestão da IA. Revise antes de enviar.`}</span>`
     : status;
   atualizarTrecho(nota,aviso);
 }

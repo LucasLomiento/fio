@@ -33,7 +33,7 @@ function pendenciasDasChaves(ks){
 function escolhidas(a){ return pendenciasDasChaves(a.keys).filter(i=>!a.fora?.has(i.key)); }
 
 // ---------- em palavras ----------
-const COMO_ROTINA={claude:T`O Claude escreve quando você pedir`,texto:T`Texto pronto`,lembrete:T`Só lembra`};
+const COMO_ROTINA={get claude(){ return T`O Claude escreve quando você pedir`; },texto:T`Texto pronto`,lembrete:T`Só lembra`};
 function quandoTarefa(p){
   if(!p) return T`sem prazo`;
   const t=Date.parse(p.includes('T')?p:p+'T12:00')/1000;
@@ -243,9 +243,10 @@ function acaoDoCartao(qual,t){
   else if(qual==='ver'){ dialogoConsulta.close(); a.ver(); }
 }
 // uma correção ("muda para as 10h") aposenta a proposta anterior que ainda esperava o clique
-function aposentarPropostas(novas){
-  for(const n of novas) if(n.troca){
-    const velha=CONSULTA.itens.flatMap(i=>i.acoes||[]).filter(a=>!novas.includes(a) && a.tipo===n.tipo && (!a.estado||a.estado==='desfeito')).at(-1);
+function aposentarPropostas(atual){
+  for(const n of atual.acoes) if(n.troca){
+    const velha=CONSULTA.itens.filter(i=>i!==atual && i.perfil===atual.perfil).flatMap(i=>i.acoes||[])
+      .filter(a=>a.tipo===n.tipo && (!a.estado||a.estado==='desfeito')).at(-1);
     if(velha) velha.estado='trocada';
   }
 }

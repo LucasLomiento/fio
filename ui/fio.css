@@ -987,9 +987,25 @@ button.conv.busca{color:var(--fg);margin-top:6px}
 /* ---------- Perguntar ao Claude ---------- */
 #consulta{width:min(680px,100% - 32px);height:min(720px,100% - 48px)}
 #consulta.vazia{height:fit-content}
+#consulta .cab-editor{display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:5px}
 #consulta .cab-editor .row{gap:4px;flex-wrap:nowrap}
-#consulta .rodape-editor{border-top:0;padding-top:6px}
+#consulta-contexto{grid-column:1/-1}
+#consulta.vazia #consulta-contexto{display:none}
+#consulta .rodape-editor{border-top:0;padding-top:6px;max-height:60vh;overflow-y:auto;overscroll-behavior:contain}
 #consulta .rodape-editor p{margin-top:9px;font-size:12px}
+#consulta-opcoes{margin-bottom:10px;justify-content:space-between;gap:8px 14px}
+#consulta-agente{min-width:0;max-width:100%;min-height:32px}
+#consulta-agente .ic{flex:none}
+#consulta-agente span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#consulta-esforco{font-size:12.5px;gap:6px 10px}
+#consulta-esforco .segm button{font-size:12.5px;padding:4px 10px}
+#consulta-esforco[hidden],#consulta-opcoes[hidden]{display:none}
+#consulta .pesquisa-dados{overflow-wrap:anywhere;color:var(--muted);font-size:12.5px;margin-bottom:8px;font-variant-numeric:tabular-nums;user-select:text}
+#consulta .pesquisa-parcial{border-left:3px solid var(--warn);padding-left:10px;margin-bottom:10px}
+#consulta .pesquisa-parcial b{display:block;color:var(--warn)}
+#consulta .trabalhando{overflow-wrap:anywhere}
+#consulta .trabalhando .tx{min-width:0}
+#consulta .procurou span{overflow-wrap:anywhere;max-height:4.65em;overflow-y:auto}
 .caixa-consulta{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
 #consulta .caixa-consulta textarea{resize:none;min-height:36px;max-height:132px;padding-block:7px;overflow-y:auto}
 .caixa-consulta .btn{min-height:36px}

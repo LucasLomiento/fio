@@ -13,7 +13,7 @@ import threading
 import time
 from typing import Any
 
-from . import caderno, historico, idioma, itens, pendencias, pessoais, porprojeto, rotinas, sistema
+from . import agentes, caderno, historico, idioma, itens, pendencias, pessoais, porprojeto, rotinas, sistema
 from .idioma import T
 
 DATA_DIR = sistema.pasta_dados()
@@ -77,7 +77,9 @@ CONFIG_PADRAO = {
     "slack_sozinho": True,    # Windows: ao abrir o Fio, o Slack abre junto, já conectado (nucleo._slack_sozinho)
     "mostrar_no_slack": True, # quantas mensagens esperam você e o que é para hoje, na barra do topo do Slack
     "notas": True,           # a sua conversa com você mesmo no Slack vira tarefas (o Claude lê sozinho se claude_auto)
-    "claude_auto": True,     # o Haiku lê sozinho as novidades das conversas acompanhadas
+    "claude_auto": True,     # o agente lê sozinho as novidades das conversas acompanhadas
+    "agente": agentes.normalizar(None),
+    "cruzar_tarefas": True,  # confirmações entre conversas acompanhadas
     "estilo_auto": False,    # aprender o seu jeito sozinho: desligado (o Claude só por clique, em "Aprender agora")
     "idioma": "pt",          # pt | en | es: os textos do Fio e a língua em que o Claude resume (o que ele escreve segue a conversa)
     "texto": "normal",       # normal | grande
@@ -143,6 +145,11 @@ def _interpretar(texto: str) -> dict:
             d[k] = _novo(v)
     if antigo and d["me"].get("userId"):
         d["config"]["boas_vindas"] = True
+    if "agente" in d["config"]:
+        a = agentes.normalizar(d["config"]["agente"])
+        d["config"]["agente"] = agentes.normalizar({"tipo": "invalido"}) if agentes.validar(a) else a
+    if "perfis_agentes" in d["config"]:
+        d["config"]["perfis_agentes"] = agentes.perfis_salvos(d["config"]["perfis_agentes"])
     d["rotinas"] = {k: r for k, r in d["rotinas"].items() if rotinas.valida(r) and r.get("id") == k}
     try:
         _unificar_grupos(d)
@@ -210,6 +217,17 @@ def _idioma_do_aviso(texto: str | None):
     idioma.usar(achou and achou[1])
 
 
+def conversa_nova(channel, name, thread_ts=None, titulo=None, passada=None):
+    """Referência de uma conversa que ainda precisa da primeira leitura."""
+    return {
+        "channel": channel, "thread_ts": thread_ts, "name": name, "titulo": titulo,
+        "last_ts": 0, "analise": None, "atualizado": 0, "novas": 0,
+        "mensagens": [], "chat": [], "rascunho": None, "lido_ts": 0,
+        "adicionado": time.time(), "pendentes": [], "caderno": None, "lido_claude_em": 0,
+        **({"passada": passada} if passada else {}),
+    }
+
+
 class Store:
     def __init__(self):
         self._lock = threading.RLock()
@@ -221,6 +239,8 @@ class Store:
         self.novo = not any(os.path.exists(c) for c in (STATE_FILE, STATE_FILE + ".bak"))   # primeira vez neste computador
         self._load()
         idioma.usar(self.config()["idioma"])
+        agentes.configurar(self.config()["agente"])
+        idioma.definir_agente(agentes.nome())
 
     def _load(self):
         aviso, d, texto, bak = None, None, None, STATE_FILE + ".bak"
@@ -335,13 +355,7 @@ class Store:
             k = self.chave(channel, thread_ts)
             if k in self.data["seguidas"]:
                 return None
-            self.data["seguidas"][k] = {
-                "channel": channel, "thread_ts": thread_ts, "name": name, "titulo": titulo,
-                "last_ts": 0, "analise": None, "atualizado": 0, "novas": 0,
-                "mensagens": [], "chat": [], "rascunho": None, "lido_ts": 0,
-                "adicionado": time.time(), "pendentes": [], "caderno": None, "lido_claude_em": 0,
-                **({"passada": passada} if passada else {}),
-            }
+            self.data["seguidas"][k] = conversa_nova(channel, name, thread_ts, titulo, passada)
             self.evento(T("Acompanhando {nome}", nome=name) + (" (thread)" if thread_ts else ""), k)
             self.save()
             return k
@@ -525,9 +539,15 @@ class Store:
             editadas, tem, trocadas, voltam = {m["ts"]: m for m in msgs}, set(c.get("pendentes") or []), 0, []
             for m in c["mensagens"]:
                 e = editadas.get(m["ts"])
-                if e is None or e.get("text") == m.get("text"):
+                # A URL pode mudar sem que o rótulo visível do link mude.
+                if e is None or all(e.get(campo) == m.get(campo) for campo in ("text", "comentario", "partilha")):
                     continue
                 m["text"], trocadas = e.get("text") or "", trocadas + 1
+                for campo in ("comentario", "partilha"):
+                    if campo in e:
+                        m[campo] = e[campo]
+                    else:
+                        m.pop(campo, None)
                 if "mencionaMe" in e:
                     m["mencionaMe"] = bool(e["mencionaMe"])
                 if m["ts"] not in tem:   # o Claude já leu a versão antiga: a leitura vê que é uma correção
@@ -553,11 +573,13 @@ class Store:
             c["novas"] = novas
             self.save()
 
-    def chat_add(self, k: str, papel: str, texto: str, **extra):
+    def chat_add(self, k: str, papel: str, texto: str, resumo_chat: str | None = None, **extra):
         with self._lock:
             c = self.data["seguidas"].get(k)
             if c is None:
                 return
+            if papel == "claude" and isinstance(resumo_chat, str) and resumo_chat.strip():
+                c["resumo_chat"] = " ".join(resumo_chat.split())[:1000]
             c["chat"] = (c["chat"] + [{"papel": papel, "texto": texto, "t": time.time(), **extra}])[-MAX_CHAT:]
             self.save()
 
@@ -1065,12 +1087,40 @@ class Store:
 
     def set_config(self, mudancas: dict):
         with self._lock:
-            c = self.data.setdefault("config", {})
+            c = dict(self.data["config"])
             for k, v in (mudancas or {}).items():
                 if k in CONFIG_PADRAO:
                     c[k] = v
+            if "agente" in (mudancas or {}):
+                erro = agentes.validar(c["agente"])
+                if erro:
+                    raise ValueError(erro)
+                c["agente"] = agentes.normalizar(c["agente"])
+                # Ao voltar a outro agente, o editor recupera as escolhas dele, inclusive o modelo geral.
+                anterior = self.config()["agente"]
+                perfis = dict(c.get("perfis_agentes") or {})
+                if not agentes.validar(anterior):
+                    perfis[anterior["tipo"]] = anterior
+                perfis[c["agente"]["tipo"]] = c["agente"]
+                c["perfis_agentes"] = perfis
+                # A pausa por login ou cota pertence ao agente anterior.
+                pausadas = []
+                for conversa in self.data["seguidas"].values():
+                    if conversa.get("falhas") or conversa.get("falhou_em"):
+                        anterior = {k: conversa.pop(k) for k in ("falhas", "falhou_em", "erro_passageiro") if k in conversa}
+                        pausadas.append((conversa, anterior))
+                try:
+                    self._gravar({"config": c, "claude_pausa": None})
+                except OSError:
+                    for conversa, estado in pausadas:
+                        conversa.update(estado)
+                    raise
+                agentes.configurar(c["agente"])
+                idioma.definir_agente(agentes.nome())
+            else:
+                self.data["config"] = c
+                self.save()
             idioma.usar(c.get("idioma"))
-            self.save()
 
     def set_secoes(self, secoes: list[dict]) -> bool:
         with self._lock:

@@ -13,6 +13,7 @@ import datetime as dt
 import json
 import locale
 import os
+import re
 
 from . import sistema
 
@@ -20,6 +21,12 @@ PASTA = os.path.join(sistema.AQUI, "ui", "idiomas")
 IDIOMAS = {"pt": "português", "en": "inglês", "es": "espanhol"}
 _atual = "pt"
 _textos: dict[str, str] = {}
+_agente = "Claude"
+
+
+def definir_agente(nome: str):
+    global _agente
+    _agente = nome
 
 
 def usar(idioma: str | None):
@@ -54,6 +61,11 @@ def T(texto: str, **valores) -> str:
         dito = _textos.get(" ".join(meio.split()), meio)
         ini = texto.index(meio)
         texto = texto[:ini] + dito + texto[ini + len(meio):]
+    # Só o molde. Nunca substitua nomes em mensagens, títulos e outros valores do usuário.
+    if _agente != "Claude" and "Claude" in texto:
+        agente = ({"pt": "modelo da API", "en": "API assistant", "es": "asistente de la API"}[_atual]
+                  if _agente == "API" else _agente)
+        texto = re.sub(r"\bClaude\b(?! Code)", agente, texto)
     return texto.format(**valores) if valores else texto
 
 

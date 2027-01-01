@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 
-from . import atualizacao, claude, idioma, projetos, releases, sistema
+from . import agentes, atualizacao, claude, idioma, projetos, releases, sistema
 from . import tema as tema_mod
 from .bridge import Bridge
 from .cdp import CDP
@@ -86,6 +86,7 @@ class Nucleo:
         self._atualizacao_depois = None
         self._numero_oferta = 0
         self._reiniciar = None
+        self._reiniciar_previa = False
 
     def _ligar_ponte(self):
         """Liga a ponte com o Slack numa thread (FIO_SEM_PONTE=1 só mostra o estado guardado, para os testes)."""
@@ -232,6 +233,9 @@ class Nucleo:
             js = os.environ.get("FIO_TESTE_JS")  # só nos testes: abre uma tela específica para o print
             if js:
                 self._depois(900, lambda: self._rodar_js(js))
+        elif a == "reiniciar_previa" and sistema.previa_temporaria():
+            self._reiniciar_previa = True
+            self._sair()
         elif a == "refresh":
             threading.Thread(target=self._refresh_now, daemon=True).start()
         elif a == "copiar":
@@ -435,12 +439,22 @@ class Nucleo:
         # ---- preferências, favoritos, boas-vindas ----
         elif a == "config":
             mud = msg.get("mudancas") or {}
-            self.store.set_config(mud)
-            if "idioma" in mud:
+            try:
+                self.store.set_config(mud)
+            except (ValueError, OSError) as e:
+                self._resultado({"acao": a, "pedido": msg.get("pedido"), "ok": False,
+                                 "error": str(e) if isinstance(e, ValueError) else T("Não consegui salvar os ajustes.")})
+                return
+            if "agente" in mud:
+                self._checar_ultimo = None
                 if self.bridge:
-                    self.bridge.idioma_mudou()
-                if self.bandeja is not None and self.bandeja.ativa:
-                    self.bandeja.traduzir()
+                    self.bridge.agente_mudou()
+                    self.bridge._avisou_conta = False
+                    self.bridge.acordar()
+            if "idioma" in mud and self.bridge:
+                self.bridge.idioma_mudou()
+            if ("idioma" in mud or "agente" in mud) and self.bandeja is not None and self.bandeja.ativa:
+                self.bandeja.traduzir()
             if "notas" in mud and self.bridge:
                 self.bridge.acordar()
             if mud.get("modo_lider") and self.bridge:
@@ -448,6 +462,8 @@ class Nucleo:
             if "aparencia" in mud:
                 self._tema = tema_mod.carregar(mud["aparencia"])
             self._push(com_tema="aparencia" in mud)
+            if "agente" in mud:
+                self._resultado({"acao": a, "pedido": msg.get("pedido"), "ok": True})
         # ---- caderno da conversa ----
         elif a == "reler_zero":
             if self.bridge and msg.get("chave"):
@@ -466,7 +482,15 @@ class Nucleo:
                 _bg(self.bridge.buscar, msg["q"], int(msg.get("pagina") or 1))
         elif a == "consultar":
             if self.bridge:
-                _bg(self.bridge.consultar, msg.get("id"), str(msg.get("q") or ""), msg.get("historico") or [], msg.get("itens") or [])
+                sessao = self.bridge.iniciar_consulta(msg.get("id"), msg.get("conversa"))
+                if sessao:
+                    effort = msg.get("effort")
+                    sessao.effort = effort if effort in ("low", "medium", "high") else "medium"
+                _bg(self.bridge.consultar, msg.get("id"), str(msg.get("q") or ""), msg.get("historico") or [],
+                    msg.get("itens") or [], sessao)
+        elif a == "consulta_nova":
+            if self.bridge and isinstance(msg.get("conversa"), str):
+                self.bridge.limpar_consulta(msg["conversa"])
         elif a == "canal_de":       # a conversa direta com uma pessoa, sem abrir a tela dela
             if self.bridge:
                 def _canal(m=msg):
@@ -703,10 +727,12 @@ class Nucleo:
         uma a cada 2 s (a tela pode pedir de novo enquanto a anterior roda)."""
         with self._checar_trava:
             agora = time.time()
-            if self._checar_ultimo and agora - self._checar_ultimo[0] < 2:
-                return dict(self._checar_ultimo[1])
+            escolha = agentes.atual()
+            ultimo = self._checar_ultimo
+            if ultimo and agora - ultimo[0] < 2 and escolha == ultimo[2]:
+                return dict(ultimo[1])
             out = self._checar_()
-            self._checar_ultimo = (time.time(), out)
+            self._checar_ultimo = (time.time(), out, escolha)
             return dict(out)
 
     def _checar_(self) -> dict:
@@ -717,7 +743,11 @@ class Nucleo:
         ponte = getattr(self, "bridge", None)
         if ponte and (self.store.data.get("agenda") or {}).get("estado") == "ausente":
             ponte._proxima_agenda = 0   # acabou de ligar o app do Google Calendar? O próximo ciclo já vê
-        if sistema.tem_claude():
+        escolha = agentes.atual()
+        if escolha["tipo"] != "claude":
+            st = agentes.status(escolha)
+            out.update(agente={**st, "tipo": escolha["tipo"]}, claude=st["instalado"], claude_logado=st["ok"])
+        elif sistema.tem_claude():
             out["claude"] = True
             try:
                 st = claude.auth_status()   # o mesmo ambiente do claude -p
@@ -725,7 +755,11 @@ class Nucleo:
                 out["claude_plano"] = st.get("subscriptionType")
             except Exception:
                 pass
-        if out["claude_logado"] and (self.store.data.get("claude_pausa") or {}).get("conta"):
+        if "agente" not in out:
+            out["agente"] = {"tipo": "claude", "nome": "Claude", "ok": out["claude_logado"],
+                             "instalado": out["claude"], "logado": out["claude_logado"], "erro": ""}
+        if (out["agente"]["logado"] and escolha == agentes.atual()
+                and (self.store.data.get("claude_pausa") or {}).get("conta")):
             # entrou no Claude: a leitura automática, parada por falta de login, volta já
             self.store.data["claude_pausa"] = None
             if ponte:
@@ -1011,6 +1045,11 @@ class Nucleo:
     def _dados(self, com_tema=False) -> dict:
         """O que a página desenha: o estado guardado e a situação de agora."""
         data = self.store.snapshot()
+        data["config"]["padroes_claude"] = claude.PADROES_CLAUDE
+        data["config"]["padroes_agentes"] = claude.PADROES_AGENTES
+        if sistema.previa_temporaria():
+            data["previa_temporaria"] = True
+        data["ultimo_agente"] = claude.ultima_chamada()
         data["teamName"] = (self.store.data.get("me") or {}).get("teamName")
         data["ocupado"] = dict(self.bridge.ocupado) if self.bridge else {}
         data["volta"] = self.bridge.volta if self.bridge else None   # pondo a lista em dia com o Slack, passo a passo

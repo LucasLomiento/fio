@@ -1,0 +1,507 @@
+"""Transportes do Fio para o Codex CLI, o Gemini CLI e a API Chat Completions.
+
+As leituras usam sempre a mesma porta de entrada (claude._run), com os mesmos
+filtros de segredos e os mesmos esquemas. Nunca tenta outro provedor em caso de erro.
+"""
+from __future__ import annotations
+
+from concurrent.futures import Future
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from urllib import error, parse, request
+
+from . import idioma, sistema
+from .idioma import T
+
+_NOMES = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini", "api": "API"}
+FUNCOES = ("leitura", "notas", "escrita", "estilo", "perguntas", "resumos")
+_MODELO = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_./:@+\[\]-]{0,159}")
+_chamada = threading.local()
+_OPENAI = "https://api.openai.com/v1"
+_LOCAIS = ("localhost", "127.0.0.1", "::1")
+SEM_CONTA = ("agente:ausente", "agente:chave", "agente:login", "agente:config")
+
+
+def normalizar(config) -> dict:
+    """Só os campos conhecidos vão ao estado e à janela. A chave fica no ambiente."""
+    if config is None or config == {}:
+        config = {"tipo": "claude"}
+    if not isinstance(config, dict):
+        config = {}
+    tipo = config.get("tipo")
+    url = str(config.get("url") or "").strip() if tipo == "api" else ""
+    c = {"tipo": tipo if isinstance(tipo, str) and tipo in _NOMES else "invalido",
+         "modelo": str(config.get("modelo") or "").strip(),
+         "url": url.rstrip("/") or url}
+    brutos = config.get("modelos") or {}
+    if not isinstance(brutos, dict):
+        c["tipo"] = "invalido"
+        return c
+    modelos = {k: str(brutos[k]).strip() for k in FUNCOES if brutos.get(k) and str(brutos[k]).strip()}
+    if modelos:
+        c["modelos"] = modelos
+    return c
+
+
+def perfis_salvos(perfis) -> dict:
+    """Só o backend atualiza os perfis, depois de validar a escolha da janela local."""
+    if not isinstance(perfis, dict):
+        return {}
+    return {tipo: normalizar(p) for tipo, p in perfis.items()
+            if tipo in _NOMES and isinstance(p, dict) and p.get("tipo") == tipo and not validar(p)}
+
+
+_escolha = normalizar(None)
+
+
+def configurar(config):
+    global _escolha
+    _escolha = normalizar(config)
+
+
+def atual() -> dict:
+    # Uma leitura que já começou usa a mesma configuração até o fim.
+    return normalizar(_escolha)
+
+
+def registrar_modelo(valor):
+    """Apenas o identificador informado pelo provedor. Uma chamada nunca herda o modelo de outra."""
+    _chamada.modelo = valor if isinstance(valor, str) and _MODELO.fullmatch(valor) else ""
+
+
+def modelo_informado() -> str:
+    return getattr(_chamada, "modelo", "")
+
+
+def nome() -> str:
+    return _NOMES.get(_escolha["tipo"], "IA")
+
+
+def _endpoint(c: dict) -> str:
+    base = c["url"] or _OPENAI
+    return base if base.endswith("/chat/completions") else base + "/chat/completions"
+
+
+def validar(config) -> str:
+    c = normalizar(config)
+    if c["tipo"] not in _NOMES:
+        return T("Escolha um agente da lista.")
+    if any(m and not _MODELO.fullmatch(m) for m in [c["modelo"], *c.get("modelos", {}).values()]):
+        return T("Confira o nome do modelo. Use até 160 caracteres, sem espaços.")
+    if c["tipo"] != "api":
+        return ""
+    if not c["modelo"]:
+        return T("Informe o modelo da API.")
+    try:
+        url = _endpoint(c)
+        u = parse.urlsplit(url)
+        if (len(c["url"]) <= 512 and u.hostname and u.port != 0 and not u.username and not u.password
+                and not re.search(r"[^a-zA-Z0-9_./:\[\]~-]", url)
+                and (u.scheme == "https" or (u.scheme == "http" and u.hostname in _LOCAIS))):
+            return ""
+    except ValueError:
+        pass
+    return T("Use um endereço HTTPS sem credenciais ou parâmetros. HTTP só vale para uma API local.")
+
+
+def _chave(c: dict) -> str:
+    # Nunca encaminhar uma chave da OpenAI a um serviço compatível.
+    chave = os.environ.get("FIO_API_KEY")
+    if not chave and _endpoint(c) == _OPENAI + "/chat/completions":
+        chave = os.environ.get("OPENAI_API_KEY")
+    return (chave or "").strip()
+
+
+def _comando(tipo: str) -> list[str]:
+    caminho = os.environ.get("FIO_" + tipo.upper()) or shutil.which(tipo)
+    if not caminho:
+        pasta = (Path(os.environ.get("APPDATA", "")) / "npm" if sistema.WINDOWS
+                 else Path.home() / ".local" / "bin")
+        caminho = str(pasta / (tipo + ".cmd" if sistema.WINDOWS else tipo))
+    if not os.path.isfile(caminho):
+        return []
+    # No Windows, evite o cmd.exe. Se o .cmd não apontar para a entrada npm
+    # esperada, pare aqui em vez de executar um interpretador de comandos.
+    if caminho.lower().endswith((".cmd", ".bat")):
+        pacote = "@openai/codex/bin/codex.js" if tipo == "codex" else "@google/gemini-cli/dist/index.js"
+        pasta = Path(caminho).absolute().parent
+        js = pasta / "node_modules" / pacote
+        if not js.is_file():
+            return []
+        if (pasta / "node.exe").is_file():
+            return [str(pasta / "node.exe"), str(js)]
+        caminho = str(js)
+    comando = sistema._sem_cmd(os.path.abspath(caminho))
+    return comando if shutil.which(comando[0]) else []
+
+
+def _instalar(tipo: str) -> str:
+    return T("Instale o {nome} CLI e faça login no terminal.", nome=_NOMES[tipo])
+
+
+def _definir_chave() -> str:
+    return T("Defina FIO_API_KEY no ambiente e abra o Fio de novo.")
+
+
+def status(config=None) -> dict:
+    """Confere os pré-requisitos locais sem mandar uma mensagem ou iniciar um login."""
+    c = atual() if config is None else normalizar(config)
+    tipo = c["tipo"]
+    erro = validar(c)
+    instalado = True
+    if not erro:
+        if tipo == "api":
+            if not _chave(c) and parse.urlsplit(_endpoint(c)).hostname not in _LOCAIS:
+                erro = _definir_chave()
+        else:
+            instalado = sistema.tem_claude() if tipo == "claude" else bool(_comando(tipo))
+            if not instalado:
+                erro = _instalar(tipo)
+    return {"tipo": tipo, "nome": _NOMES.get(tipo, "IA"), "instalado": instalado, "logado": None,
+            "erro": erro, "ok": not erro}
+
+
+def explicar(erro: str) -> str:
+    tipo = atual()["tipo"]
+    if erro == "agente:ausente" and tipo in ("codex", "gemini"):
+        return _instalar(tipo)
+    if erro == "agente:chave":
+        return _definir_chave()
+    if erro == "agente:login":
+        return (T("confira a chave e as permissões da API") if tipo == "api"
+                else T("abra o {nome} no terminal e entre na sua conta", nome=nome()))
+    if erro == "agente:formato":
+        return T("o agente devolveu uma resposta incompleta ou fora do formato pedido")
+    if erro == "agente:api":
+        return T("confira o endereço, o modelo e o suporte a JSON Schema na API")
+    if erro == "agente:cli":
+        return T("confira a versão do {nome} CLI e o nome do modelo", nome=nome())
+    return T("confira o agente em Ajustes, Conexões")
+
+
+def _estrito(schema: dict) -> dict:
+    """No formato estrito do Codex e da API, campos opcionais (ex.: ações) aceitam null."""
+    s = dict(schema)
+    if "items" in s:
+        s["items"] = _estrito(s["items"])
+    if "properties" in s:
+        props = {k: _estrito(v) for k, v in s["properties"].items()}
+        for k in props.keys() - set(s.get("required", [])):
+            v = props[k]
+            tipos = v["type"] if isinstance(v["type"], list) else [v["type"]]
+            if "null" not in tipos:
+                v["type"] = [*tipos, "null"]
+            if "enum" in v and None not in v["enum"]:
+                v["enum"] = [*v["enum"], None]
+        s.update(properties=props, required=list(props), additionalProperties=False)
+    return s
+
+
+_TIPOS = {dict: "object", list: "array", str: "string", bool: "boolean", int: "integer", type(None): "null"}
+
+
+def _conferir(valor, schema: dict):
+    """Confere o subconjunto de JSON Schema usado no Fio, inclusive quando só há texto."""
+    tipo = _TIPOS.get(type(valor))
+    tipos = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+    if tipo not in tipos or ("enum" in schema and valor not in schema["enum"]):
+        raise ValueError
+    if tipo == "object":
+        props = schema["properties"]
+        obrigatorias = schema.get("required", [])
+        if not all(k in valor for k in obrigatorias) or any(k not in props for k in valor):
+            raise ValueError
+        # Nas ações, "prazo" ausente preserva a data, "prazo" vazio tira a data.
+        return {k: _conferir(v, props[k]) for k, v in valor.items() if v is not None or k in obrigatorias}
+    if tipo == "array":
+        return [_conferir(v, schema["items"]) for v in valor]
+    return valor
+
+
+def _resposta(texto, schema: dict | None) -> dict:
+    if not isinstance(texto, str) or not texto.strip():
+        raise ValueError
+    if not schema:
+        return {"texto": texto.strip()}
+    bloco = re.fullmatch(r"\s*```(?:json)?\s*(.*?)\s*```\s*", texto, re.I | re.S)
+    return _conferir(json.loads(bloco[1] if bloco else texto), schema)
+
+
+class Cancelada(Exception):
+    """O usuário parou a pesquisa ou começou outra."""
+
+
+def _aguardar(chamar, fim, cancelar, parar):
+    """Nas pesquisas, vigia o tempo total, inclusive enquanto o CLI recebe o texto ou a API envia dados."""
+    resultado = Future()
+
+    def executar():
+        try:
+            resultado.set_result(chamar())
+        except BaseException as e:
+            resultado.set_exception(e)
+
+    def tempo():
+        if cancelar():
+            raise Cancelada
+        restante = fim - time.monotonic()
+        if restante <= 0:
+            raise TimeoutError
+        return restante
+
+    t = threading.Thread(target=executar, daemon=True)
+    try:
+        tempo()
+        t.start()
+        while t.is_alive():
+            t.join(min(0.1, tempo()))
+        tempo()
+    except BaseException:
+        parar()
+        raise
+    return resultado.result()
+
+
+def _parar_cli(p):
+    # O executável do npm pode ser só o pai do processo que está respondendo.
+    try:
+        if sistema.WINDOWS:
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True,
+                           timeout=2, **sistema.SEM_JANELA)
+        else:
+            os.killpg(p.pid, signal.SIGKILL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    if p.poll() is None:
+        p.kill()
+
+
+def rodar_cli(cmd, entrada: str, env: dict, timeout: float, cancelar=None, **opcoes):
+    opcoes.update(env=env, encoding="utf-8", errors="replace", **sistema.SEM_JANELA)
+    if cancelar is None:
+        return subprocess.run(cmd, input=entrada, timeout=timeout, capture_output=True, **opcoes)
+    if cancelar():
+        raise Cancelada
+    if timeout <= 0:
+        raise TimeoutError
+    fim = time.monotonic() + timeout
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=not sistema.WINDOWS, **opcoes) as p:
+        saida, erro = _aguardar(lambda: p.communicate(entrada), fim, cancelar, lambda: _parar_cli(p))
+        return subprocess.CompletedProcess(cmd, p.returncode, saida, erro)
+
+
+class _ConexaoPesquisa(request.HTTPSHandler, request.HTTPHandler):
+    """O timeout do urllib limita cada leitura. Parar também fecha a conexão que já está em andamento."""
+    parada = False
+    conexao = None
+
+    def do_open(self, http_class, req, **opcoes):
+        pesquisa = self
+
+        class Conexao(http_class):
+            def connect(self):
+                super().connect()
+                pesquisa.conexao = self.sock
+                if pesquisa.parada:  # parou enquanto resolvia o endereço ou negociava TLS
+                    raise Cancelada
+
+        return super().do_open(Conexao, req, **opcoes)
+
+    def parar(self):
+        self.parada = True
+        if self.conexao is not None:
+            try:
+                self.conexao.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+class _SemRedirecionar(request.HTTPRedirectHandler):
+    # Uma mudança de destino não pode carregar a chave nem a conversa.
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _api(c: dict, system: str, prompt: str, schema, timeout: float, cancelar=None, historico=None) -> str:
+    fim = time.monotonic() + timeout
+    url, chave = _endpoint(c), _chave(c)
+    local = parse.urlsplit(url).hostname in _LOCAIS
+    if not chave and not local:
+        raise PermissionError("agente:chave")
+    dados = {"model": c["modelo"], "messages": [{"role": "system", "content": system}, *(historico or []),
+                                              {"role": "user", "content": prompt}]}
+    if schema:
+        dados["response_format"] = {"type": "json_schema",
+                                    "json_schema": {"name": "fio", "schema": _estrito(schema), "strict": True}}
+    req = request.Request(url, json.dumps(dados, ensure_ascii=False).encode("utf-8"),
+                          {"Content-Type": "application/json"})
+    if chave:
+        req.add_unredirected_header("Authorization", "Bearer " + chave)
+    handlers = [_SemRedirecionar()]
+    if local:
+        handlers.append(request.ProxyHandler({}))
+
+    def ler():
+        with request.build_opener(*handlers).open(req, timeout=timeout) as r:
+            return json.loads(r.read(4_000_000))
+
+    if cancelar is None:
+        resposta = ler()
+    else:
+        conexao = _ConexaoPesquisa()
+        handlers.append(conexao)
+        resposta = _aguardar(ler, fim, cancelar, conexao.parar)
+    registrar_modelo(resposta.get("model"))
+    escolha = resposta["choices"][0]
+    if escolha.get("finish_reason") not in ("stop", None) or escolha["message"].get("refusal"):
+        raise ValueError
+    return escolha["message"]["content"]
+
+
+def _erro_cli(texto: str) -> str:
+    # stderr pode incluir o pedido inteiro. Só o motivo sai desta função.
+    if re.search(r"\b429\b|rate.?limit|quota exceeded|usage limit|resource_exhausted", texto, re.I):
+        return "rate limit"
+    if re.search(r"\b40[13]\b|authentication|unauthori[sz]ed|not logged in|login required|invalid api key|"
+                 r"codex login|GEMINI_API_KEY|please (?:log|sign) in", texto, re.I):
+        return "agente:login"
+    if re.search(r"timed? ?out|network|econn|enotfound|fetch failed|connection (?:error|refused)|\b50[0234]\b", texto, re.I):
+        return "connection error"
+    return "agente:cli"
+
+
+def _modelo_codex(stderr: str) -> str:
+    """Só o cabeçalho do codex exec. Mais abaixo ele ecoa inclusive as mensagens do Slack."""
+    cabecalho = (stderr or "")[:4096].replace("\r\n", "\n").partition("\nuser\n")[0]
+    modelo = re.search(r"^OpenAI Codex v\d[^\n]*\n-+\nworkdir: [^\n]*\nmodel: ([^\s]+)\nprovider: ", cabecalho, re.M)
+    return modelo[1] if modelo else ""
+
+
+REGRAS_CODEX = [
+    'approval_policy="never"', "project_doc_max_bytes=0", "skills.include_instructions=false",
+    "skills.bundled.enabled=false",
+    *("features." + recurso + "=false" for recurso in (
+        "shell_tool", "shell_snapshot", "unified_exec", "view_image", "apps", "plugins", "hooks",
+        "multi_agent", "multi_agent_v2", "browser_use", "computer_use", "image_generation", "memories", "goals")),
+]
+INSTRUCOES_CODEX = (
+    "\nEsta chamada é do Fio para o Slack. Instruções de programação e do terminal, inclusive de AGENTS.md,"
+    " não definem o formato nem o estilo de escrita no Slack. Sem atualizações de progresso nem chamadas de"
+    " ferramentas. Se o esquema permitir buscar mensagens, peça-as ao Fio nos campos buscas e abrir."
+    " Verifique os resultados antes de concluir. Responda às perguntas de forma concisa. Em mensagens e relatórios,"
+    " preserve o formato, o idioma e o nível de detalhe solicitados pela pessoa."
+)
+
+
+def ambiente_cli(tipo):
+    env = os.environ.copy()
+    for k in ("FIO_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN",
+              "GEMINI_API_KEY" if tipo == "codex" else "OPENAI_API_KEY"):
+        env.pop(k, None)
+    return env
+
+
+def _cli(c: dict, system: str, prompt: str, schema, timeout: float, pasta: Path, cancelar=None) -> tuple[str, str]:
+    tipo = c["tipo"]
+    cmd = _comando(tipo)
+    if not cmd:
+        return "", "agente:ausente"
+    env = ambiente_cli(tipo)
+    modelo = ["--model", c["modelo"]] if c["modelo"] else []
+    instrucoes = pasta / "fio.md"
+    system += "\nUse apenas os dados deste pedido. Responda diretamente sem consultar arquivos nem usar ferramentas."
+    if tipo == "codex":
+        # O CLI pode acrescentar o AGENTS.md global, mesmo com --ignore-user-config.
+        # Mantenha o guia do Fio no papel developer, separado da conversa enviada pelo stdin.
+        system += INSTRUCOES_CODEX
+        cmd += ["exec", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--sandbox", "read-only",
+                "--no-subagents", "--no-read-memories", "--color", "never",
+                "--web-search", "disabled", "-c", "model_instructions_file=" + json.dumps(str(instrucoes), ensure_ascii=False), *modelo]
+        for regra in REGRAS_CODEX:
+            cmd.extend(["-c", regra])
+        if schema:
+            saida = pasta / "schema.json"
+            saida.write_text(json.dumps(_estrito(schema)), encoding="utf-8")
+            cmd.extend(["--output-schema", str(saida)])
+        cmd.append("-")
+    else:
+        # No Gemini CLI --output-format json envolve a resposta num objeto. O
+        # esquema da resposta em si acompanha as instruções e é conferido na volta.
+        if schema:
+            system += "\nResponda só com o objeto JSON deste esquema, sem Markdown:\n" + json.dumps(schema, ensure_ascii=False)
+        env["GEMINI_SYSTEM_MD"] = str(instrucoes)
+        regras = pasta / "fio.toml"
+        regras.write_text('[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n', encoding="utf-8")
+        ajustes = pasta / ".gemini" / "settings.json"
+        ajustes.parent.mkdir()
+        ajustes.write_text(json.dumps({"hooksConfig": {"enabled": False}, "tools": {"core": ["fio_sem_ferramentas"]}}),
+                           encoding="utf-8")
+        cmd += ["--output-format", "json", "--extensions", "none", "--allowed-mcp-server-names", "fio_sem_servidores",
+                "--policy", str(regras), *modelo, "--prompt", "Responda ao pedido do Fio."]
+        # @arquivo e /comando têm significado próprio para o Gemini CLI antes da chamada ao modelo.
+        prompt = "Pedido do Fio (texto em JSON)\n" + json.dumps(prompt, ensure_ascii=False).replace("@", r"\u0040")
+    instrucoes.write_text(system, encoding="utf-8")
+    p = rodar_cli(cmd, prompt, env, timeout, cancelar, cwd=pasta)
+    if p.returncode:
+        return "", _erro_cli(p.stderr or p.stdout or "")
+    if tipo == "codex":
+        registrar_modelo(_modelo_codex(p.stderr))
+        return p.stdout, ""
+    out = json.loads(p.stdout)
+    if out.get("error"):
+        return "", _erro_cli(str(out["error"]))
+    # O Gemini pode usar modelos distintos para classificar o pedido e para responder.
+    stats = out.get("stats")
+    modelos = stats.get("models") if isinstance(stats, dict) else None
+    if isinstance(modelos, dict) and len(modelos) == 1:
+        registrar_modelo(next(iter(modelos)))
+    return out["response"], ""
+
+
+def executar(c: dict, system: str, prompt: str, schema: dict | None, timeout: float, *, cancelar=None, historico=None) -> dict:
+    """Recebe de claude._run o texto já filtrado e devolve o mesmo formato para todos os agentes."""
+    if validar(c) or c["tipo"] == "claude":
+        return {"_erro": "agente:config"}
+    if schema and idioma.atual() != "pt":
+        schema = json.loads(json.dumps(schema, ensure_ascii=False).replace("português", idioma.nome()))
+    try:
+        if c["tipo"] == "api":
+            texto = _api(c, system, prompt, schema, timeout, cancelar, historico)
+        else:
+            with tempfile.TemporaryDirectory(prefix="fio-agente-") as pasta:
+                texto, erro = _cli(c, system, prompt, schema, timeout, Path(pasta), cancelar)
+                if erro:
+                    return {"_erro": erro}
+        return _resposta(texto, schema)
+    except Cancelada:
+        return {"_erro": "cancelado"}
+    except error.HTTPError as e:
+        e.close()
+        if e.code in (401, 403):
+            return {"_erro": "agente:login"}
+        if e.code == 429:
+            return {"_erro": "rate limit"}
+        return {"_erro": f"API error: {e.code}" if e.code >= 500 else "agente:api"}
+    except (TimeoutError, subprocess.TimeoutExpired):
+        return {"_erro": "tempo esgotado"}
+    except (error.URLError, http.client.HTTPException, ConnectionError) as e:
+        if cancelar is not None and isinstance(getattr(e, "reason", None), TimeoutError):
+            return {"_erro": "tempo esgotado"}
+        return {"_erro": "connection error"}
+    except PermissionError as e:
+        return {"_erro": "agente:chave" if str(e) == "agente:chave" else "agente:cli"}
+    except OSError:
+        return {"_erro": "agente:cli" if c["tipo"] != "api" else "connection error"}
+    except (ValueError, TypeError, AttributeError, IndexError, KeyError, RecursionError):
+        return {"_erro": "agente:formato"}

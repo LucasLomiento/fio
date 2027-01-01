@@ -490,7 +490,7 @@ function entregaHTML(e, g, pn, sozinha, pess){
   // o que está parando (com uma entrega só na conversa, fica junto dela)
   if(sozinha && !e.feita) for(const x of g.espera) linhas.push(esperaLinha(x, pn, pess));
   // como acabou
-  if(e.feita) linhas.push(e.prova ? tlLinha(e.prova.ts, null, esc(nomeCurtoDe(e.prova.de,true)||T`Alguém`)+':', textoPlano(e.prova.texto), e.alvoProva, ` <span class="ok">${T`· o Claude viu que foi entregue`}</span>`, rostoDe(e.prova.de, pess))
+  if(e.feita) linhas.push(e.prova ? tlLinha(e.prova.ts, null, esc(nomeCurtoDe(e.prova.de,true)||T`Alguém`)+':', textoPlano(e.prova.texto), e.alvoProva, ` <span class="ok">${T`· entrega identificada pela IA`}</span>`, rostoDe(e.prova.de, pess))
     : tlLinha(e.quando, null, T`Você marcou como entregue`, '', null, '', {nome:(D.me||{}).nomeCompleto, avatar:(D.me||{}).avatar}));
   return `<div class="ent${e.feita?T` feita`:''}" data-item="${esc(k)}">
     <button class="et" data-it="abrir"><span class="a">${esc(emojiTexto(e.texto))}${e.bloqueante&&!e.feita?` <span class="warn">${T`· bloqueante`}</span>`:''}</span><span class="w ${ct.cls}">${esc(ct.txt)}</span></button>
@@ -613,7 +613,7 @@ function renderPessoa(M, uid){
     <div class="row">
       <button class="btn primary" data-dm="${esc(uid)}" title="${T`Abrir a conversa direta com ${esc(pn)}`}">${ICON.thread} ${T`Mensagem direta`}</button>
       ${!membro?'':oc==='resumindo'?`<button class="btn" disabled><span class="spin"></span> ${T`Resumindo`}</button>`
-        :`<button class="btn" data-resumo-pessoa="${esc(uid)}" title="${T`O Claude lê a semana ${esc(daNome(pn))} nos canais que você vê e resume (usa a sua assinatura do Claude)`}">${ICON.spark} ${T`Resumo da semana`}</button>`}
+        :`<button class="btn" data-resumo-pessoa="${esc(uid)}" title="${T`O Claude lê a semana ${esc(daNome(pn))} nos canais que você vê e resume`}">${ICON.spark} ${T`Resumo da semana`}</button>`}
     </div></div>${avisoConexao()}`;
   // status do Slack: emoji, texto e até quando
   if(i.status || i.emoji){

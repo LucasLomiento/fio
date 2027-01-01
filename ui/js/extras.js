@@ -176,7 +176,7 @@ function menuMaisTarde(el, onde){
   const confirmar=c.doClaude?T`Revisei, agendar`:'';
   const itens=opcoesMaisTarde().map(o=>({t:o.t, d:o.d, ic:ICON.clock, confirmar, fn:()=>agendarEnvio(onde,o.quando,origem)}));
   itens.push({t:T`Escolher dia e hora…`, ic:ICON.cal, fn:()=>abrirEscolha(onde,origem)});
-  if(c.doClaude) itens.push('-', {nota:T`Texto escrito pelo Claude: revise antes de agendar.`});
+  if(c.doClaude) itens.push('-', {nota:T`Revise o texto da IA antes de agendar.`});
   abrirMenu(el, itens, T`Enviar mais tarde`);
 }
 // escolher dia e hora: os próximos dias em botões e a hora numa lista

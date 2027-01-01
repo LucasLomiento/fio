@@ -16,8 +16,15 @@ function applyTheme(t){
 function render(data){
   if(movendo){ movendo.depois=data; return; }
   D=data;
+  if(dialogoPrevia.open && D.previa_temporaria!==true) dialogoPrevia.close();
   if(idiomaMudou(cfg().idioma)) return;
+  if(nomeAgenteMudou(cfg().agente?.tipo)){
+    CHK=null; chkPedido=salvarAgente.disabled; // ao salvar, a confirmação pede a nova checagem
+    delete ESPERA.instalar; delete ESPERA.login;
+    UI.comoClaude=false;
+  }
   lerVista();
+  atualizarPerfilConsulta();
   if(data.theme) applyTheme(data.theme);
   // seleções do Fio antigo viram conversas
   if(UI.sel && /^(seg|rec):/.test(UI.sel)) UI.sel='c:'+UI.sel.slice(4).split(':')[0];
@@ -165,6 +172,7 @@ window.__resultado = function(json){
     return;
   }
   if(r.acao==='checar'){
+    if(r.agente && r.agente.tipo!==tipoAgente) return; // resposta do agente anterior
     CHK=r;
     if(UI.sel==='ajustes') renderAjustes($('#main'));
     // sem o Slack, o aviso e os primeiros passos trocam o botão quando ele está aberto sem a porta do Fio
@@ -269,6 +277,8 @@ document.addEventListener('click', e=>{
     else if(a==='achar-adiado'||a==='achar-concluida') irAoResultado(a,ds.key);
     else if(a==='ajustar-horarios'){ UI.ajFoco='horarios'; selecionar('ajustes'); }
     else if(a==='aj-secao') abrirSecaoAjustes(ds.secao);
+    else if(a==='reiniciar-previa' && D.previa_temporaria===true && !dialogoPrevia.open) dialogoPrevia.showModal();
+    else if(a==='agente') abrirEditorAgente();
     else if(a==='ver-linha'||a==='ver-lista'){
       UI.agendaLista=a==='ver-lista';
       localStorage.setItem('fio.agendaLista',UI.agendaLista?'1':'0');
@@ -441,13 +451,13 @@ document.addEventListener('click', e=>{
       return;
     }
     UI.armado=null;
-    clearTimeout(UI._gt);
+    cancelarEdicaoGuia();
     send({action:'estilo_aprender'}); D.ocupado=D.ocupado||{}; D.ocupado.__estilo=T`começando`;
     if(UI.sel==='estilo') renderEstilo($('#main'),true);
     renderTop(); pintarBV(); return;
   }
   if(ds.estilo==='esquecer'){
-    if(armado('esquecer')){ UI.armado=null; clearTimeout(UI._gt); send({action:'estilo_esquecer'}); }
+    if(armado('esquecer')){ UI.armado=null; cancelarEdicaoGuia(); send({action:'estilo_esquecer'}); }
     else armar('esquecer', ()=>{ if(UI.sel==='estilo') renderEstilo($('#main'), true); });
     return;
   }
@@ -482,6 +492,18 @@ $('#lb').addEventListener('mousedown', e=>{ if(e.target.classList.contains('lbim
 // ======================================================================
 // digitação
 // ======================================================================
+// Guarde o texto mesmo se a tela for refeita. Uma edição atrasada não pode substituir um guia novo.
+let edicaoGuia=null;
+function cancelarEdicaoGuia(){
+  clearTimeout(edicaoGuia?.timer);
+  edicaoGuia=null;
+}
+function salvarGuia(){
+  if(!edicaoGuia) return;
+  const {guia,versao}=edicaoGuia;
+  cancelarEdicaoGuia();
+  if(D.estilo?.guia && D.estilo.atualizado===versao) send({action:'estilo_editar',guia});
+}
 document.addEventListener('input', e=>{
   const t=e.target;
   if(t.id==='q'){ UI.maisBusca=false; UI.q=t.value.trim().toLowerCase(); t.parentNode.classList.toggle('tem', !!t.value); renderSide(); return; }
@@ -489,11 +511,11 @@ document.addEventListener('input', e=>{
   if(t.id==='emo-q'){ pintarEmojis(t.value); return; }
   if(t.id==='guia'){
     t.style.height='auto'; t.style.height=(t.scrollHeight+4)+'px';
-    clearTimeout(UI._gt);
+    cancelarEdicaoGuia();
     t.setAttribute('aria-invalid',String(!t.value.trim()));
     if(!t.value.trim()) return;
     if(D.estilo){ D.estilo.guia=t.value; D.estilo.editado=true; }
-    UI._gt=setTimeout(()=>send({action:'estilo_editar',guia:t.value}),900);
+    edicaoGuia={guia:t.value,versao:D.estilo?.atualizado,timer:setTimeout(salvarGuia,900)};
     return;
   }
   if(comListaNaCaixa(t)) virarLista(t,e);
@@ -510,7 +532,7 @@ document.addEventListener('change', e=>{
 });
 document.addEventListener('keydown', e=>{
   const t=e.target;
-  if(editorTarefa.open||editorRotina.open||dialogoRetorno.open||dialogoAtualizacao.open) return;
+  if(editorTarefa.open||editorRotina.open||editorAgente.open||dialogoRetorno.open||dialogoAtualizacao.open||dialogoPrevia.open) return;
   // num campo de texto, o Ctrl+Z é do próprio campo
   if((e.ctrlKey||e.metaKey) && !e.shiftKey && !e.altKey && /^z$/i.test(e.key) && D && !t.closest?.('input:not([type=checkbox],[type=radio]),textarea,[contenteditable]')){
     e.preventDefault(); desfazerUltima(); return;

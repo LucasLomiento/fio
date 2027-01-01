@@ -49,15 +49,18 @@ const PEGA='<svg viewBox="0 0 10 16" aria-hidden="true"><circle cx="2.5" cy="3" 
 function campoItem(valor,rotulo){
   return `<input class="campo-item" data-foco="campo-item" maxlength="200" autocomplete="off" placeholder="${rotulo}" aria-label="${rotulo}" value="${esc(valor)}">`;
 }
+function provaItem(x){
+  return x.feito&&x.prova?.channel?`<button class="btn sm ghost icon" ${attrAlvo(alvoOrigem(null,x.prova))} title="${esc(provaTxt(x.prova))}" aria-label="${T`Ver a mensagem`}">${ICON.ext}</button>`:'';
+}
 function linhaItem(x,novos){
   const parado=x.provisorio?' disabled':'', id=esc(x.id), fazendo=!!x.fazendo && !x.feito;
   if(UI.campoItem?.id===x.id) return `<div class="sub-item" data-n="${id}"><span class="pega"></span><span class="caixa-item"></span>${campoItem(UI.campoItem.texto,T`Texto do item`)}</div>`;
   return `<div class="sub-item${x.feito?' feito':''}${fazendo?' fazendo':''}" data-n="${id}">
     <button class="pega" data-foco="pega:${id}"${parado} title="${T`Arraste para mudar a ordem`}" aria-label="${T`Mover ${esc(x.texto)}: use as setas para cima e para baixo`}">${PEGA}</button>
     <button class="marca-item" role="checkbox" aria-checked="${!!x.feito}" data-it="item" data-op="feito" data-foco="item:${id}"${parado}
-      ${x.feito&&x.prova?`title="${T`O Claude marcou: a conversa mostra que foi feito`}"`:''}><span class="caixa-item">${ICON.check}</span>
+      ${x.feito&&x.prova?`title="${T`A IA marcou este item com base na conversa`}"`:''}><span class="caixa-item">${ICON.check}</span>
       <span class="texto-item">${esc(x.texto)}${!x.feito && novos.includes(x)?`<span class="tag-novo">${T`novo`}</span>`:''}</span></button>
-    <span class="acoes-item">${x.feito?'':`<button class="btn sm btn-fazendo" data-it="item" data-op="fazendo" data-foco="faz:${id}" aria-pressed="${fazendo}"${parado}
+    <span class="acoes-item">${x.feito?provaItem(x):`<button class="btn sm btn-fazendo" data-it="item" data-op="fazendo" data-foco="faz:${id}" aria-pressed="${fazendo}"${parado}
       title="${fazendo?T`Voltar para a fazer`:T`Marcar que você começou`}"><span class="dot"></span>${T`Fazendo`}</button>`}
       <button class="btn ghost sm icon" data-it="item" data-op="menu" data-foco="menu:${id}"${parado} title="${T`Mais ações`}" aria-label="${T`Mais ações para ${esc(x.texto)}`}">${ICON.dots}</button></span></div>`;
 }

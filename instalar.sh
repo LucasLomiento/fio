@@ -108,9 +108,7 @@ if [ -x /usr/bin/slack ] || [ -x /snap/bin/slack ] || tem slack || [ "$SLACK_ID"
 else
   aviso "não achei o app do Slack: instale de slack.com/downloads/linux (o Fio lê pelo app)"
 fi
-CLAUDE="$(PATH="$PATH:$HOME/.local/bin:$HOME/.claude/local" command -v claude || true)"
-if [ -n "$CLAUDE" ]; then ok "Claude Code ($CLAUDE)"
-else aviso "falta o Claude Code: curl -fsSL https://claude.ai/install.sh | bash   (e depois rode \`claude\` uma vez para entrar)"; fi
+ok "Escolha Claude, Codex, Gemini ou uma API em Ajustes → Conexões na janela do Fio."
 tem notify-send && ok "avisos na área de trabalho" || aviso "(opcional) para os avisos de tarefas: $(pacotes not)"
 
 # --- onde o Fio fica ----------------------------------------------------------------------------
@@ -144,7 +142,7 @@ cat > "$APPS/fio.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Fio
-Comment=Acompanhar o Slack com o Claude
+Comment=Acompanhar conversas e tarefas do Slack
 Exec=$(exec_desktop "$APP/bin/fio")
 Icon=fio
 Terminal=false
@@ -197,7 +195,7 @@ cat <<EOF
 
 ${N}Pronto.${R} O Fio está no menu de aplicativos.
 
-Um passo único: para o Claude conseguir ler, o Slack precisa ser aberto pelo Fio.
+Para acompanhar as conversas, abra o Slack pelo Fio.
   Abra o Fio. Ele confere tudo. Se o Slack já estiver aberto, clique em
   "Fechar e reabrir o Slack" (ou feche o Slack com Ctrl+Q e clique em "Abrir o Slack pelo Fio").
 

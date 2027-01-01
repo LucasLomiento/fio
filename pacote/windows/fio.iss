@@ -41,7 +41,7 @@ Source: "..\..\build\windows\dist\Fio\*"; DestDir: "{app}"; Flags: recursesubdir
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Icons]
-Name: "{userprograms}\Fio"; Filename: "{app}\Fio.exe"; AppUserModelID: "WriteChoice.Fio"; Comment: "Acompanhar o Slack com o Claude"
+Name: "{userprograms}\Fio"; Filename: "{app}\Fio.exe"; AppUserModelID: "WriteChoice.Fio"; Comment: "Acompanhar conversas e tarefas do Slack"
 Name: "{userdesktop}\Fio"; Filename: "{app}\Fio.exe"; AppUserModelID: "WriteChoice.Fio"; Tasks: atalho
 
 [Run]

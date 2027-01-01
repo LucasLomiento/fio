@@ -4,12 +4,50 @@
 // O que ele propõe fazer aparece em cartões (acoes.js) e espera a confirmação.
 // A conversa fica só na memória da janela: fechar o Fio apaga. Fechar o diálogo não para a resposta.
 // ======================================================================
-const CONSULTA={itens:[], rascunho:'', n:0};   // itens: {id, q, fase, onde, buscas[], texto, fontes[], acoes[], erro}
+// Cada janela tem uma conversa própria. Reabrir o diálogo não muda o ID, recarregar a janela muda.
+function criarIdConversa(){
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+}
+const CONSULTA={conversa:criarIdConversa(), itens:[], rascunho:'', n:0};
 const dialogoConsulta=$('#consulta');
 const EXEMPLOS_CONSULTA=[T`O que me pediram nos últimos sete dias?`,T`O que ainda falta eu responder, e a quem?`,
   T`Crie uma rotina: resumo da semana, toda sexta às 16h`,T`Adie para segunda o que não é para hoje`];
 function consultaAndando(){ const i=CONSULTA.itens.at(-1); return i && i.texto===undefined && !i.erro ? i : null; }
 
+// Esforço é uma preferência do usuário. O modelo continua sendo o de Perguntas e pedidos.
+const ESFORCOS=$$('#consulta-esforco button');
+function perfilConsulta(){
+  const a=cfg().agente||{}, padrao=padroesAgente(tipoAgente).perguntas;
+  const modelo=a.modelos?.perguntas||a.modelo||padrao||(tipoAgente==='claude'?'sonnet':'');
+  const effort=['claude','codex'].includes(tipoAgente)?
+    ESFORCOS.find(b=>b.dataset.effort===cfg().vista?.esforco)?.dataset.effort||'medium':null;
+  // O histórico de um destinatário ou de outra conta do Slack nunca vai para o próximo.
+  return {perfil:JSON.stringify([D?.me?.teamId,meId(),tipoAgente,a.url||'',modelo]),
+    agente:[NOMES_AGENTES[tipoAgente],modelo].filter(Boolean).join(' · '),effort};
+}
+function atualizarPerfilConsulta(){
+  const i=consultaAndando();
+  if(i && i.perfil!==perfilConsulta().perfil){
+    // Outra janela pode alterar o provedor durante a resposta. Não deixe a pergunta presa em "Parar".
+    i.erro=T`O agente ou o modelo mudou durante a pesquisa.`;
+    if(dialogoConsulta.open) pintarConsulta();
+  }else if(dialogoConsulta.open) pintarOpcoesConsulta();
+}
+function pintarOpcoesConsulta(){
+  const {agente,effort}=perfilConsulta();
+  const b=$('#consulta-agente');
+  if(b.textContent!==agente){
+    b.innerHTML=ICON.gear+'<span>'+esc(agente)+'</span>';
+    b.setAttribute('aria-label',T`Configurar agente`+' · '+agente);
+  }
+  $('#consulta-esforco').hidden=!effort;
+  for(const botao of ESFORCOS) botao.setAttribute('aria-pressed',String(botao.dataset.effort===effort));
+}
+for(const botao of ESFORCOS) botao.onclick=()=>{
+  if(consultaAndando() || !perfilConsulta().effort) return;
+  guardarVista({esforco:botao.dataset.effort});
+  atualizarPerfilConsulta();
+};
 function abrirConsulta(q){
   if(q!==undefined) CONSULTA.rascunho=q;
   CONSULTA.pronta=false;
@@ -25,39 +63,56 @@ function alturaConsulta(){
   ta.style.height='auto';
   ta.style.height=Math.min(ta.scrollHeight+2,132)+'px';
 }
-function enviarConsulta(q){
+function enviarConsulta(q,repetir){
   q=String(q||'').trim();
   if(!q || consultaAndando()) return;
-  const historico=CONSULTA.itens.filter(i=>i.texto||i.acoes?.length).slice(-4).map(i=>({q:i.q,r:i.texto,...(i.acoes?.length?{acoes:resumoAcoes(i.acoes)}:{})}));
-  const id=Date.now()+'-'+(++CONSULTA.n);
-  CONSULTA.itens.push({id,q,fase:'pensando',buscas:[]});
+  const perfil=perfilConsulta();
+  if(repetir) CONSULTA.itens=CONSULTA.itens.filter(i=>i!==repetir);
+  const historico=CONSULTA.itens.filter(i=>i.perfil===perfil.perfil && (i.texto||i.acoes?.length)).slice(-4)
+    .map(i=>({q:i.q,r:i.texto,...(i.acoes?.length?{acoes:resumoAcoes(i.acoes)}:{})}));
+  const conversa=CONSULTA.conversa, id=conversa+'-'+(++CONSULTA.n);
+  CONSULTA.itens.push({id,q,fase:'pensando',buscas:[],...perfil});
   CONSULTA.rascunho=''; $('#consulta-q').value='';
-  send({action:'consultar',id,q,historico,itens:pendenciasParaClaude()});
+  send({action:'consultar',conversa,id,q,historico,itens:pendenciasParaClaude(),effort:perfil.effort});
   pintarConsulta(true); alturaConsulta(); renderStatus();
 }
 function pararConsulta(){
   const i=consultaAndando(); if(!i) return;
   send({action:'consulta_parar',id:i.id});
+  if(i.pesquisa) i.pesquisa={...i.pesquisa,segundos:segundosPesquisa(i)};
   i.erro=T`Você parou esta pergunta.`;
   pintarConsulta(); renderStatus();
 }
 function novaConsulta(){
   const i=consultaAndando(); if(i) send({action:'consulta_parar',id:i.id});
+  send({action:'consulta_nova',conversa:CONSULTA.conversa});
+  for(const item of CONSULTA.itens) delete UI.todas['fontes:'+item.id];
+  CONSULTA.conversa=criarIdConversa();
   CONSULTA.itens=[];
-  pintarConsulta(); renderStatus();
+  CONSULTA.pronta=false;
+  CONSULTA.rascunho=''; $('#consulta-q').value='';
+  pintarConsulta(); alturaConsulta(); renderStatus();
   $('#consulta-q').focus();
 }
 window.__consulta=function(json){
   const r=typeof json==='string'?JSON.parse(json):json, i=CONSULTA.itens.find(x=>x.id===r?.id);
   if(!i || i!==consultaAndando()) return;
+  if(r.pesquisa){ i.pesquisa=r.pesquisa; i.avisoEm=performance.now(); }
   if(r.ok===undefined){
     i.fase=r.fase; i.onde=r.onde||'';
     if(r.q) i.buscas.push(r.q);
   } else if(r.ok){
-    i.texto=r.texto||''; i.fontes=r.fontes||[]; i.buscas=r.buscas||i.buscas; i.acoes=r.acoes||[];
-    aposentarPropostas(i.acoes);
+    i.texto=r.texto||''; i.fontes=r.fontes||[]; i.buscas=r.buscas||i.buscas; i.acoes=i.pesquisa?[]:r.acoes||[];
+    aposentarPropostas(i);
   } else i.erro=r.error||T`Não consegui responder agora. Tente de novo.`;
-  if(dialogoConsulta.open) pintarConsulta(true);
+  if(dialogoConsulta.open && r.ok===undefined){
+    // Uma pesquisa longa não deve perder o foco nem a rolagem de quem lê uma resposta anterior.
+    const corpo=$('#consulta-corpo'), ultimo=$('.consulta-item:last-child',corpo);
+    const noFim=corpo.scrollHeight-corpo.scrollTop-corpo.clientHeight<40;
+    if(ultimo) ultimo.innerHTML=itemConsultaHTML(i);
+    relogioPesquisa();
+    if(noFim) corpo.scrollTop=corpo.scrollHeight;
+  }else if(dialogoConsulta.open) pintarConsulta(true);
   else if(r.ok!==undefined){
     CONSULTA.pronta=true;
     toast(r.ok?i.acoes.length?T`O Claude preparou o que você pediu`:T`O Claude respondeu a sua pergunta`:T`O Claude não conseguiu responder`,[{t:T`Ver`,fn:()=>abrirConsulta()}],12000);
@@ -100,19 +155,66 @@ function andamentoHTML(i){
     i.fase==='escrevendo'?T`Escrevendo a resposta…`:i.buscas.length?T`Lendo o que encontrou…`:T`Pensando no que procurar…`;
   return trabalhando(esc(t));
 }
+// Só o relógio avança entre os avisos do núcleo. Páginas, mensagens e chamadas são contagens reais.
+function segundosPesquisa(i){
+  const passou=i===consultaAndando()?(performance.now()-i.avisoEm)/1000:0;
+  return Math.floor(i.pesquisa.segundos+passou);
+}
+function tempoPesquisa(i){
+  const seg=segundosPesquisa(i);
+  return seg<60?T`${seg} s`:T`${Math.floor(seg/60)} min ${seg%60} s`;
+}
+function relogioPesquisa(){
+  clearTimeout(CONSULTA.relogio);
+  const i=consultaAndando();
+  if(!dialogoConsulta.open || !i?.pesquisa) return;
+  const tempo=$('#consulta .consulta-item:last-child .pesquisa-tempo');
+  if(tempo) tempo.textContent=tempoPesquisa(i);
+  CONSULTA.relogio=setTimeout(relogioPesquisa,1000);
+}
+function coberturaPesquisaHTML(i){
+  const nivel=ESFORCOS.find(b=>b.dataset.effort===i.effort)?.textContent;
+  const p=i.pesquisa, dados=[i.agente];
+  if(nivel) dados.push(T`Esforço ${nivel.toLocaleLowerCase(LOCALE)}`);
+  if(!p) return `<p class="pesquisa-dados">${esc(dados.join(' · '))}</p>`;
+  const alcance=[p.paginas===1?T`1 página`:T`${p.paginas} páginas`,p.mensagens===1?T`1 mensagem`:T`${p.mensagens} mensagens`,
+    p.threads===1?T`1 thread`:T`${p.threads} threads`];
+  if(p.projetos) alcance.push(p.projetos===1?T`1 projeto`:T`${p.projetos} projetos`);
+  const progresso=`<p class="pesquisa-dados">${esc(dados.join(' · '))} · <span class="pesquisa-tempo">${esc(tempoPesquisa(i))}</span><br>${esc(alcance.join(' · '))}</p>`;
+  // Enquanto houver páginas na fila, elas também entram nos cortes provisórios.
+  if(i===consultaAndando()) return progresso;
+  const avisos=[], motivo={
+    tempo:T`O tempo acabou.`,chamadas:T`O agente atingiu o limite de rodadas.`,
+    limite:T`A pesquisa atingiu um limite de leitura.`,sem_progresso:T`As últimas buscas não trouxeram novos resultados.`,
+    sem_slack:T`O Slack está desconectado.`,erro:T`Um erro interrompeu a pesquisa.`,
+    agente:T`O agente ou o modelo mudou durante a pesquisa.`
+  }[p.motivo];
+  if(motivo) avisos.push(motivo);
+  if(p.cortes) avisos.push(p.cortes===1?T`1 item ficou incompleto ou de fora.`:T`${p.cortes} itens ficaram incompletos ou de fora.`);
+  if(p.falhas) avisos.push(p.falhas===1?T`1 falha de leitura.`:T`${p.falhas} falhas de leitura.`);
+  return progresso+(avisos.length?`<p class="pesquisa-parcial"><b>${T`Cobertura parcial`}</b> ${esc(avisos.join(' '))}</p>`:'');
+}
+function itemConsultaHTML(i){
+  return `<h3>${esc(i.q)}</h3>${coberturaPesquisaHTML(i)}
+    ${i.buscas.length?`<p class="procurou">${ICON.search}<span>${i.buscas.slice().reverse().map(q=>esc(buscaLegivel(q))).join(' · ')}</span></p>`:''}
+    ${i.erro?`<p class="err">${esc(i.erro)}</p><button class="btn sm" data-x="consulta-de-novo" data-id="${esc(i.id)}">${ICON.refresh} ${T`Tentar de novo`}</button>`:
+      i.texto!==undefined?`<div class="resposta">${respostaHTML(i)}</div>${acoesHTML(i)}${fontesHTML(i)}`:andamentoHTML(i)}`;
+}
+function exemplosConsultaHTML(){
+  return `<p class="muted">${T`Pergunte sobre uma conversa ou peça ao Fio para preparar uma tarefa, rotina ou resposta.`}</p>
+    <div class="exemplos">${EXEMPLOS_CONSULTA.map(q=>`<button class="btn sm ghost" data-x="consulta-exemplo">${esc(q)}</button>`).join('')}</div>
+    ${D && !D.slack_ok?`<p class="warn">${T`O Slack está desconectado. O Claude responde só com o que o Fio já leu.`}</p>`:''}`;
+}
 function pintarConsulta(fim){
   const C=$('#consulta-corpo'), itens=CONSULTA.itens, andando=consultaAndando();
   dialogoConsulta.classList.toggle('vazia',!itens.length);
-  C.innerHTML=itens.length?itens.map(i=>`<article class="consulta-item"><h3>${esc(i.q)}</h3>
-      ${i.buscas.length?`<p class="procurou">${ICON.search}<span>${i.buscas.map(q=>esc(buscaLegivel(q))).join(' · ')}</span></p>`:''}
-      ${i.erro?`<p class="err">${esc(i.erro)}</p><button class="btn sm" data-x="consulta-de-novo" data-id="${esc(i.id)}">${ICON.refresh} ${T`Tentar de novo`}</button>`:
-        i.texto!==undefined?`<div class="resposta">${respostaHTML(i)}</div>${acoesHTML(i)}${fontesHTML(i)}`:andamentoHTML(i)}</article>`).join(''):
-    `<p class="muted">${T`Pergunte, e ele procura nas mensagens que você pode ver e mostra de onde tirou a resposta. Ou peça: ele prepara rotinas, tarefas, adiamentos e rascunhos, e você confirma.`}</p>
-     <div class="exemplos">${EXEMPLOS_CONSULTA.map(q=>`<button class="btn sm ghost" data-x="consulta-exemplo">${esc(q)}</button>`).join('')}</div>
-     ${D && !D.slack_ok?`<p class="warn">${T`O Slack está desconectado. O Claude responde só com o que o Fio já leu.`}</p>`:''}`;
+  $('#consulta-opcoes').hidden=!!andando;
+  pintarOpcoesConsulta();
+  C.innerHTML=itens.length?itens.map(i=>`<article class="consulta-item">${itemConsultaHTML(i)}</article>`).join(''):exemplosConsultaHTML();
+  relogioPesquisa();
   if(fim) C.scrollTop=itens.length>1||andando?C.scrollHeight:0;
   if(fim && itens.length && !andando) $$('.consulta-item',C).at(-1).scrollIntoView({block:'start'});
-  $('#consulta-nova').hidden=!itens.length;
+  $('#consulta-nova').hidden=!itens.length&&!CONSULTA.rascunho;
   const b=$('#consulta-enviar');
   b.innerHTML=andando?T`${ICON.stop} Parar`:T`${ICON.send} Pedir`;
   b.classList.toggle('primary',!andando);
@@ -143,8 +245,7 @@ function acaoConsulta(a,t){
   else if(a==='consulta-fontes'){ UI.todas['fontes:'+t.dataset.id]=true; pintarConsulta(); }
   else if(a==='consulta-de-novo'){
     const i=CONSULTA.itens.find(x=>x.id===t.dataset.id); if(!i || consultaAndando()) return;
-    CONSULTA.itens=CONSULTA.itens.filter(x=>x!==i);
-    enviarConsulta(i.q);
+    enviarConsulta(i.q,i);
   }
 }
 // o botão fica no meio da barra de baixo: está em todas as telas
@@ -155,6 +256,7 @@ function botaoConsulta(){
 }
 $('#consulta-q').addEventListener('input',e=>{
   CONSULTA.rascunho=e.target.value; alturaConsulta();
+  $('#consulta-nova').hidden=!CONSULTA.itens.length&&!CONSULTA.rascunho;
   if(!consultaAndando()) $('#consulta-enviar').disabled=!e.target.value.trim();
 });
 $('#consulta-q').addEventListener('keydown',e=>{

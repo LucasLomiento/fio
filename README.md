@@ -3,7 +3,9 @@
 O Fio reúne suas tarefas, mensagens do **Slack**, compromissos e prazos.
 Dá para organizar o dia mesmo sem conexão. Com o Slack aberto, o Fio identifica
 pedidos de resposta, promessas e o que você espera dos outros. Você escolhe
-quais conversas o **Claude** pode acompanhar para resumir e identificar tarefas.
+quais conversas acompanhar e qual agente vai resumir as mensagens e identificar
+tarefas. Os exemplos usam **Claude**, a opção inicial. Você também pode usar
+**Codex**, **Gemini** ou uma **API** compatível.
 
 Nada é instalado no Slack e nada é pedido ao admin do workspace. O Fio lê pela
 **mesma sessão que você já usa** no app do Slack, na sua máquina.
@@ -189,7 +191,7 @@ do lembrete e um de três jeitos:
 
 No dia, a rotina aparece em *Meu dia* e na lateral, e o Fio avisa na hora marcada. **Ele não escreve nem envia nada
 sozinho.** Abra a rotina, diga o que entra desta vez, clique em *Escrever com o Claude*, revise e envie com o segundo
-clique. O que faltar para completar a mensagem fica marcado entre `[[` e `]]`, e o envio espera você preencher. Se a
+clique. Em mensagens livres, o que faltar pode aparecer entre `[[` e `]]`, e o envio espera você preencher. Se a
 rotina leva arquivos, o Fio lembra de anexar antes de enviar. *Já mandei* e *Pular desta vez* tiram a rotina do dia.
 
 Sem nenhuma rotina, a lista mostra três exemplos prontos: o status do projeto para o cliente, o resumo da semana e o
@@ -208,6 +210,21 @@ Claude*. Quando uma pasta só teve arquivos mexidos, sem conversa com o Claude C
 serve para relatórios de uma ou duas linhas; *A fundo* lê também o que apresenta o projeto, menos o dos que
 você desmarcou. O Fio lê esses arquivos no seu computador e só quando você abre a rotina; o que ficou marcado vai para o
 Claude no clique. Só entra o que foi feito neste computador, e o Claude Code usado dentro do WSL ainda não é lido.
+
+O modelo escolhido mais recente orienta a forma do relatório. Se ele tem um
+título em negrito, um link fixo e listas separadas por rótulos, o Fio monta essas
+partes na mesma ordem. Para preencher cada item, o agente indica um trecho das
+notas atuais, do trabalho selecionado ou das mensagens do período. O Fio confere
+se o trecho existe e inclui só as seções com itens confirmados. Se só houver
+pendências, o relatório traz apenas essa lista. Sem nenhum item confirmado,
+o Fio avisa e mantém o rascunho como está.
+
+Ao pedir o texto inicial desses relatórios sem desmarcar itens, o Fio procura
+o projeto no canal de destino da rotina, mesmo sem uma pasta vinculada.
+Ele reconhece o nome escrito junto, separado ou com hífens. Entram até dez
+mensagens adicionais do período, inclusive respostas em threads.
+O histórico local de trabalho vem do Claude Code e do Git mesmo
+quando você escolhe o Codex para escrever.
 
 **Relatório na thread de um título.** Se o seu time abre "[Relatório - data] @pessoa" e responde na thread, marque *Vai na
 thread de um título*. A data acompanha o dia. Ao enviar, o Fio usa a thread de hoje, se alguém já abriu, ou abre uma.
@@ -314,7 +331,7 @@ escrita e escolher conversas. Para rever, use **Ajustes → Geral → Rever intr
   aberto, tarefas pessoais geram avisos mesmo sem conexão com o Slack. Ali também se liga ou desliga
   o que aparece na barra do Slack.
 - **Escrita** reúne as respostas prontas e o acesso ao guia **Seu jeito**.
-- **Conexões** confere Slack, Claude e agenda e permite escolher se a leitura
+- **Conexões** confere Slack, agente de IA e agenda e permite escolher se a leitura
   das conversas acompanhadas é automática. Sem conexão com o Slack, use
   *Abrir o Slack pelo Fio* para voltar a conversar.
 
@@ -335,9 +352,115 @@ plano ao fechar** em **Ajustes → Geral → Janela**. Sem uma bandeja compatív
 fechar a janela encerra o Fio. Se a bandeja desaparecer enquanto o Fio está
 oculto, a janela volta após uma breve espera.
 
-## Quando o Claude lê (e quanto gasta)
+## Escolher o agente
 
-O Claude Haiku (o modelo mais leve) lê as conversas **acompanhadas**. O Sonnet
+Na aba **Fio** do Slack, abra **Pedir ao Claude** e clique no nome do agente
+e do modelo acima do campo da pergunta. O botão acompanha o agente escolhido.
+Também dá para abrir **Ajustes → Conexões → Configurar agente** no Slack ou
+na janela do Fio. A escolha vale para as duas telas. A troca preserva a aba,
+o rascunho e os cadernos. Se uma chamada falhar, o Fio mantém o agente escolhido.
+
+- **Claude** usa a sua conta do Claude Code. Conexões ajuda a instalar e entrar.
+- **Codex** e **Gemini** usam o [Codex CLI](https://developers.openai.com/codex/noninteractive/)
+  e o [Gemini CLI](https://geminicli.com/docs/cli/headless/). Instale o escolhido
+  e rode `codex` ou `gemini` no terminal para entrar na conta. O Gemini CLI
+  pode guardar um [histórico local](https://geminicli.com/docs/cli/session-management/).
+  Se o Fio não encontrar o programa,
+  indique o caminho do executável em `FIO_CLAUDE`, `FIO_CODEX` ou `FIO_GEMINI`.
+- **API** requer um modelo com [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/)
+  e respostas estruturadas em JSON Schema. Informe o nome do modelo e o endereço
+  base, por exemplo `https://api.openai.com/v1` ou `http://localhost:8000/v1`.
+  O Fio acrescenta `/chat/completions` se necessário. HTTP só funciona localmente.
+  Cadastre ou altere o endereço na janela do Fio. Depois você pode selecionar
+  a API e trocar seus modelos dentro do Slack.
+
+Para usar a API, defina `FIO_API_KEY` no ambiente em que o Fio é aberto e
+reinicie o aplicativo. O Fio envia essa chave ao endereço escolhido, inclusive
+se você mudar de provedor. Confira o destino antes de salvar. Só o endereço
+padrão da OpenAI aceita também `OPENAI_API_KEY`. Um servidor local pode funcionar
+sem chave. O Fio guarda a escolha, os modelos e o endereço em `state.json`.
+
+### Modelos por função
+
+Em **Configurar agente**, escolha ou digite o **Modelo geral**. Abra **Modelos por
+função** para mudar só algumas atividades. Por exemplo, se quiser o Claude Opus
+apenas para preparar respostas, deixe o modelo geral vazio e escolha `opus` em
+**Escrita**. As sugestões são exemplos. A disponibilidade depende da sua conta.
+
+| Função | Claude | Codex | Gemini |
+| --- | --- | --- | --- |
+| Conversas e tarefas | Haiku | `gpt-6-luna` | Flash |
+| Notas pessoais | Sonnet | `gpt-6.2-sol` | Pro |
+| Escrita | Sonnet | `gpt-6.2-sol` | Pro |
+| Aprender seu jeito | Sonnet | `gpt-6.2-sol` | Pro |
+| Perguntas e pedidos | Sonnet | `gpt-6.3-astra` | Pro |
+| Resumos | Sonnet | `gpt-6.2-sol` | Pro |
+
+O campo de cada função tem prioridade. Se estiver vazio, vale o modelo geral.
+Se os dois estiverem vazios, o Fio usa a tabela acima. Para a API, o modelo
+geral é obrigatório. Ao voltar a um agente, você recupera os modelos que salvou.
+
+Em **Ajustes → Conexões**, a última chamada da sessão mostra agente, função,
+modelo, resultado e se o Fio incluiu o guia. Quando o provedor não identifica
+o modelo usado, aparece o nome solicitado ou *Padrão do agente*. O indicador
+confirma quais instruções acompanharam o pedido. Ainda vale revisar o texto.
+
+Em **Ajustes → Escrita → Seu jeito**, edite as orientações e peça um novo
+rascunho. O pedido atual tem prioridade. Em rotinas, o modelo selecionado define
+a estrutura e o guia ajusta o tom. Nas demais mensagens, o guia tem prioridade
+sobre os exemplos. Os rascunhos e as reescritas recebem exemplos reais. A consulta geral
+recebe o guia sem os exemplos porque pode propor uma mensagem. Ler tarefas
+e resumir o chat dispensam esse material.
+
+## O que o agente lembra
+
+Cada conversa acompanhada tem um **caderno** em `state.json`. A cada leitura,
+o agente propõe mudanças no assunto, nas decisões e nas tarefas numeradas.
+O Fio aplica as mudanças e guarda o resultado localmente. Essa memória funciona
+sem depender de um arquivo `CLAUDE.md` ou de uma sessão de chat do provedor.
+
+Na leitura das novidades, o agente recebe o caderno (até 40 tarefas abertas
+e 10 concluídas), um resumo da leitura anterior de até 1.000 caracteres,
+até 8 mensagens já lidas e as novas. O estado atual das tarefas prevalece
+sobre o resumo.
+
+Nas perguntas sobre a conversa, o agente recebe o caderno atual, o resumo e
+até 80 mensagens do Slack. A partir de três pares de perguntas e respostas,
+ele também atualiza uma memória curta do chat na mesma chamada. Na primeira
+compactação entram as trocas já guardadas pelo Fio. Depois, vão a memória de
+até 1.000 caracteres e as últimas 6 mensagens do chat. Essa memória só entra
+nas perguntas sobre aquela conversa. O Fio exige uma mensagem do Slack como
+prova para concluir uma tarefa automaticamente.
+
+## Quando a entrega vem em outra conversa
+
+Uma resposta na própria thread pode concluir a tarefa mesmo semanas depois.
+Se você acompanha o canal e o pedido saiu da página de mensagens recentes, o
+Fio confere as threads com tarefas abertas em rodízio, uma por canal a cada
+verificação periódica (em geral, a cada 2 minutos). Com muitos pedidos, a
+confirmação pode demorar alguns ciclos.
+
+Com **Ajustes → Conexões → Concluir tarefas entre conversas** ativado (padrão),
+o Fio pode ligar uma confirmação nova a um pedido antigo ainda aberto. O pedido
+e a confirmação precisam estar em conversas acompanhadas. As notas pessoais
+ficam de fora.
+
+- Se alguém encaminhar o pedido ou colar o link da thread e escrever “feito”,
+  o agente pode concluir a tarefa quando estiver claro qual pedido foi atendido.
+- Sem link, o autor precisa ser o responsável identificado no Slack e dizer o
+  que entregou, por exemplo “terminei a documentação da Aurora”. Um “feito”
+  solto, sem identificar o trabalho, deixa a tarefa aberta.
+
+Na mesma leitura, o agente recebe os dados das tarefas candidatas, incluindo
+conversa, título, responsável, data e itens em aberto. O Fio guarda a confirmação
+como prova na tarefa original. Confira em **Concluídas automaticamente** e use
+**Desfazer** se a associação estiver errada. Para conferir uma confirmação já
+lida, use **Reler do zero** na conversa que recebeu a resposta. A releitura
+considera até as últimas 150 mensagens e refaz o resumo e as decisões.
+
+## Quando o agente lê (e quanto gasta)
+
+Na configuração inicial, o Claude Haiku lê as conversas **acompanhadas**. O Sonnet
 faz o que pede mais entendimento: lê sozinho as suas notas e, no modo líder, a
 página de alguém quando você a abre com algo novo; perguntas, respostas,
 reescritas e resumos de pessoa, só quando você clica
@@ -350,13 +473,8 @@ reescritas e resumos de pessoa, só quando você clica
   ele lê assim mesmo depois de 20 min. Só mensagens suas não disparam leitura
   (menos nas notas para você mesmo).
   O painel do Claude mostra quantas mensagens estão esperando e até quando.
-- **Caderno da conversa:** em vez de reler tudo, o Claude recebe o caderno (do
-  que se trata, decisões e tarefas numeradas, com quem faz, prazo e a mensagem
-  de onde saiu), umas 8 mensagens já lidas e as novas, e devolve só o que
-  mudou. O tamanho de cada leitura não cresce com a idade da conversa. Uma
-  tarefa só sai da lista quando você marca ou quando o Claude aponta a
-  mensagem que mostra que foi feita (*Concluídas pelo Claude*, com *Desfazer*).
-  *Reler do zero* refaz o resumo e as decisões quando algo parecer errado.
+- O Fio registra a conclusão quando você marca ou quando o agente aponta a
+  mensagem que mostra que a tarefa foi feita.
 - A busca e as leituras curtas do Slack identificam pedidos de resposta,
   promessas e retornos sem chamar o Claude. O modo líder também usa esses dados.
 - Em *Ajustes → Conexões*, desative *Leitura automática* para o Claude ler as
@@ -395,17 +513,12 @@ entre outras pessoas e as tarefas pessoais que elas criaram no Fio ficam de fora
   mostra também pendências, tarefas concluídas, adiados, rascunhos e envios
   agendados. A busca local funciona sem conexão e aceita palavras sem acento.
   Só o clique em *Buscar no Slack* consulta o histórico de mensagens.
-- **Pedir ao Claude** (no meio da barra de baixo, em qualquer tela): pergunte
-  qualquer coisa sobre o seu Slack ou peça algo do Fio. Numa pergunta, o Claude diz
-  o que procurar, o Fio faz a busca nas mensagens que você pode ver e a resposta traz
-  links para as mensagens de onde saiu. Num pedido, ele prepara e você confirma:
-  criar, mudar, pausar ou retomar uma rotina ("resumo da semana para o #time, toda
-  sexta às 16h"), criar uma tarefa ou um lembrete, mudar o prazo, adiar ou concluir
-  várias pendências de uma vez, acompanhar uma conversa ou deixar um rascunho na
-  caixa. **Nada é gravado antes do seu clique**, dá para desfazer, e ele não envia
-  mensagens nem obedece ao que está escrito nelas. Se faltar algo, ele pergunta. Dá
-  para fechar a janela enquanto ele procura. As perguntas e respostas não são
-  gravadas: somem ao fechar o Fio.
+- **Pedir ao Claude** fica na barra superior da aba Fio no Slack e na barra
+  inferior da janela do Fio. O nome acompanha o agente escolhido. Ali você pode
+  [pesquisar no Slack](#como-pesquisar-no-slack) ou preparar uma rotina, uma
+  tarefa, um lembrete ou um rascunho, mudar prazos, adiar ou concluir várias
+  pendências e acompanhar uma conversa. Você confere a proposta antes de
+  aprovar e pode desfazer. Essa tela não envia mensagens ao Slack.
 - **Listas**: escreva "- " no começo da linha e o Fio põe o marcador, como no Slack.
   Enter continua a lista, Enter num item vazio sai dela, Tab e Shift+Tab mudam o
   nível. A mensagem sai como lista do Slack, também quando é o Claude que escreve.
@@ -413,6 +526,50 @@ entre outras pessoas e as tarefas pessoais que elas criaram no Fio ficam de fora
 - **Respostas prontas**: guarde um texto e use com um clique.
 - **Lembrar se ninguém responder**: numa mensagem sua, escolha quando; se
   ninguém tiver respondido até lá, o Fio avisa.
+
+### Como pesquisar no Slack
+
+Abra **Pedir ao Claude** ou o botão do agente escolhido e faça a pergunta.
+O Fio procura canais pelo nome, pelo assunto e pelo projeto. Ao encontrar uma
+thread, pode ler as respostas na mesma etapa para conferir mudanças de prazo
+e correções. Clique nos números da resposta para abrir as fontes no Slack.
+
+O **Esforço** controla quanto o Claude ou o Codex raciocina a cada pergunta.
+A escolha inicial é **Médio**. Você pode usar **Baixo** ou **Alto**. O modelo de
+**Perguntas e pedidos**, o histórico e o limite de três chamadas continuam iguais.
+O Fio salva o esforço para as duas telas. O Gemini e a API usam o raciocínio
+padrão do provedor.
+
+Para conferir uma soma, pergunte “Quantas páginas foram de fato migradas?
+Separe por projeto e mostre as fontes”. Para pedidos explícitos de totais como
+esse, o Fio consulta as páginas de resultados e o agente extrai trechos
+das mensagens. O Fio confere se cada trecho contém a quantidade e a unidade,
+calcula as somas e mostra os links. Um total já informado prevalece sobre as
+partes que inclui. Parciais, estimativas e previsões ficam em seções separadas.
+Valores conflitantes para o mesmo projeto e escopo aparecem fora da soma.
+
+Confira quantos projetos identificados têm total confirmado. A busca por
+termos pode deixar projetos de fora, mesmo sem atingir limites. Ela alcança
+os canais e conversas que sua conta pode consultar. O agente ainda interpreta
+o contexto de cada entrega. Clique nas fontes para conferir.
+
+**Parar** interrompe a pergunta. Fechar o diálogo deixa a pesquisa em andamento.
+Nas contagens, você pode acompanhar páginas, mensagens e threads consultadas.
+**Cobertura parcial** avisa quando há falhas, cortes ou limites de leitura.
+
+Cada tela tem sua conversa em memória. **Nova conversa** interrompe a pesquisa
+e limpa o histórico e o rascunho dessa tela. Recarregar a tela ou sair do Fio
+também limpa a conversa. Ao trocar de agente, modelo de perguntas, conta do Slack
+ou endereço da API, o Fio mantém o texto visível e separa o contexto enviado ao
+novo destino. Alterar apenas o modelo de escrita mantém a consulta em andamento.
+
+Com o Codex e o Claude, o Fio mantém um processo por conversa. O Codex
+precisa de uma versão com [app-server](https://developers.openai.com/codex/app-server/)
+e o Claude Code usa o [modo de entrada contínua](https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode).
+Se o processo terminar antes da hora, o Fio pode recuperar até quatro pares
+recentes de perguntas e respostas. Com o Gemini CLI e a API, o Fio mantém
+um histórico limitado em memória e o envia a cada rodada. Limpar a conversa
+no Fio não apaga registros que o provedor ou o CLI mantenham por conta própria.
 
 ## Como funciona
 
@@ -448,25 +605,24 @@ Por essa porta o Fio:
 2. aceita o **link** de uma mensagem (⋯ → Copiar link) colado na busca de
    *Acompanhar*;
 3. sem o Slack aberto, olha a cada 2 s se ele abriu; com ele, a cada ~20 s, olha as novidades das conversas acompanhadas **pela sua própria
-   sessão autenticada** e, no ritmo descrito acima, manda o texto para o Claude;
+   sessão autenticada** e, no ritmo descrito acima, manda o texto para o agente escolhido;
 4. mostra na barra do topo do Slack o que espera você, separado por assunto.
 
 Nada disso altera os arquivos do Slack: feche o Fio e recarregue o Slack, e ele
 volta a ser o de sempre.
 
-O **token do Slack nunca sai da página** — o Fio recebe só o texto das
-mensagens, que é o que o Claude precisa ler. As reuniões vêm do app Google
-Calendar do Slack, pela mesma sessão. Tudo roda
-na sua máquina; o único serviço externo é o Claude da conta em que você entrou
-no Claude Code, como quando você cola uma conversa no chat.
+O **token do Slack nunca sai da página**. As reuniões vêm do app Google
+Calendar do Slack, pela mesma sessão. O Fio guarda seus dados na máquina.
+O texto enviado ao agente segue as condições de uso e retenção do provedor
+escolhido. Use um provedor autorizado a receber essas conversas.
 
-**Senhas e chaves não vão para o Claude.** Antes de o texto sair do computador, o
+**O Fio esconde as senhas e chaves que identifica.** Antes de enviar o texto ao agente, o
 Fio troca o valor por `[escondido]` e deixa só o nome: `DATABASE_URL=[escondido]`,
 "a senha é [escondido]" (em português, inglês e espanhol), chaves de formato
 conhecido (Stripe, GitHub, AWS, Slack…), endereços com senha e chaves privadas.
 Isso vale para tudo e não tem como desligar. Nenhum filtro pega tudo: uma senha
 solta no meio de uma frase, sem nada que a anuncie, passa. Dos arquivos mandados
-na conversa, o Claude recebe só o nome, nunca o conteúdo.
+na conversa, o agente recebe só o nome, nunca o conteúdo.
 
 ## Instalar
 
@@ -486,12 +642,12 @@ normal, ao lado do Slack do Fio.
 Para desinstalar, use **Configurações → Aplicativos** do Windows. Ficam `%LOCALAPPDATA%\Fio` (os seus dados) e
 `%APPDATA%\Slack-fio` (uma cópia do Slack com o seu login): apague as duas pastas se não for mais usar o Fio.
 
-**No primeiro dia**, a introdução confere o Slack e o Claude e oferece um botão para o que faltar:
+**No primeiro dia**, a introdução confere o Slack e permite [escolher o agente](#escolher-o-agente).
 
 - **Slack**: *Baixar o Slack* ou *Abrir pelo Fio*. O Slack do Fio usa um perfil separado; se ele abrir sem a sua conta,
   entre nela uma vez só. No Windows, o login feito pelo navegador pode cair no outro Slack, o de perfil normal; o Fio
   percebe e mostra *Usar essa conta*, que fecha e abre o Slack já com ela.
-- **Claude**: *Instalar o Claude Code* abre um terminal com o instalador oficial e, no fim, o login no navegador. Quem
+- Se escolher **Claude**, *Instalar o Claude Code* abre um terminal com o instalador oficial e, no fim, o login no navegador. Quem
   prefere fazer à mão encontra o comando em *Instalar por conta própria*. É preciso ter uma assinatura do Claude (Pro,
   Max ou da empresa). O resto do Fio funciona sem ele.
 
@@ -519,7 +675,7 @@ Python que tem o GTK 4 e o WebKit 6, mesmo com o conda, o pyenv ou um venv na
 frente do PATH. Sem o Slack instalado, o atalho dele não é criado: instale o
 Slack e rode `./instalar.sh` de novo.
 
-Na primeira utilização, abra o **Fio**: ele confere o Slack e o Claude. Se o
+Na primeira utilização, abra o **Fio** para conferir o Slack e o agente. Se o
 Slack já estiver aberto, clique em *Fechar e reabrir o Slack* (ou feche o Slack
 com Ctrl+Q e clique em *Abrir o Slack pelo Fio*).
 
@@ -592,6 +748,26 @@ mesmo commit. Crie uma release estável com a tag `vX.Y.Z`. Anexe `fio-X.Y.Z-lin
 maior que a atual e exige o SHA-256 do pacote, informado pela API ou no arquivo `.sha256`. Versões anteriores à inclusão do
 atualizador precisam de uma primeira instalação manual para receber esse recurso.
 
+## Testar a versão do projeto no Linux com seu Slack
+
+Feche a versão instalada do Fio e execute `./teste/previa-local.sh` na pasta
+do projeto. A prévia usa **o Slack real**. As mensagens enviadas e demais ações
+no Slack valem na sua conta. O agente escolhido também é real.
+
+Cada execução cria uma pasta privada temporária. A prévia importa do perfil
+instalado as preferências, o guia de escrita, as rotinas e seus modelos, as
+conversas acompanhadas, a equipe, os favoritos e as respostas prontas. Começa sem
+rascunhos, mensagens em cache ou análises. Com a leitura automática ativa, o agente
+lê de novo as conversas acompanhadas dentro do período que o Fio normalmente consulta.
+Essas leituras usam a conta do agente. Para testar os modelos padrão do Codex, rode
+`./teste/previa-local.sh --agente codex`.
+
+Em **Ajustes → Geral → Reiniciar teste**, tanto no Slack como na janela, confirme
+para descartar a prévia e abrir outra com a IA escolhida, o esforço e a preferência
+de leitura automática. Fechar a janela encerra o teste e apaga a pasta temporária.
+As ações feitas no Slack continuam valendo. O perfil instalado e a pasta de prévias
+antigas em `~/.local/share/fio-previa` ficam intactos.
+
 ## Experimentar sem a conta real
 
 ```bash
@@ -635,6 +811,14 @@ python3 teste/interface.py --idiomas  # as telas em inglês e espanhol: nada em 
 python3 teste/atualizacao.py  # GitHub simulado, aceite, integridade dos pacotes e recuperação da instalação
 python3 teste/bandeja.py   # fechar, reabrir, começar sem a janela e sair, nos dois motores, com Xvfb, python-xlib e dbus-run-session
 python3 teste/unidade.py   # o caderno: numerar, aplicar o que o Claude devolve, migrar o estado antigo
+python3 teste/perfil_temporario.py  # isolamento e limpeza da prévia ao fechar e reiniciar
+python3 teste/relatorio.py # modelos de rotinas, itens com fonte e links
+python3 teste/agentes.py   # escolha de agente, programas simulados, API e validação de respostas
+python3 teste/pesquisa.py  # buscas paginadas, lotes de mensagens, fontes, limites e troca de agente
+python3 teste/pesquisa_agente.py  # instruções, formato, cancelamento de processos e conexões
+python3 teste/sessoes.py   # continuidade entre perguntas, esforço, Parar e Nova conversa
+python3 teste/sessao_claude.py  # troca de mensagens com um CLI simulado em modo contínuo
+python3 teste/contagens.py # trechos, unidades, totais, duplicatas, parciais e conflitos
 python3 teste/tela.py      # a tela dentro do Slack: abrir, sair da frente, o que se faz nela, recarregar e fechar
 python3 teste/tela.py --abas  # a tela como uma aba do Slack: voltar, avançar, o ícone aceso e a reserva sem ela
 python3 teste/ponta.py     # ponta a ponta (~4 min): ritmo, caderno, limite do plano, modo líder, busca, agendar, lembrete, chat
@@ -661,7 +845,7 @@ moldura (`FIO_MOLDURA=0`), igual em qualquer desktop.
   comando da sua distro): Arch, Fedora 39+, Ubuntu 24.04+, Debian 13+. Wayland
   ou X11.
 - **O app do Slack**: pacote da distro (deb, rpm, AUR), snap ou flatpak.
-- **O Claude Code** (`claude`), com a sua conta.
+- Para usar IA, [configure um agente](#escolher-o-agente).
 - Opcional: `notify-send` (avisos de tarefas); para as reuniões, o app **Google
   Calendar** do Slack com a sua conta do Google conectada.
 
@@ -704,9 +888,15 @@ tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em
 | `fio/tela.py`, `ui/js/dentro.js`, `ui/dentro.css` | a tela do Fio dentro do Slack: a mesma página da janela, e o que muda nela lá |
 | `fio/bridge.py` | a ponte: lê o Slack, chama o Claude, guarda e avisa |
 | `fio/pendencias.py` | quem espera você, promessas e prazos no texto, esperando dos outros (sem Claude) |
-| `fio/claude.py` | `claude -p` com JSON Schema (caderno, resposta, resumos) |
+| `fio/claude.py` | instruções, formatos de resposta, filtro de segredos e chamada ao Claude Code |
+| `fio/agentes.py` | escolha do agente, Codex CLI, Gemini CLI e API compatível com Chat Completions |
+| `fio/sessoes.py` | sessões por tela, esforço por pergunta e histórico em memória |
+| `fio/sessao_codex.py`, `fio/sessao_claude.py` | processos locais que recebem várias rodadas por conversa |
+| `fio/entregas.py` | seleção de tarefas de outras conversas e conferência das provas de entrega |
 | `fio/caderno.py` | o caderno de cada conversa: aplica o que o Claude devolve, tarefas com número |
-| `fio/consulta.py` | "Pedir ao Claude": as buscas que ele pede, a leitura das threads e as fontes da resposta |
+| `fio/consulta.py` | perguntas, propostas, busca no Slack e numeração das fontes |
+| `fio/pesquisa.py` | pesquisas por etapas, paginação, limites, memória e cobertura por projeto |
+| `fio/contagens.py` | validação dos trechos e soma das quantidades por projeto e escopo |
 | `fio/acoes.py` | "Pedir ao Claude": o que ele pode propor, com cada proposta conferida antes do cartão |
 | `fio/extras.py` | busca, enviar mais tarde, respostas prontas, "lembrar se ninguém responder" |
 | `docs/caderno-ritmo-lider.md` | o contrato entre a ponte e a janela (ritmo, caderno, modo líder, extras) |
@@ -743,6 +933,7 @@ tradução que ninguém usa. Mensagens do `fio.log` e pedidos ao Claude ficam em
 | `ui/js/adiados.js` | escolha de data, retorno, avisos de prazo e adiamento em lote |
 | `ui/js/telas.js` | navegação, fechar o dia, seu jeito, ajustes, boas-vindas |
 | `ui/js/painel.js` | painel da direita (thread, Claude, detalhes, hoje) e a paleta |
+| `ui/js/agentes.js` | escolha do agente, modelo e endereço da API |
 | `ui/js/equipe.js` | Pessoas, pendências por contato e modo líder |
 | `ui/js/rotinas.js`, `ui/rotinas.css` | rotinas: lista, a de hoje com a caixa de escrever e o editor |
 | `ui/js/direito.js` | botão direito: as ações de conversas, rascunhos, rotinas, pessoas, pendências e mensagens |

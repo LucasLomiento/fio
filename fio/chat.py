@@ -458,10 +458,10 @@ class ChatMixin:
                 pass
 
     # ---- Claude, só por clique ------------------------------------------------------------
-    def _msgs_para_claude(self, ch, th) -> list[dict]:
+    def _msgs_para_claude(self, ch, th, *, atualizar=False) -> list[dict]:
         c = self._chat_cache.get((ch, th or None))
-        if not c:
-            r = self._ler_chat(ch, th, forcar=False) or {}
+        if not c or atualizar:
+            r = self._ler_chat(ch, th, forcar=False, leve=atualizar) or {}
             msgs = r.get("mensagens") or []
         else:
             msgs = c["msgs"]
@@ -519,7 +519,7 @@ class ChatMixin:
             msgs = self._msgs_para_claude(ch, th)
             r = claude.perguntar(self._nome(), self._rotulo_chat(ch, th), msgs, None, [],
                                  "Resuma esta conversa em poucos tópicos curtos: o que foi decidido, o que está "
-                                 "pendente e o que esperam de mim (se esperam algo).")
+                                 "pendente e o que esperam de mim (se esperam algo).", funcao="resumos")
             erro = r.get("_erro") and T("Não consegui resumir agora: {motivo}.", motivo=claude.explicar(r["_erro"]))
             self._resumos.pop(k, None)
             self._resumos[k] = {"texto": r.get("texto") or "", "erro": erro, "t": time.time()}

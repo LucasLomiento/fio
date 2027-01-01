@@ -15,7 +15,8 @@ import queue
 import re
 import threading
 
-from . import sistema
+from . import agentes, sistema
+from .idioma import T
 from . import tema as tema_mod
 from .bridge import _log
 from .cdp import CDPError
@@ -93,6 +94,22 @@ class Tela:
         except ValueError:
             return False
         a = msg.get("action") if isinstance(msg, dict) else None
+        if a == "config":
+            mud = msg.get("mudancas")
+            if not isinstance(mud, dict):
+                return False
+            if "agente" in mud:
+                # O editor no Slack pode escolher qualquer CLI e os modelos da API já cadastrada.
+                # Só a janela local pode autorizar um destino novo para as mensagens e a chave.
+                novo = agentes.normalizar(mud["agente"])
+                if novo["tipo"] == "api":
+                    cfg = self._n.store.config()
+                    atual = cfg["agente"]
+                    salvo = atual if atual["tipo"] == "api" else cfg.get("perfis_agentes", {}).get("api")
+                    if not salvo or novo["url"] != salvo["url"]:
+                        self.js("__resultado", {"acao": a, "pedido": msg.get("pedido"), "ok": False,
+                                                "error": T("Cadastre o endereço da API na janela do Fio.")}, fechada=True)
+                        return False
         if a == "janela":
             self._n._apresentar()
         elif a and a not in SO_DA_JANELA:
@@ -164,6 +181,9 @@ class Tela:
         if not (self._respondendo or chaves):
             return False
         self._pedidas -= chaves
+        if r.get("acao") == "config" and r.get("ok") and self._marcada:
+            # O botão de salvar só volta a responder depois que a tela souber qual perfil foi salvo.
+            self._mandar()
         self.js("__resultado", r, fechada=True)
         return True
 

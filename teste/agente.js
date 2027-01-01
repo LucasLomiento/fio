@@ -201,6 +201,13 @@ const msg = (t, txt, extra) => ({ type: "message", ts: t, user: "U0ANA01", text:
     r.secoes.push(chamadas.filter((c) => c[0] === "client.userBoot").length);
   }
   const ana = (m) => (m === "users.info" ? { ok: true, user: { name: "ana", real_name: "Ana Prado" } } : { ok: false });
+  {
+    const R = ts(-200), l = [msg(R, "raiz"), msg(ts(-100), "primeira"), msg(ts(-5), "segunda")];
+    const { F, chamadas } = carregar((m, p) => m === "conversations.replies" ? respostas(l, p) : ana(m));
+    const a = await F.ler("C1", R, null, 2, ""), b = await F.ler("C1", R, null, 2, a.proxima);
+    r.pesquisaThread = [a.messages.map(x => x.text), b.messages.map(x => x.text), b.proxima,
+      chamadas.filter(([m]) => m === "conversations.replies").map(([, p]) => p.cursor || "")];
+  }
   // 8) resposta numa thread fora das 30 últimas e, logo depois, uma mensagem solta (o last_ts passa da resposta
   //    antes da varredura da semana): raiz sem resposta (acompanhada agora) e com respostas (Fio antigo, sem mapa)
   r.solta = [];
@@ -231,6 +238,20 @@ const msg = (t, txt, extra) => ({ type: "message", ts: t, user: "U0ANA01", text:
     await coleta(160);                                  // a varredura da semana seguinte
     await coleta(290);
     r.solta.push([viu.filter((x) => /preciso disso/.test(x)).length, viu.includes("nova solta")]);
+  }
+  // 8b) a raiz da tarefa já saiu da semana do canal. A resposta veio antes da última mensagem solta.
+  {
+    agora = NOW * 1000;
+    const R = ts(-10 * 86400), vista = ts(-9 * 86400), prova = ts(-30), ultima = ts(-10);
+    const l = [msg(R, "pode revisar?", { thread_ts: R }), msg(vista, "vou olhar", { thread_ts: R }),
+               msg(prova, "feito", { thread_ts: R })];
+    const { F, chamadas } = carregar((m, p) => m === "conversations.history" ? historia([msg(ultima, "solta")], p)
+      : m === "conversations.replies" && p.ts === R ? respostas(l, p) : ana(m));
+    const h1 = await F.history("C1", ultima, null, { [R]: vista }, true, [R]);
+    const h2 = await F.history("C1", ultima, null, h1.threads, true, [R]);
+    const desde = chamadas.filter(([m]) => m === "conversations.replies").map(([, p]) => p.oldest);
+    r.tarefaAntiga = [h1.messages.map((x) => x.text), h1.messages[0]?.thread_ts === R, h1.threads[R] === prova,
+                      h2.messages.length, desde[0] === vista, desde[1] === prova];
   }
   // 9) o Fio ficou fechado à noite: 8 threads com 25 respostas cada (200). Vêm as mais antigas e a coleta seguinte
   //    traz o resto

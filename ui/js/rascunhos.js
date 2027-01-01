@@ -27,9 +27,11 @@ function salvarRascunho(c){
   send({action:'rascunho_chat',channel:c.ch,thread_ts:c.th,texto:r.texto,nome:r.nome,mencoes:r.mencoes,do_claude:r.do_claude,revisao:r.revisao,...(c.rotina?{rotina:c.rotina}:{})});
 }
 function salvarCaixas(){
+  salvarGuia();
   for(const c of Object.values(UI.comp)) salvarRascunho(c);
 }
 document.addEventListener('focusout',e=>{
+  if(e.target.id==='guia') salvarGuia();
   if(e.target.id?.startsWith('resp-')) salvarRascunho(UI.comp[e.target.id.slice(5)]);
 });
 document.addEventListener('visibilitychange',()=>{if(document.hidden) salvarCaixas();});
@@ -126,7 +128,7 @@ function renderRascunhos(M){
         <span class="previa-rascunho">${esc(curto(i.texto,220))}</span></span></button>${acao}</div>`;
   };
   const textos=secao(T`Em edição`,ras,i=>{
-    const meta=[i.t?T`Editado ${quandoCurto(i.t)}`:'',i.claude?T`Sugestão do Claude para revisar`:'',
+    const meta=[i.t?T`Editado ${quandoCurto(i.t)}`:'',i.claude?T`Sugestão da IA para revisar`:'',
       i.arquivos?T`${i.arquivos+(i.arquivos===1?T` anexo`:T` anexos`)} só nesta janela`:'',
       i.erro?T`Ainda não foi salvo`:''].filter(Boolean).join(' · ');
     const acao=i.ocupado||i.arquivos?'':`<button class="btn sm ${armado('descartar:'+i.k)?'danger':'ghost'}" data-descartar="${esc(i.k)}">${armado('descartar:'+i.k)?T`Confirmar descarte`:T`Descartar`}</button>`;

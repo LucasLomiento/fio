@@ -404,6 +404,7 @@ function linhaChk(estado, titulo, texto, botoes=''){
     <div class="tx"><div class="a">${titulo}</div><div class="b">${texto}</div></div>${botoes}</div>`;
 }
 function assinaturaClaude(negrito){
+  if(tipoAgente!=='claude') return T`O Fio usa ${NOMES_AGENTES[tipoAgente]} para ler as conversas escolhidas`;
   if(CHK && !CHK.claude_logado) return T`Entre no Claude para o Fio ler as conversas`;
   const pl=CHK?.claude_plano?esc(cap(String(CHK.claude_plano))):'';
   return T`O Fio usa a sua assinatura do Claude${pl?T` (plano ${negrito?'<b>'+pl+'</b>':pl})`:''}`;
@@ -430,7 +431,8 @@ function conexoesHTML(){
   // porta aberta e a ponte ainda sem ler a página, ou o Slack do Fio ainda subindo
   else if(c.slack_porta || c.slack_aberto || aguardando('slack')) h+=linhaChk('','Slack',T`Conectando ao Slack…`);
   else h+=linhaChk('err','Slack',T`O aplicativo está fechado.`,`<button class="btn sm primary" data-act="slack">${T`Abrir pelo Fio`}</button>`);
-  if(!c.claude) h+=aguardando('instalar')?linhaChk('','Claude',T`Instalando na janela que abriu. Pode levar alguns minutos. No fim, ela pede para entrar na sua conta, e esta tela percebe sozinha.`,comoInstalarHTML())
+  if(tipoAgente!=='claude') h+=estadoAgenteHTML(c);
+  else if(!c.claude) h+=aguardando('instalar')?linhaChk('','Claude',T`Instalando na janela que abriu. Pode levar alguns minutos. No fim, ela pede para entrar na sua conta, e esta tela percebe sozinha.`,comoInstalarHTML())
     :linhaChk('warn','Claude',T`Falta o Claude Code, o programa que lê as conversas e escreve os textos. Ele usa a sua assinatura do Claude (Pro, Max ou da empresa). O resto do Fio funciona sem ele.`,
       `<button class="btn sm primary" data-act="instalar-claude">${T`Instalar o Claude Code`}</button>${comoInstalarHTML()}`);
   else if(!c.claude_logado) h+=aguardando('login')?linhaChk('','Claude',T`Esperando você entrar na sua conta pelo navegador…`,`<button class="btn sm" data-act="entrar-claude">${T`Abrir de novo`}</button>`)
@@ -465,8 +467,28 @@ function ajustesJanela(c){
         T`A bandeja do sistema está indisponível. Fechar a janela encerra o Fio.`}</p>`}
     </section>`;
 }
+const dialogoPrevia=$('#previa-dialogo');
+$('#previa-fechar').innerHTML=ICON.x;
+$('#previa-fechar').onclick=$('#previa-cancelar').onclick=()=>dialogoPrevia.close();
+$('#previa-confirmar').onclick=()=>{
+  if(!dialogoPrevia.open) return;
+  dialogoPrevia.close();
+  if(D?.previa_temporaria===true) send({action:'reiniciar_previa'});
+};
+dialogoPrevia.onclose=()=>{
+  // Uma sincronização pode ter substituído o botão que abriu o diálogo.
+  if(document.activeElement===document.body) $('#previa-reiniciar')?.focus({preventScroll:true});
+};
+function ajustesPrevia(){
+  if(D.previa_temporaria!==true) return '';
+  return `<section class="grupo" id="aj-previa"><div class="opt">
+    <div class="tx"><h2>${ICON.hourglass} ${T`Prévia temporária`}</h2>
+      <div class="b" id="previa-aviso">${T`Ao fechar a janela da prévia, o Fio apaga os dados do teste.`}</div></div>
+    <button class="btn sm" id="previa-reiniciar" data-act="reiniciar-previa" aria-haspopup="dialog" aria-describedby="previa-aviso">
+      ${ICON.refresh} ${T`Reiniciar teste`}</button></div></section>`;
+}
 function ajustesGerais(c){
-  return `${preferenciasVisuais(c)+ajustesJanela(c)}<section class="grupo"><h2>${T`Equipe`}</h2>
+  return `${ajustesPrevia()+preferenciasVisuais(c)+ajustesJanela(c)}<section class="grupo"><h2>${T`Equipe`}</h2>
     ${opt('modo_lider',T`Modo líder`,T`Veja as entregas da sua equipe nas conversas acompanhadas.`, c.modo_lider===true)}
     ${c.modo_lider===true?`<div class="opt"><div class="tx"><div class="a">${T`Sua equipe`}</div>
       <div class="b">${equipe().length?esc(equipe().map(p=>p.nome).join(', ')):DENTRO?T`Escolha de quem você quer ver as entregas.`:T`Escolha os nomes aqui ou arraste um contato para Pessoas na lateral.`}</div></div>
@@ -506,12 +528,14 @@ function ajustesEscrita(){
 }
 function ajustesConexoes(c){
   return `<section class="grupo" id="aj-conexoes">
+    ${ajustarAgenteHTML()}
     <div class="cab-conexoes"><h2>${T`Neste computador`}</h2><button class="btn sm ghost" data-act="checar">${ICON.refresh} ${T`Conferir de novo`}</button></div>
     <div aria-live="polite">${conexoesHTML()}</div>
     ${D.sistema==='windows'?opt('slack_sozinho',T`Abrir o Slack já conectado`,T`Ao abrir o Fio, o Slack abre junto. Se ele já estiver aberto sem a conexão, o Fio fecha e abre de novo, menos durante uma chamada.`,c.slack_sozinho!==false):''}</section>
     <section class="grupo"><h2>${T`Conversas acompanhadas`}</h2>
-      ${opt('claude_auto',T`Leitura automática`,T`O Claude Haiku lê as novas mensagens e atualiza o resumo e as tarefas das conversas escolhidas. Se desativar, use “Ler agora”.`,c.claude_auto!==false)}
-      ${opt('notas',T`Suas notas viram tarefas`,T`O Claude Sonnet lê o que você escreve para si no Slack e anota as tarefas, um minuto depois que você para de escrever. Se desativar, as tarefas que vieram das notas saem da lista.`,c.notas!==false)}
+      ${opt('claude_auto',T`Leitura automática`,T`O Claude lê as novas mensagens e atualiza o resumo e as tarefas das conversas escolhidas. Se desativar, use “Ler agora”.`,c.claude_auto!==false)}
+      ${opt('cruzar_tarefas',T`Concluir tarefas entre conversas`,T`O agente relaciona confirmações de entrega a tarefas da mesma pessoa ou a pedidos citados por link ou encaminhamento. Só compara conversas acompanhadas.`,c.cruzar_tarefas!==false)}
+      ${opt('notas',T`Suas notas viram tarefas`,T`O Claude lê o que você escreve para si no Slack e anota as tarefas, um minuto depois que você para de escrever. Se desativar, as tarefas que vieram das notas saem da lista.`,c.notas!==false)}
       <p class="nota-ajustes">${T`Na caixa de mensagem, use “Rascunhar” ou “Ajustar” para pedir uma sugestão ao Claude. Você revisa o texto antes de confirmar o envio.`}</p>
     </section>`;
 }
@@ -596,7 +620,7 @@ function pintarBV(checar=true){
   }else if(passo===1){
     titulo=T`Conexões`;
     corpo=`<p class="lead">${T`O Fio trabalha junto com o aplicativo do Slack deste computador.`}</p>
-      ${conexoesHTML()}${D.slack_ok?'':`<p class="muted">${T`O Fio verifica a conexão a cada 3 segundos.`}</p>`}`;
+      ${ajustarAgenteHTML()}${conexoesHTML()}${D.slack_ok?'':`<p class="muted">${T`O Fio verifica a conexão a cada 3 segundos.`}</p>`}`;
     if(!D.slack_ok) acao=T`Continuar sem o Slack`;
     BV.slackPintado=!!D.slack_ok;
     // Cada conferência roda o Claude Code (auth status): nada com a janela escondida nem com tudo conectado
@@ -615,7 +639,7 @@ function pintarBV(checar=true){
         :`<p>${T`O Fio lê até 600 mensagens suas e, em alguns casos, a mensagem anterior. O Claude recebe esses trechos para preparar o guia. Nenhuma mensagem é enviada no Slack.`}</p>
           <button class="btn" data-estilo="aprender" ${D.slack_ok&&!(CHK&&!CHK.claude_logado)?'':'disabled'}>${ICON.pen} ${T`Criar guia de escrita`}</button>
           ${!D.slack_ok?`<p class="muted">${T`Conecte o Slack para criar o guia.`}</p>`
-            :CHK&&!CHK.claude_logado?`<p class="muted">${T`Entre no Claude em Conexões para criar o guia.`}</p>`:''}`}`;
+            :CHK&&!CHK.claude_logado?`<p class="muted">${tipoAgente==='claude'?T`Entre no Claude em Conexões para criar o guia.`:T`Confira a configuração do agente em Conexões para criar o guia.`}</p>`:''}`}`;
     if(!e?.guia&&!apr) acao=T`Fazer depois`;
   }else if(passo===3){
     const ja=new Set(seguidas().map(c=>c.channel||c.k));

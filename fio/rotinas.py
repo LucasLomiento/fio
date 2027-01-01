@@ -13,7 +13,7 @@ import re
 import time
 from uuid import uuid4
 
-from . import idioma, projetos
+from . import idioma, projetos, relatorio
 from .idioma import T
 
 CADA = ("uteis", "dia", "semana", "mes")
@@ -402,6 +402,54 @@ class RotinasMixin:
             raise ValueError(T("Não consegui abrir a conversa com essa pessoa. Confira se o Slack está conectado."))
         return r["channel"]
 
+    def _mensagens_do_projeto(self, r, desde, vistas):
+        """A busca do canal inclui respostas em threads. O título é conferido localmente."""
+        destino = r["destino"]
+        canal, nome = destino.get("channel"), destino.get("nome", "").lstrip("#")
+        if not canal or destino.get("tipo") not in ("canal", "privado") or not re.fullmatch(r"[\w.-]+", nome):
+            return []
+        modelo = relatorio.da_rotina(r)
+        if not modelo:
+            return []
+        assunto = modelo.titulo.strip("* ")
+        if not re.fullmatch(r"[\w ./&+()-]{3,100}", assunto):
+            return []
+        dia = dt.date.fromtimestamp(desde) - dt.timedelta(days=1)
+        filtro = f"in:#{nome} after:{dia.isoformat()}"
+        ja = {m.get("ts") for m in vistas}
+        novas = []
+
+        def buscar(consulta):
+            try:
+                res = self._call(f"window.__FIO.buscar({json.dumps(consulta)}, 1, false)", timeout=12) or {}
+            except Exception:
+                return False
+            if not res.get("ok"):
+                return False
+            for m in res.get("itens") or []:
+                ts = _ts(m.get("ts"))
+                if m.get("channel") != canal or not ts or ts in ja or float(ts) <= desde:
+                    continue
+                texto = str(m.get("text") or "")[:2000]
+                if not modelo.menciona(texto):
+                    continue
+                ja.add(ts)
+                novas.append({**m, "text": texto})
+                if len(novas) == 10:
+                    break
+            return (res.get("paginas") or 1) > 1
+
+        # Em canais movimentados, procure também pelo início do nome entre as mais antigas.
+        # As aspas em torno do título inteiro perdem nomes escritos sem espaços.
+        if buscar(filtro) and len(novas) < 10:
+            inicio = re.match(r"[^\W_]{3,}", assunto)
+            buscar(f"{filtro} {inicio[0]}*" if inicio else f'{filtro} "{assunto}"')
+        try:
+            novas.sort(key=lambda m: float(m["ts"]))
+            return self._preparar(novas, timeout=5) if novas else []
+        except Exception:
+            return []  # sem busca, as notas e o material selecionado ainda servem
+
     def rotina_escrever(self, rid: str, notas: str = "", arquivos=None, instrucao: str | None = None,
                         rascunho: str = "", revisao=None, desde: str | None = None, fora=None):
         """Só por clique: o texto desta vez, com o contexto, os modelos, as últimas enviadas e o que foi feito."""
@@ -414,16 +462,30 @@ class RotinasMixin:
         self._marcar(k, "escrevendo")
         try:
             canal, ultimo = r["destino"].get("channel"), ultimo_envio(r)
-            recentes = self._msgs_para_claude(canal, None) if canal and self._slack() else []
+            conectado = canal and self._slack()
+            modelo = None if instrucao else relatorio.da_rotina(r)
+            def ler(thread):
+                if not conectado:
+                    return []
+                if modelo:
+                    return self._msgs_para_claude(canal, thread, atualizar=True)
+                return self._msgs_para_claude(canal, thread)
+
+            recentes = ler(None)
             # as respostas ao último envio dizem o que a outra pessoa já sabe e o que ela ficou de resolver
-            respostas = self._msgs_para_claude(canal, ultimo["th"]) if recentes and ultimo.get("th") else []
+            thread = ultimo.get("th") or (modelo and ultimo.get("ts"))
+            respostas = ler(thread) if thread else []
             enviadas = [v["texto"] for _, v in sorted(r["vezes"].items()) if v.get("texto")][-3:]
             trabalho = None
+            fora = [x for x in fora or [] if isinstance(x, str)]
             if r.get("projetos"):
                 lido, fundo = self._feito(r, desde), bool(r.get("fundo"))
-                fora = [x for x in fora or [] if isinstance(x, str)]
                 trabalho = {"desde": lido["desde"], "sobre": projetos.sobre(lido, fora), "faltam": lido["faltam"],
                             "feito": projetos.para_claude(lido, fora, fundo)}
+            elif modelo:
+                trabalho = {"desde": desde_quando(r)}
+            if conectado and modelo and not fora:
+                trabalho["mensagens"] = self._mensagens_do_projeto(r, trabalho["desde"], recentes[-25:] + respostas[-20:])
             res = claude.rotina(self._nome(), r, enviadas, recentes, _texto(notas, 4000), _nomes(arquivos),
                                 rascunho or "", instrucao, trabalho, respostas)
             if res.get("texto"):
@@ -431,7 +493,10 @@ class RotinasMixin:
                 if not self.store.set_rascunho_item(k, res["texto"], do_claude=True, se_revisao=revisao, mencoes=mencoes):
                     self.store.evento(T("Mantive sua edição mais recente no rascunho."))
             else:
-                erro = T("O Claude não conseguiu escrever: {motivo}", motivo=claude.explicar(res.get("_erro") or ""))
+                if res.get("_erro") == "rotina:sem_fatos":
+                    erro = T("Não encontrei atualizações ou pendências confirmadas no período. Inclua uma nota em “O que entra desta vez” e tente de novo.")
+                else:
+                    erro = T("O Claude não conseguiu escrever: {motivo}", motivo=claude.explicar(res.get("_erro") or ""))
                 self.store.evento(erro)
                 self.emit("__resultado", {"acao": "rotina_escrever", "ok": False, "id": rid, "error": erro})
         finally:

@@ -3,7 +3,7 @@
 Entra na frente no PATH (teste/fotos.sh e teste/rodar.sh); o Fio de verdade usa o `claude` real.
 
 FAKE_CLAUDE_LOG=/arquivo.jsonl   uma linha JSON por chamada: {t, modelo, tipo, conversa}
-                                 (tipo: caderno | notas | consulta | estilo | entender | projetos | analise | pessoa | texto)
+                                 (tipo: caderno | notas | consulta | pesquisa | estilo | entender | projetos | analise | pessoa | texto)
 FAKE_CLAUDE_ESPERA=0.2           segundos "pensando" antes de responder (padrão 1.2)
 FAKE_CLAUDE_LIMITE=1             responde como o plano no limite ("usage limit reached|<epoch>")
 """
@@ -11,6 +11,7 @@ import datetime as dt
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -30,15 +31,62 @@ try:
 except Exception:
     pass
 modelo = a[a.index("--model") + 1] if "--model" in a else None
+if "--input-format" in a and a[a.index("--input-format") + 1] == "stream-json":
+    # Reaproveita os roteiros abaixo. Entre turnos a pergunta e as fontes ficam em RAM.
+    pergunta = achadas = ""
+    effort = a[a.index("--effort") + 1] if "--effort" in a else ""
+    print(json.dumps({"type": "system", "subtype": "init", "model": modelo}), flush=True)
+    turno = 0
+    for linha in sys.stdin:
+        pedido = json.loads(linha)
+        if pedido["type"] == "control_request":
+            assert pedido["request"]["subtype"] == "apply_flag_settings"
+            effort = pedido["request"]["settings"]["effortLevel"]
+            print(json.dumps({"type": "control_response", "response": {"subtype": "success",
+                              "request_id": pedido["request_id"]}}), flush=True)
+            continue
+        turno += 1
+        texto = pedido["message"]["content"]
+        prompt, _, formato = texto.rpartition("\n\nResponda somente com um objeto JSON puro")
+        if formato.splitlines()[-1].startswith("{"):
+            schema = json.loads(formato.splitlines()[-1])
+        if prompt.startswith("NOVA PERGUNTA"):
+            pergunta = achadas = ""
+        if "PERGUNTA: " in prompt:
+            pergunta = prompt.rsplit("PERGUNTA: ", 1)[1].splitlines()[0]
+        elif pergunta:
+            prompt += "\n\nPERGUNTA: " + pergunta
+        if "MENSAGENS ACHADAS:\n" in prompt:
+            inicio, marca, lote = prompt.partition("MENSAGENS ACHADAS:\n")
+            prompt = inicio + marca + achadas + lote
+            achadas += lote.partition("\n\n")[0] + "\n"
+        elif achadas:
+            prompt += "\n\nMENSAGENS ACHADAS:\n" + achadas
+        cmd = [sys.executable, __file__, "-p", "--model", modelo, "--json-schema", json.dumps(schema)]
+        env = dict(os.environ, FAKE_CLAUDE_SESSAO=str(os.getpid()), FAKE_CLAUDE_TURNO=str(turno), FAKE_CLAUDE_EFFORT=effort)
+        p = subprocess.run(cmd, input=prompt, env=env, capture_output=True, encoding="utf-8")
+        r = json.loads(p.stdout) if p.stdout else {"type": "result", "is_error": True}
+        if "structured_output" in r:
+            obj = r.pop("structured_output")
+            if "acoes" in schema["properties"]:
+                obj.setdefault("acoes", [])
+            r.update(subtype="success", result=json.dumps(obj))
+        r["user_message_uuids"] = [pedido["uuid"]]
+        print(json.dumps(r), flush=True)
+    sys.exit(0)
 entrada = "" if sys.stdin.isatty() else sys.stdin.read()
 prompt = entrada if entrada.strip() else (a[-1] if a else "")   # prompt grande chega pela entrada padrão
 props = (schema or {}).get("properties", {})
-if schema and "guia" in props:
+if schema and "resumo_chat" in props:
+    tipo = "pergunta"
+elif schema and "guia" in props:
     tipo = "estilo"
 elif schema and "tarefas_novas" in props and "titulo" not in props:
     tipo = "notas"
 elif schema and "tarefas_novas" in props:
     tipo = "caderno"
+elif schema and "buscas" in props and "memoria" in props:
+    tipo = "pesquisa"
 elif schema and "buscas" in props:
     tipo = "consulta"
 elif schema and "assuntos" in props:
@@ -52,8 +100,11 @@ elif prompt.lstrip().startswith("Pessoa:"):
 else:
     tipo = "texto"
 if os.environ.get("FAKE_CLAUDE_LOG"):
+    sessao = ({"sessao": os.environ["FAKE_CLAUDE_SESSAO"], "turno": int(os.environ["FAKE_CLAUDE_TURNO"]),
+               "effort": os.environ["FAKE_CLAUDE_EFFORT"]}
+              if os.environ.get("FAKE_CLAUDE_SESSAO") else {})
     with open(os.environ["FAKE_CLAUDE_LOG"], "a", encoding="utf-8") as f:
-        f.write(json.dumps({"t": time.time(), "modelo": modelo, "tipo": tipo,
+        f.write(json.dumps({"t": time.time(), "modelo": modelo, "tipo": tipo, **sessao,
                             "conversa": (prompt.strip().splitlines() or [""])[0]}, ensure_ascii=False) + "\n")
 time.sleep(float(os.environ.get("FAKE_CLAUDE_ESPERA", "1.2")))
 if os.environ.get("FAKE_CLAUDE_ERRO"):
@@ -77,6 +128,27 @@ def responder(out):
     print(json.dumps({"type": "result", "result": "", "structured_output": out}, ensure_ascii=False))
     sys.exit(0)
 
+
+if tipo == "pergunta":
+    responder({"texto": "O pedido segue no caderno.", "resumo_chat": "Falamos sobre o pedido e o prazo."})
+
+if tipo == "pesquisa":
+    ensaio = "ensaiohistorico" in prompt
+    r = {"resposta": None, "memoria": "Busca de demonstração iniciada.", "buscas": [], "abrir": []}
+    if "contagens" in props:
+        r.update(contagens=[], projetos=[], unidade="páginas" if ensaio else None)
+    if "BUSCAS E COBERTURA:" not in prompt:
+        r["buscas"] = [{"q": "ensaiohistorico" if ensaio else "onboarding", "ordem": "recentes"}]
+        responder(r)
+    lote = prompt.partition("MENSAGENS NOVAS:\n")[2].partition("\n\nPERGUNTA:")[0]
+    if ensaio and "contagens" in props:
+        for n, nome, trecho, valor in re.findall(r"^\[(\d+)\] .*ensaiohistorico (\w+) (entregou (\d+) páginas)", lote, re.M):
+            r["projetos"].append(nome)
+            r["contagens"].append(dict(projeto=nome, escopo="", categoria="confirmado",
+                                       quantidade=int(valor), unidade="páginas", fonte=int(n), trecho=trecho))
+    m = re.search(r"^\[(\d+)\] (.+)$", lote, re.M)
+    r["resposta"] = f"{m[2]} [{m[1]}]" if m else "Não encontrei uma mensagem na demonstração."
+    responder(r)
 
 if tipo == "notas":
     # "Projeto: 1. isto 2. aquilo" vira uma tarefa por item; o projeto só quando está em PROJETOS. "feito: x" fecha a que
@@ -259,7 +331,8 @@ def pedido_em_tarefa(texto, de):
 
 
 def caderno():
-    r = ler_prompt(prompt)
+    local, _, externas = prompt.partition("\n\nReferências de outras conversas")
+    r = ler_prompt(local)
     todas = r["ctx"] + r["novas"]
     conv = r["conversa"].lower()
     eu = r["eu"]
@@ -267,7 +340,7 @@ def caderno():
     bia = next((x["de"] for x in todas if primeiro(x["de"]) == "bia"), None)
     if not bia and any(re.search(r"\bbia\b", x["texto"], re.I) for x in todas):
         bia = "Bia Nunes"
-    if "aurora" in conv or ("sales" not in conv and "aurora" in prompt.lower()):
+    if "aurora" in conv or ("sales" not in conv and "aurora" in local.lower()):
         base = {"titulo": "Migração do GitBook da Aurora",
                 "resumo": "A migração trava na sexta. Rui pediu que você revise a seção de onboarding até quinta 17h (bloqueia o deploy) e a Ana quer o link quando terminar.",
                 "me_envolve": True, "pendente_resposta": True,
@@ -282,7 +355,7 @@ def caderno():
         dela = {"texto": "Recolocar os diagramas que sumiram na importação", "tipo": "outros", "prazo": quando(0, 18),
                 "bloqueante": True, "para": "Rui Campos"}
         decisoes = ["Deploy da migração na sexta às 10h", "A revisão do onboarding é bloqueante para o deploy"]
-    elif "sales" in conv or "db/23" in prompt.lower():
+    elif "sales" in conv or "db/23" in local.lower():
         base = {"titulo": "Fase 8 do dashboard",
                 "resumo": "A Bia subiu a fase 8; falta rodar o db/23 antes das 18h para a página de budget abrir.",
                 "me_envolve": True, "pendente_resposta": True,
@@ -309,6 +382,12 @@ def caderno():
         decisoes = ["Orçamento do GitBook vai para a Ana até amanhã", "A planilha do cliente é a base do orçamento"]
 
     out = {**base, "tarefas_novas": [], "itens_novos": [], "tarefas_concluidas": [], "tarefas_alteradas": [], "decisoes_novas": []}
+    if "entregas_externas" in props:
+        # "Feito!" junto do link: responde só pela referência oferecida para aquela mensagem.
+        refs = re.findall(r"^(E\d+) · #(\d+) \(link ou encaminhamento\)", externas, re.M)
+        prontas = {x["n"] for x in r["novas"] if re.match(r"feito\b", x["texto"], re.I)}
+        out["entregas_externas"] = [{"ref": ref, "msg": int(n), "assunto": None, "itens": []}
+                                   for ref, n in refs if int(n) in prontas]
     if r["vazio"] or r["zero"]:
         out["decisoes_novas"] = [{"texto": d, "msg": melhor(d, todas)} for d in decisoes]
     if r["vazio"]:
@@ -326,9 +405,9 @@ def caderno():
     # leituras seguintes: só o que as mensagens novas mudaram
     extra = []
     abertas = list(r["abertas"])
-    usadas = set()
+    usadas = {x["msg"] for x in out.get("entregas_externas", [])}
     for x in r["novas"]:
-        if not _FEITO.search(x["texto"]):
+        if x["n"] in usadas or not _FEITO.search(x["texto"]):
             continue
         usadas.add(x["n"])
         def nota(t):

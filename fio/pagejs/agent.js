@@ -321,6 +321,8 @@
       text: canais(textos[i]),   // "<#C…|>" vira "<#C…|releases>": a ponte escreve "#releases"
       bot: !!(x.bot_id || x.subtype === "bot_message") || x.user === "USLACKBOT",   // app (GitHub, CI, alerta)
       ...partilhadas(x),
+      // O recado que acompanha um encaminhamento pode provar uma entrega. A citação sozinha não.
+      ...((x.attachments || []).some(a => a && (a.is_share || a.is_msg_unfurl)) ? {comentario: corpo(x)} : {}),
       reply_count: x.reply_count || 0,
       thread_ts: x.thread_ts && x.thread_ts !== x.ts ? x.thread_ts : null,
       permalink: permalink(channel, x.ts, x.thread_ts),
@@ -364,7 +366,8 @@
   //    respostas daquela thread já foram lidas; volta em `threads`, atualizado.
   const semanaVista = {}; // canal -> quando o Fio olhou a última semana dele inteira
   const edicaoVista = {}; // canal -> desde quando as edições já foram devolvidas
-  async function history(channel, oldestTs, threadTs, conhecidas, inteira) { // inteira: a semana já, sem esperar os 2 min
+  const proximaAberta = {}; // rodízio de threads com tarefas ainda abertas fora da página do canal
+  async function history(channel, oldestTs, threadTs, conhecidas, inteira, abertas) { // inteira: a semana já, sem esperar os 2 min
     const old = parseFloat(oldestTs || 0);
     const conh = conhecidas || {};
     let msgs = [], lidas = null, editadas = [];
@@ -431,6 +434,23 @@
       // primeira resposta nova vem dela mesmo que o last_ts passe antes (mensagem solta logo depois)
       for (const x of todas)
         if (x && x.ts && lidas[x.ts] == null && conh[x.ts] == null) lidas[x.ts] = x.reply_count > 0 ? x.latest_reply || x.ts : x.ts;
+      // Só na consulta da semana. Uma raiz por vez, mesmo que muitos pedidos estejam em aberto.
+      // O canal pode ter andado depois da resposta. O ponteiro que vale é o da própria thread.
+      if (semana && abertas && abertas.length) {
+        const naPagina = new Set(todas.map(x => x.ts));
+        const antigas = abertas.filter(ts => !naPagina.has(ts));
+        if (antigas.length) {
+          const i = (proximaAberta[channel] || 0) % antigas.length, raiz = antigas[i];
+          proximaAberta[channel] = i + 1;
+          try {
+            const rr = await replies(channel, raiz, conh[raiz] || oldestTs);
+            if (rr.ok) {
+              msgs = msgs.concat(rr.messages.filter(x => x.ts !== raiz));
+              lidas[raiz] = rr.ate;
+            }
+          } catch (e) {} // falhou só esta thread. O ponteiro fica para a próxima vez.
+        }
+      }
     }
     const seen = new Set();
     msgs = msgs.filter((x) => !seen.has(x.ts) && seen.add(x.ts))
@@ -694,7 +714,8 @@
       out.push({
         ts: x.ts, user: x.user, userName: (await resolveUsers([x.user]))[0], avatar: avatarCache[x.user] || null,
         text: textOf(x), channel: ch.id, label, tipo: dm ? "dm" : ch.is_mpim ? "grupo" : "canal",
-        thread_ts: tm ? tm[1] : null, permalink: x.permalink || permalink(ch.id, x.ts),
+        reply_count: x.reply_count || 0,
+        thread_ts: x.thread_ts || (tm ? tm[1] : null), permalink: x.permalink || permalink(ch.id, x.ts),
       });
     }
     const pg = (r.messages && r.messages.paging) || {};
@@ -820,10 +841,19 @@
     // incompleta: parou antes do fim (falha numa página, thread enorme); as respostas mais novas faltam
     return { ok: true, raiz, respostas: resp.slice(-quantas), cortada, incompleta: !completa };
   }
-  async function ler(channel, threadTs, oldestTs, limite) {
+  async function ler(channel, threadTs, oldestTs, limite, cursor) {
     const cfg = meCache || (meCache = readConfig());
-    let brutas, incompleta = false;
-    if (threadTs) {
+    let brutas, incompleta = false, proxima;
+    if (threadTs && typeof cursor === "string") {
+      // Pesquisa longa. A ponte pede cada página separadamente para poder parar entre elas.
+      const q = {channel, ts: threadTs, limit: Math.min(limite || 60, 200)};
+      if (cursor) q.cursor = cursor;
+      const r = await api("conversations.replies", q);
+      if (!r.ok) return {ok:false, error:r.error};
+      brutas = r.messages || [];
+      proxima = r.response_metadata?.next_cursor || "";
+      incompleta = !!r.has_more && !proxima;
+    } else if (threadTs) {
       // as respostas mais novas é que dizem se alguém respondeu (thread longa: as primeiras não bastam)
       const r = await threadToda(channel, threadTs, Math.min(limite || 60, 200));
       if (!r.ok) return { ok: false, error: r.error };
@@ -847,7 +877,7 @@
       m.raw = x.text || "";
       if (incompleta) m.incompleta = true; // vai junto de cada mensagem: a ponte repassa só a lista
     });
-    return { ok: true, messages: out, incompleta };
+    return { ok: true, messages: out, incompleta, ...(proxima === undefined ? {} : {proxima}) };
   }
 
   // A mensagem de outra pessoa logo antes da sua (o que você estava respondendo).
@@ -911,6 +941,17 @@
 
   // ---- botão ao passar o mouse na mensagem ----
   const BTN = "fio-follow-btn";
+  // Trocar de IA atualiza também os botões que o Slack já desenhou, sem substituir o quadro.
+  function rotulos(seguir, seguindo) {
+    if (TXT.seguir === seguir && TXT.seguindo === seguindo) return;
+    TXT.seguir = seguir;
+    TXT.seguindo = seguindo;
+    for (const b of document.querySelectorAll("." + BTN)) {
+      b.title = seguir;
+      b.setAttribute("aria-label", seguir);
+    }
+    for (const item of document.querySelectorAll(".fio-menu-item")) item.textContent = "✦  " + seguir;
+  }
   function addButton(msg) {
     try {
       // não duplicar dentro de mensagens aninhadas
@@ -2251,7 +2292,7 @@
     recentes, post, pessoas, meusTextos, textosDe, anterior, ler, ultimas, pessoa, dmCom,
     buscar, minhasEm, agendar, agendadas, desagendar,
     chat, reagir, editar, apagar, marcarLida, imagem, upPedir, upConcluir, upParte, upSubir,
-    secoes, usuarios, emojis, placar, tela, agenda,
+    secoes, usuarios, emojis, placar, tela, agenda, rotulos,
     iniciado: false, // o ✦ e o item do menu já estão ligados na página
     _iniciar: () => { try { start(); } catch (e) {} return API.iniciado; }, // a ponte liga se ainda não ligou
     _enqueue: enqueue, // para testes

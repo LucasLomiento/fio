@@ -18,6 +18,7 @@
 #faixa .aba{display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border:0;border-radius:8px;background:none;color:var(--muted);font-weight:700;font-size:17px;line-height:24px;letter-spacing:-.01em;cursor:pointer}
 #faixa .aba:hover{background:var(--hover);color:var(--fg)}
 #faixa .aba[aria-current]{color:var(--fg);background:var(--selected)}
+.dentro #consulta .exemplos{margin-left:0;gap:5px}
 #faixa .n{min-width:20px;padding:0 6px;border-radius:10px;background:var(--elem);color:var(--muted);text-align:center;font-size:12px;line-height:20px;font-weight:700;letter-spacing:0;font-variant-numeric:tabular-nums}
 #faixa .aba[aria-current] .n:not(.err){background:var(--elemHover);color:var(--fg)}
 #faixa .n.err{background:color-mix(in srgb,var(--err) 18%,transparent);color:var(--err)}

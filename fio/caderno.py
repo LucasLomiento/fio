@@ -286,6 +286,30 @@ def _origem(m: Optional[dict]) -> Optional[dict]:
             "permalink": m.get("permalink"), "thread_ts": m.get("thread_ts")}
 
 
+def concluir(t: dict, item: Optional[dict], m: dict, agora: float, res: dict, canal: Optional[str] = None):
+    """A mesma conferência para uma prova daqui ou de outra conversa. Só quem usa o Fio fecha uma tarefa com itens."""
+    if t.get("status") != "aberta":
+        return
+    ts = float(m["ts"])
+    # Depois de Desfazer, nem a prova recusada nem uma confirmação anterior podem fechar de novo.
+    if ts <= max(float(x or 0) for x in [(t.get("origem") or {}).get("ts"), *(t.get("nao_por") or [])]):
+        return
+    prova = _origem(m)
+    if canal:
+        prova["channel"] = canal
+    if t.get("itens"):
+        for i in [item] if item else t["itens"]:
+            if i.get("feito") or ts <= max(float(x or 0) for x in [(i.get("origem") or {}).get("ts"), *(i.get("nao_por") or [])]):
+                continue
+            i.update(feito=agora, fazendo=None, prova=prova)
+            i.pop("novo", None)
+            res["itens_feitos"].append((t, i))
+    else:
+        # feita_em ordena as concluídas pela hora da leitura. A hora da entrega fica em prova.ts.
+        t.update(status="feita", feita_em=agora, prova=prova)
+        res["concluidas"].append(t)
+
+
 def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Optional[str], me_nome: str,
             nomes: dict, agora: Optional[float] = None, zero: bool = False, relendo: bool = False,
             lidas=(), andamento: Optional[dict] = None) -> dict:
@@ -331,37 +355,13 @@ def aplicar(cad: dict, delta: dict, mapa: dict, k: str, feitos: dict, me_id: Opt
     concluidas = [x for x in itens("tarefas_conferidas") if x.get("situacao") == "feita"] + itens("tarefas_concluidas")
     da_parte = {i["id"]: (t, i) for t in tarefas if not feita(k, t, feitos) for i in t.get("itens") or []}
 
-    def provar(t, i, m):
-        """Uma parte feita: só com a mensagem que mostra, de depois do pedido e da última que você recusou."""
-        pedida = (i.get("origem") or t.get("origem") or {}).get("ts")
-        if i.get("feito") or float(m["ts"]) <= max(float(x or 0) for x in [pedida, *(i.get("nao_por") or [])]):
-            return
-        i.update(feito=agora, fazendo=None, prova=_origem(m))
-        i.pop("novo", None)
-        res["itens_feitos"].append((t, i))
-
     for x in concluidas:
-        t = por_id.get(x.get("id"))
         m = msg(x.get("msg"))
-        if m and x.get("id") in da_parte:
-            provar(*da_parte[x["id"]], m)
+        if not m:
             continue
-        if not t or t.get("status") != "aberta" or not m:
-            continue
-        if t.get("itens"):   # o trabalho todo pronto marca as partes: quem conclui a tarefa é você
-            for i in t["itens"] if not feita(k, t, feitos) else ():
-                provar(t, i, m)
-            continue
-        # reaberta por você: só conta mensagem depois da que você recusou (outra mais antiga do mesmo assunto,
-        # como um "QA pronto" antes do "all done", fecharia de novo na leitura seguinte)
-        if t.get("nao_por") and float(m["ts"]) <= max(float(x) for x in t["nao_por"]):
-            continue
-        if (t.get("origem") or {}).get("ts") and float(m["ts"]) <= float(t["origem"]["ts"]):
-            continue   # a mensagem do pedido, ou uma de antes, não prova que foi feito
-        # feita_em: quando o Fio fechou (a ordem das feitas, o Desfazer e o "não recrie" contam por ele); a hora em
-        # que a entrega foi dita está em prova.ts ("entregue 16/12" na página da pessoa)
-        t["status"], t["feita_em"], t["prova"] = "feita", agora, _origem(m)
-        res["concluidas"].append(t)
+        t, i = da_parte.get(x.get("id"), (por_id.get(x.get("id")), None))
+        if t and not feita(k, t, feitos):
+            concluir(t, i, m, agora, res)
 
     if relendo:
         for x in itens("trabalhos"):

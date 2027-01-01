@@ -43,6 +43,8 @@ class FioApp(Gtk.Application, Nucleo):
     def __init__(self):
         # FIO_APP_ID: o teste usa outro id para não cair no Fio que já está aberto (instância única)
         super().__init__(application_id=os.environ.get("FIO_APP_ID", "io.writechoice.fio"))
+        if sistema.previa_temporaria():
+            self.titulo = "Fio · Teste"
         self._iniciar_nucleo()
         self.webview = None
         self.win = None
@@ -329,13 +331,16 @@ class FioApp(Gtk.Application, Nucleo):
 def main():
     app = FioApp()
     app.run(None)
-    if app._reiniciar:
-        # Reusar o processo mantém o Fio na unidade de sessão que abriu a janela.
+    if app._reiniciar or sistema.previa_temporaria():
+        # Aguarde a última gravação do perfil da janela antes de reiniciar ou remover a prévia.
         if app.electron:
             try:
                 app.electron.processo.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 pass
+    if app._reiniciar_previa:
+        return sistema.REINICIAR_PREVIA
+    if app._reiniciar:
         os.chdir(os.path.dirname(app._reiniciar))
         os.execv(app._reiniciar, [app._reiniciar])
 

@@ -16,7 +16,7 @@ function todasFechadas(){
   for(const c of seguidas()) for(const f of c.analise?.feitas||[]){
     if(f.dono!=='eu') continue;
     const key=chaveTar(c.k,f);
-    if(!feito(key)) por({...f,chave:c.k,conv:c.name,key,alvo:alvoOrigem(c,f.origem||f.prova)},tipoDaTarefa(f),
+    if(!feito(key)) por({...f,chave:c.k,conv:c.name,key,alvo:alvoOrigem(c,f.origem||(!f.prova?.channel&&f.prova))},tipoDaTarefa(f),
       {t:f.feita_em||f.prova?.ts,claude:true,prova:f.prova,voltar:`data-reabrir="${esc(c.k)}" data-id="${esc(f.id)}"`});
   }
   const ja=new Set(out.map(i=>i.key)), prometidas=new Set(out.filter(i=>i.tipo==='prometeu').map(i=>i.o?.ts)), respondidas=new Set();
@@ -73,12 +73,13 @@ function detalheFechado(i,inline){
   if(fazendoDesde(i)) passo(T`Você começou`,quandoCurto(fazendoDesde(i)));
   const fim=f.dispensado?T`Dispensado`:f.marcada?T`Você tirou da fila`:f.tipo==='resposta'?T`Você respondeu`:i.tipo==='prometeu'?T`Entregue`:T`Feito`, p=f.prova;
   const eu=!p?.de || p.de===T`Você` || ehEu(p.de);
-  passo(fim+(p?.texto?`: ${eu?'':nomeCurtoDe(p.de,true)+' '}${aspas(p.texto)}`:''),quandoCurto(f.t),p?.ts&&i.alvo.channel?{...i.alvo,msg:p.ts}:null);
+  passo(fim+(p?.texto?`: ${eu?'':nomeCurtoDe(p.de,true)+' '}${aspas(p.texto)}`:''),quandoCurto(f.t),
+    p?.channel?alvoOrigem(c,p):p?.ts&&i.alvo.channel?{...i.alvo,msg:p.ts}:null);
   // no que te passaram, o pedido é a mensagem de lá, e não o recado de quem passou
   const de=passada||f.tipo==='assumiu'?i.autor||i.quem:o?.de, texto=passada?i.texto:o?.texto, minha=!de || de===T`Você` || ehEu(de);
   const foto=(de===o?.de && o?.avatar) || pessoaPorNome(de||'')?.avatar;
   const msg=texto && i.alvo.channel?`<div class="sub-fila">${T`Mensagem de origem`}</div>${mensagemOrigem(i.alvo,minha?T`Você`:de,minha?D.me?.avatar:foto,passada?i.alvo.msg:o?.ts,textoPlano(texto),'',minha?D.me?.nomeCompleto||T`Você`:de)}`:'';
-  const itens=(i.itens||[]).map(x=>`<div class="sub-item lido${x.feito?' feito':''}"><span class="marca-item"><span class="caixa-item">${ICON.check}</span><span class="texto-item">${esc(x.texto)}</span></span></div>`).join('');
+  const itens=(i.itens||[]).map(x=>`<div class="sub-item lido${x.feito?' feito':''}"><span class="marca-item"><span class="caixa-item">${ICON.check}</span><span class="texto-item">${esc(x.texto)}</span></span>${provaItem(x)}</div>`).join('');
   const esquerda=itens?`${progressoItens({...i,fechado:f})}<div class="subs-itens">${itens}</div>`:msg+sobreHTML(i.x?.sobre);
   return `<div class="det-fila trabalho fechado${inline?' interno':''}" data-item="${esc(i.key)}">
     ${inline?'':`<div class="titulo-trabalho">${bolinhaFeita(i)}<h2>${esc(curto(i.texto,200))}</h2></div><div class="info-fila"><span class="quando">${ICON.check}${esc(i.rotulo)}</span><span>${esc(i.meta)}</span></div>`}

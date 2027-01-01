@@ -83,6 +83,20 @@
   </div>
 </dialog>
 
+<dialog class="editor-fio" id="previa-dialogo" aria-labelledby="previa-titulo" aria-describedby="previa-dados previa-leitura previa-slack">
+  <div class="cab-editor"><h2 id="previa-titulo">Reiniciar o teste?</h2>
+    <button class="tbtn icon" id="previa-fechar" aria-label="Fechar"></button></div>
+  <div class="corpo-editor">
+    <p id="previa-dados">O Fio vai apagar os dados do teste, incluindo rascunhos e análises, e manter sua escolha de IA.</p>
+    <p id="previa-leitura" class="muted">Se a leitura automática estiver ativa, o Fio vai reler as conversas que você acompanha.</p>
+    <p id="previa-slack">Reiniciar o teste não desfaz envios nem outras ações no Slack.</p>
+  </div>
+  <div class="row rodape-editor">
+    <button class="btn ghost" id="previa-cancelar" autofocus>Cancelar</button>
+    <button class="btn danger" id="previa-confirmar">Reiniciar teste</button>
+  </div>
+</dialog>
+
 <dialog class="editor-fio" id="escolher-retorno" aria-labelledby="titulo-retorno">
   <div class="cab-editor"><h2 id="titulo-retorno">Adiar até</h2>
     <button class="tbtn icon" id="fechar-retorno" aria-label="Fechar"></button></div>
@@ -106,16 +120,61 @@
   </div>
 </dialog>
 
-<dialog class="editor-fio" id="consulta" aria-labelledby="titulo-consulta">
-  <div class="cab-editor"><h2 id="titulo-consulta">Pedir ao Claude</h2>
+<dialog class="editor-fio" id="editor-agente" aria-labelledby="titulo-agente">
+  <div class="cab-editor"><h2 id="titulo-agente">Agente de IA</h2>
+    <button class="tbtn icon" id="fechar-agente" aria-label="Fechar"></button></div>
+  <div class="corpo-editor">
+    <div id="agente-tipo" role="radiogroup" aria-label="Agente" aria-describedby="agente-info"></div>
+    <p id="agente-info" class="muted" aria-live="polite"></p>
+    <div class="campo-projeto" id="agente-geral">
+      <label for="agente-modelo">Modelo geral <span id="agente-opcional">opcional</span></label>
+      <div class="campo-modelo"><input id="agente-modelo" autocomplete="off" spellcheck="false" maxlength="160" aria-describedby="agente-padrao"></div>
+      <p class="muted" id="agente-padrao"></p>
+    </div>
+    <div class="campo-projeto" id="agente-api" hidden>
+      <label for="agente-url">URL base da API</label>
+      <input id="agente-url" type="url" spellcheck="false" autocomplete="off" maxlength="512" aria-describedby="agente-chave">
+      <p class="muted" id="agente-chave">O Fio envia os dados e a chave FIO_API_KEY para esse endereço. Defina a chave no ambiente e reinicie o Fio. A OpenAI também aceita OPENAI_API_KEY. Servidores locais podem funcionar sem chave.</p>
+    </div>
+    <button class="btn sm" id="agente-janela" data-act="janela" hidden>Configurar na janela do Fio</button>
+    <details id="agente-modelos">
+      <summary>Modelos por função <span class="muted" id="agente-contagem"></span></summary>
+      <p class="muted" id="agente-heranca">Preencha só as funções que precisam de outro modelo. Apague o nome para restaurar o padrão.</p>
+      <div id="agente-funcoes"></div>
+    </details>
+    <p id="agente-privacidade" class="muted">O agente recebe as mensagens das conversas que você acompanha e o contexto dos seus pedidos.</p>
+  </div>
+  <div class="row rodape-editor">
+    <p class="err" id="erro-agente" role="alert"></p>
+    <button class="btn ghost" id="cancelar-agente">Cancelar</button>
+    <button class="btn primary" id="salvar-agente">Salvar</button>
+  </div>
+  <div id="agente-sugestoes" role="listbox" aria-label="Modelos de IA" hidden></div>
+</dialog>
+
+<dialog class="editor-fio" id="consulta" aria-labelledby="titulo-consulta" aria-describedby="consulta-contexto">
+  <div class="cab-editor"><h2 id="titulo-consulta" data-nome-agente>Pedir ao Claude</h2>
     <div class="row"><button class="btn sm ghost" id="consulta-nova" data-x="consulta-nova" hidden>Nova conversa</button>
-      <button class="tbtn icon" id="consulta-fechar" data-x="consulta-fechar" aria-label="Fechar"></button></div></div>
+      <button class="tbtn icon" id="consulta-fechar" data-x="consulta-fechar" aria-label="Fechar"></button></div>
+    <p class="muted" id="consulta-contexto">Você pode fechar e voltar. “Nova conversa” limpa o histórico.</p>
+  </div>
   <div class="corpo-editor" id="consulta-corpo"></div>
   <div class="rodape-editor">
+    <div id="consulta-opcoes" class="row">
+      <button id="consulta-agente" class="btn sm" data-act="agente" title="Configurar agente" aria-haspopup="dialog"></button>
+      <div id="consulta-esforco" class="row" title="Ajusta quanto o modelo raciocina. Um esforço maior pode levar mais tempo.">
+        <span class="muted" id="rotulo-esforco">Esforço</span>
+        <div class="segm" role="group" aria-labelledby="rotulo-esforco">
+          <button data-effort="low" aria-pressed="false">Baixo</button>
+          <button data-effort="medium" aria-pressed="true">Médio</button>
+          <button data-effort="high" aria-pressed="false">Alto</button>
+        </div>
+      </div>
+    </div>
     <div class="caixa-consulta"><textarea id="consulta-q" rows="1" maxlength="2000" autofocus
-      placeholder="Pergunte sobre o Slack ou peça algo do Fio" aria-label="Sua pergunta ou pedido"></textarea>
+      placeholder="Pergunte ou peça algo" aria-label="Sua pergunta ou pedido"></textarea>
       <button class="btn primary" id="consulta-enviar" data-x="consulta-enviar"></button></div>
-    <p class="muted">As mensagens encontradas vão para o Claude ler. O que ele preparar só vale com o seu clique, e nada é enviado a ninguém no Slack.</p>
+    <p class="muted" data-nome-agente>O Claude recebe as mensagens encontradas. Você confirma cada ação. Nada é enviado ao Slack.</p>
   </div>
 </dialog>
 
@@ -179,17 +238,17 @@
       <div class="row datas-rapidas" id="rot-tipo" role="group" aria-labelledby="rot-como"></div></div>
     <div id="rot-parte-claude">
       <div class="bloco"><label for="rot-contexto">Contexto <span>opcional</span></label>
-        <p class="muted">O que o Claude precisa saber para escrever: do que é o projeto, quem vai ler, o que sempre entra e o que evitar.</p>
+        <p class="muted" data-nome-agente>O que o Claude precisa saber para escrever: do que é o projeto, quem vai ler, o que sempre entra e o que evitar.</p>
         <textarea id="rot-contexto" rows="5" maxlength="4000" placeholder="Ex. Resumo do projeto para o cliente, em tópicos curtos e sem termos técnicos"></textarea>
         <div class="row" id="rot-exemplos"></div></div>
       <div class="bloco"><label>Mensagens antigas para seguir o modelo <span>opcional</span></label>
         <div id="rot-modelos"></div></div>
       <div class="bloco"><label for="rot-pasta">Projetos neste computador <span>opcional</span></label>
-        <p class="muted">Escolha a pasta onde ficam os arquivos do projeto. O Claude vê o que você fez nela com o Claude Code, e os commits, desde o último envio. Não usa o Claude Code? Pule esta parte e conte os fatos na hora de escrever.</p>
+        <p class="muted" data-nome-agente>Escolha a pasta onde ficam os arquivos do projeto. O Claude vê o que você fez nela com o Claude Code, e os commits, desde o último envio. Não usa o Claude Code? Pule esta parte e conte os fatos na hora de escrever.</p>
         <div id="rot-projetos"></div>
         <input id="rot-pasta" type="search" placeholder="Nome do projeto ou caminho da pasta" autocomplete="off" hidden>
         <div id="rot-pastas"></div>
-        <div id="rot-ler"><span class="rotulo-ler" id="rot-ler-rotulo">Quanto o Claude lê</span>
+        <div id="rot-ler"><span class="rotulo-ler" id="rot-ler-rotulo" data-nome-agente>Quanto o Claude lê</span>
           <div class="row datas-rapidas" id="rot-fundo" role="group" aria-labelledby="rot-ler-rotulo"></div>
           <p class="muted" id="rot-fundo-dica"></p></div></div>
     </div>
@@ -232,6 +291,7 @@
 <script src="js/adiados.js"></script>
 <script src="js/inicio.js"></script>
 <script src="js/atualizacao.js"></script>
+<script src="js/agentes.js"></script>
 <script src="js/telas.js"></script>
 <script src="js/painel.js"></script>
 <script src="js/equipe.js"></script>

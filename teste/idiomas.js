@@ -74,13 +74,46 @@
     for(const b of $$('#main .linha-fila,#main [data-ir-item]').slice(0,6)){ b.click(); await esperar(60); ver('pendência aberta'); }
     for(const s of ['lista:rotinas','rotina:a1','rotina:b2','rotina:c3','rotina:d4','lista:adiados','lista:rascunhos','pessoas','p:U1','estilo','busca']){ selecionar(s); await esperar(80); ver(s); }
     for(const s of ['geral','avisos','escrita','conexoes']){ selecionar('ajustes'); abrirSecaoAjustes(s); await esperar(60); ver('ajustes '+s); }
+    D.previa_temporaria=true;
+    abrirSecaoAjustes('geral'); $('#previa-reiniciar').click(); ver('reiniciar prévia');
+    $('#previa-cancelar').click(); delete D.previa_temporaria; abrirSecaoAjustes('conexoes');
+    abrirEditorAgente();
+    $('#agente-modelos').open=true;
+    for(const tipo of ['claude','codex','gemini','api']){
+      $('#agente-tipo input[value="'+tipo+'"]').click();
+      $('#modelo-leitura').click(); ver('agente '+tipo);
+      fecharSugestoesModelo();
+      const area=$('#editor-agente .corpo-editor');
+      if(area.scrollWidth>area.clientWidth+1) throw Error('o editor de modelos rola para o lado');
+    }
+    editorAgente.close();
+    const chamada={tipo:'claude',modelo:'sonnet',guia:true,funcao:'escrita',ok:true,t:agoraS};
+    render({...dados,config:{...dados.config,agente:{tipo:'api',modelo:'test'}},ultimo_agente:chamada});
+    window.__resultado({acao:'checar',agente:{tipo:'api',ok:true,logado:null},claude:true,claude_logado:true});
+    ver('conexões com API');
+    render({...dados,ultimo_agente:{...chamada,guia:false,ok:false,erro:'Error'}}); ver('última falha do agente');
+    render(dados);
     abrirChat('C2'); window.__chat({channel:'C2',ok:true,mais:true,mensagens:[{ts:ts(-3*D1),user:'U1',userName:'Ana Prado',text:'Zulu'},
       {ts:ts(-2*D1),user:'U1',userName:'Ana Prado',sistema:'mudou o tema para “Kilo”',text:''},{ts:ts(-D1),user:'U1',userName:'Ana Prado',text:'Kilo?',respostas:3,arquivos:[{id:null,oculto:true}]},
       {ts:ts(-900),user:'U0',userName:'Lara Souza',eu:true,editada:true,text:'Tango'}]}); await esperar(150); ver('conversa');
     abrirChat('C1',{painel:true}); await esperar(150); ver('conversa acompanhada');
     selecionar(null); abrirEditorTarefa(); await esperar(80); ver('nova tarefa'); $$('dialog[open]').forEach(d=>d.close());
     for(const r of [null,dados.rotinas.a1,dados.rotinas.b2]){ abrirEditorRotina(r); await esperar(80); ver('editor de rotina'); $$('dialog[open]').forEach(d=>d.close()); }
-    abrirConsulta(); await esperar(80); ver('perguntar ao Claude'); $$('dialog[open]').forEach(d=>d.close());
+    abrirConsulta(); await esperar(80); ver('perguntar ao Claude');
+    for(const nivel of ['low','medium','high']){
+      $('#consulta-esforco [data-effort="'+nivel+'"]').click();
+      ver('esforço '+nivel);
+      for(const el of [$('#consulta .rodape-editor'),$('#consulta-opcoes'),$('#consulta-esforco')]){
+        if(el.scrollWidth>el.clientWidth+1) throw Error('os controles de esforço rolam para o lado');
+      }
+      enviarConsulta('Zulu');
+      const id=consultaAndando().id;
+      const pesquisa={chamadas:2,max_chamadas:3,minutos:3,paginas:2,mensagens:17,threads:1,projetos:2,falhas:1,cortes:2,segundos:71,motivo:''};
+      window.__consulta({id,fase:'buscando',q:'Zulu',pesquisa}); ver('pesquisando '+nivel);
+      window.__consulta({id,ok:true,texto:'**Zulu**',pesquisa:{...pesquisa,motivo:'chamadas'}}); ver('limite atingido '+nivel);
+    }
+    novaConsulta(); ver('nova conversa sem histórico');
+    $$('dialog[open]').forEach(d=>d.close());
     const pediu=quem=>{ const d=document.createElement('div'); d.innerHTML=esperaLinha({quem,tarefa:'Zulu',desde:agoraS-600,oks:['z']},'Ana Prado',{nome:'Ana Prado'}); return d.textContent.replace(/\s+/g,' '); };
     for(const [quem,frase] of Object.entries(IDIOMA==='en'?{'Lara Souza':'Ana asked you: zulu','Rui Campos':'Ana asked Rui: zulu'}:{'Lara Souza':'Ana te pidió: zulu','Rui Campos':'Ana pidió a Rui: zulu'}))
       if(!pediu(quem).includes(frase)) throw Error('quem pediu a quem: '+pediu(quem));

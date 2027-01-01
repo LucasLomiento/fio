@@ -13,7 +13,7 @@ function renderRight(){
     pintarAviso(ch);
     const det=UI.rtab==='detalhes';
     titulo=th?T`Thread`:det?T`Detalhes`:UI.thread?T`Nesta thread`:T`Nesta conversa`;
-    acao=(UI.thread&&!th?trocar('thread',T`Thread`):'')+(det||th?trocar('claude','Claude'):trocar('detalhes',T`Detalhes`));
+    acao=(UI.thread&&!th?trocar('thread',T`Thread`):'')+(det||th?trocar('claude',NOMES_AGENTES[tipoAgente]):trocar('detalhes',T`Detalhes`));
     if(!th) corpo=det?painelDetalhes(ch):painelClaude(ch);
   } else if(item){
     titulo=forma(item.tipo)+TIPOS[item.tipo];
@@ -104,7 +104,8 @@ function parouHTML(c){
 function ritmoHTML(c, oc){
   const r=c.ritmo, pausa=pausaClaude();
   // sem login no Claude, a pausa não tem hora para acabar: volta quando você entrar
-  const frase=(ate)=>pausa?.instalar ? T`O Claude Code não está instalado. Instale (veja em Ajustes) e o Fio volta a ler sozinho.`
+  const frase=(ate)=>tipoAgente!=='claude' && (pausa?.instalar||pausa?.conta) ? T`Confira a configuração do agente em Ajustes, na seção Conexões.`
+    : pausa?.instalar ? T`O Claude Code não está instalado. Instale (veja em Ajustes) e o Fio volta a ler sozinho.`
     : pausa?.conta ? T`O Claude pediu login. Entre na sua conta do Claude e o Fio volta a ler sozinho.` : frasePausa(ate);
   if(oc) return '';
   if(parou(c)) return parouHTML(c);
@@ -143,7 +144,7 @@ function linhaOutro(c, x){
 function linhaFeitaClaude(c, f){
   const p=f.prova, ap=p ? alvoOrigem(c, p) : null;
   const dono=f.dono&&f.dono!=='eu'&&!(p&&semAcento(p.de)===semAcento(f.dono)) ? T`de ${primeiroNome(f.dono)} · ` : '';
-  return `<div class="task done feita-claude"><div class="ck fixo" title="${T`Concluída pelo Claude`}">${ICON.check}</div>
+  return `<div class="task done feita-claude"><div class="ck fixo" title="${T`Concluída automaticamente`}">${ICON.check}</div>
     <div class="tx"><div class="tt">${esc(f.texto)}</div><div class="meta uma">
     ${ap?`<button class="prova" ${attrAlvo(ap)} title="${esc(provaTxt(p))}">${esc(dono+provaTxt(p))}</button>`:dono?`<span class="prova">${esc(dono.slice(0,-3))}</span>`:'<span class="prova"></span>'}
     <button data-reabrir="${esc(c.k)}" data-id="${esc(f.id)}" title="${T`Não foi feita: a tarefa volta para a lista e o Claude não conta mais essa mensagem`}">${T`Desfazer`}</button></div></div></div>`;
@@ -218,7 +219,7 @@ function painelClaude(ch){
   const fs=a.feitas||[];
   if(fs.length){
     const todas=!!UI.todas['feitas:'+c.k], lim=3;
-    h+=`<div class="rs"><h3>${T`Concluídas pelo Claude`} <span class="n">${fs.length}</span></h3>${(todas?fs:fs.slice(0,lim)).map(f=>linhaFeitaClaude(c,f)).join('')}
+    h+=`<div class="rs"><h3>${T`Concluídas automaticamente`} <span class="n">${fs.length}</span></h3>${(todas?fs:fs.slice(0,lim)).map(f=>linhaFeitaClaude(c,f)).join('')}
       ${fs.length>lim&&!todas?`<button class="lk mais-p" data-todas="feitas:${esc(c.k)}">${T`Mostrar as outras ${fs.length-lim}`}</button>`:''}</div>`;
   }
   const chat=c.chat||[];
@@ -304,7 +305,7 @@ const LINK_RE=/https?:\/\/[\w.-]+\.slack\.com\/archives\/([CDG][A-Z0-9]+)\/p(\d{
 // a mesma paleta escolhe conversas (para o Claude acompanhar) ou pessoas (para a sua equipe)
 const PAL_TXT = {
   conversas:{titulo:T`Acompanhar conversa`,ph:T`Buscar conversa ou colar um link do Slack`,
-    foot:T`Escolha uma conversa para o Claude acompanhar e separar suas tarefas. Cole o link de uma mensagem para acompanhar só a thread.`},
+    get foot(){ return T`Escolha uma conversa para o Claude acompanhar e separar suas tarefas. Cole o link de uma mensagem para acompanhar só a thread.`; }},
   pessoas:{titulo:T`Adicionar à equipe`,ph:T`Buscar por nome ou apelido`,
     foot:T`A equipe fica só no seu Fio. Ninguém recebe um aviso quando você adiciona alguém.`},
 };

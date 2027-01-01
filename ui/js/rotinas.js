@@ -203,7 +203,7 @@ function pintarTrabalho(r){
         <div class="itens-feito">${mostra.map(i=>`<label class="item-feito"><input type="checkbox" data-feito="${esc(i.id)}" ${e.fora.has(i.id)?'':'checked'}>
           <span><span class="tx">${esc(i.titulo)}</span><small>${esc([quandoCurto(i.t),i.onde,i.tipo==='commit'?T`commit`:'',i.autor].filter(Boolean).join(' · '))}</small></span></label>`).join('')}</div>
         ${itens.length>5?`<button class="btn sm ghost" data-x="rotina-feitos">${e.todos?T`Mostrar menos`:T`Ver todos (${itens.length})`}</button>`:''}`
-      :`<p class="muted">${T`Nada com o Claude Code nem commits nestas pastas desde ${esc(quandoCurto(x.desde))}. O texto vai partir do último envio e do que você escrever acima.`}</p>`}`);
+      :`<p class="muted">${T`Nada com o Claude Code nem commits nestas pastas desde ${esc(quandoCurto(x.desde))}. Conte o que mudou em “O que entra desta vez”.`}</p>`}`);
     $$('[data-parte]',el).forEach(c=>c.indeterminate=true);
   }
   const t=x?.thread;

@@ -506,6 +506,7 @@ function alvoSeg(c){ return {channel:c.channel||c.k.split(':')[0], thread:c.thre
 function alvoPedido(c){ const e=c.esperando, a=alvoSeg(c); return e ? {channel:a.channel, thread:a.thread||e.thread_ts||null, msg:e.ultima_ts} : a; }
 // a mensagem de onde saiu (ou que provou) uma tarefa: abre a conversa, a thread dela se tiver, e mostra a mensagem
 function alvoOrigem(c, o){
+  if(o?.channel) return {channel:o.channel, thread:o.thread_ts||null, msg:o.ts||null};
   const a=alvoSeg(c); if(!o) return a;
   return {channel:a.channel, thread:a.thread||o.thread_ts||null, msg:o.ts||null};
 }

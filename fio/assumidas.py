@@ -285,7 +285,9 @@ def _depois_de_pronto(v, minhas, seguidas, historico: dict) -> list[dict]:
         if m.get("tipo") == "canal" and root and _feito(txt):
             prontas.setdefault((m["channel"], root), []).append((_f(m["ts"]), txt))
     for h in historico.values():
-        if h.get("thread_ts") and h.get("tipo") != "resposta" and not str(h.get("channel")).startswith("D"):
+        # Uma confirmação em outra conversa não foi algo que você disse nesta thread.
+        if (h.get("thread_ts") and h.get("tipo") != "resposta" and not str(h.get("channel")).startswith("D")
+                and not (h.get("prova") or {}).get("channel")):
             prontas.setdefault((h["channel"], h["thread_ts"]), []).append((_f(h.get("feito_em")), (h.get("prova") or {}).get("texto") or ""))
     recentes = sorted(((max(l), alvo) for alvo, l in prontas.items()), reverse=True)
     out = []

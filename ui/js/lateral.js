@@ -402,6 +402,7 @@ function slackSemResposta(){ return !!(D.slack_ok && D.ultimo_ciclo && agora()-D
 function avisoClaude(){
   const p=pausaClaude();
   if(!p) return '';
+  if(tipoAgente!=='claude' && (p.instalar||p.conta)) return `<span class="warn">${NOMES_AGENTES[tipoAgente]} · ${T`Leitura pausada`}</span><a tabindex="0" role="link" data-sel="ajustes">${T`Conexões`}</a>`;
   if(p.instalar) return `<span class="warn" title="${T`O Claude Code não está instalado neste computador. A leitura automática volta depois que você instalar.`}">${T`Instale o Claude Code`}</span><a tabindex="0" role="link" data-sel="ajustes">${T`Como instalar`}</a>`;
   if(p.conta) return `<span class="warn" title="${T`O Claude pediu login. A leitura automática volta depois que você entrar.`}">${T`Entre na sua conta do Claude`}</span><a tabindex="0" role="link" data-act="entrar-claude">${T`Entrar no Claude`}</a>`;
   return `<span class="warn" title="${T`O Claude recusou por limite do plano. Até lá, “Ler agora” ainda tenta.`}">${T`Claude no limite do plano até ${hhmm(p.ate)}`}</span>`;
@@ -422,7 +423,7 @@ function renderStatus(){
       :`<span><span class="dot err"></span>${T`Slack desconectado`}</span><a tabindex="0" role="link" data-sel="ajustes">${T`Como conectar`}</a>`}
     ${avisoClaude()?avisoClaude()
       :cfg().claude_auto===false?`<span title="${T`O Claude só lê as conversas quando você clica em “Ler agora”. Mude em Ajustes.`}">${T`Leitura manual`}</span>`
-      :`<span title="${T`O Claude lê sozinho as novidades das conversas que você acompanha (Haiku; Sonnet ao escrever). Mude em Ajustes.`}">${T`Leitura automática`}</span>`}</span>`;
+      :`<span title="${T`O Claude lê sozinho as novidades das conversas que você acompanha. Mude em Ajustes.`}">${T`Leitura automática`}</span>`}</span>`;
   if(S._html===h) return;   // sem mudança, o clique que está no meio do caminho não perde o botão
   S.innerHTML=S._html=h;
   if(foco) (foco.dataset.x?$(`[data-x="${foco.dataset.x}"]`,S):$$('[data-act],[data-sel]',S).find(x=>x.outerHTML===foco.outerHTML))?.focus({preventScroll:true});

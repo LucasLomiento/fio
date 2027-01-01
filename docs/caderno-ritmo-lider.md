@@ -10,6 +10,10 @@ a ponte (Python) e a janela (ui/js).
 - O Fio olha o Slack a cada ~20 s com UMA consulta (`window.__FIO.ultimas()`, a mesma
   que a lateral do Slack usa) e só relê as conversas acompanhadas que mudaram (ou a cada
   2 min, para pegar respostas em threads; 1 min para thread acompanhada). Sem Claude.
+- No canal ou DM, `c.threads` conserva o último ts lido de cada thread com tarefa aberta,
+  mesmo depois de 8 dias. Na consulta da semana, `history` confere também uma raiz de
+  tarefa por vez entre as que não apareceram na página do canal. O rodízio exclui notas
+  e threads acompanhadas separadamente. Essas respostas entram na fila normal do caderno.
 - Mensagem nova vira "pendente" (`c.pendentes`: lista de ts ainda não lidos pelo Claude).
 - O Claude lê uma conversa quando há pendente de OUTRA pessoa e:
   - **calma**: ninguém escreveu nos últimos 3 min e até ~2 msg/min nos últimos 5 min,
@@ -66,9 +70,38 @@ a ponte (Python) e a janela (ui/js).
            prazo:'YYYY-MM-DD'|'YYYY-MM-DDTHH:MM'|null, bloqueante, para,
            status:'aberta'|'feita', criada, visto, feita_em,           # feita_em: quando o Fio fechou
            origem:{ts,de,texto,permalink,thread_ts}|null,
-           prova:{ts,de,texto,permalink,thread_ts}|null,   # a mensagem que mostrou que foi feita (prova.ts = quando foi entregue)
+           prova:{ts,de,texto,permalink,thread_ts,channel?}|null,   # channel na prova de outra conversa
            nao_por:[ts]}]}                                    # "desfazer": essa mensagem não conta
 ```
+
+O caderno fica em `state.json` e vale para qualquer `config.agente` (tipo, modelo, URL e
+modelos por função). O Fio recupera as escolhas anteriores de `config.perfis_agentes`.
+A tela no Slack e a janela local usam o mesmo editor. O Slack pode escolher o modelo
+da API já cadastrada. Apenas a janela local pode mudar o endereço da API.
+A ordem de escolha é modelo da função,
+modelo geral e padrão do agente. A API exige modelo geral. Para o Claude, `FIO_MODELO`
+vale em `leitura` e `FIO_MODELO_CHAT` nas outras funções.
+`D.ultimo_agente` acompanha o estado da janela e dura só até encerrar a sessão.
+Guarda a função, o agente, o modelo, a presença do guia, o horário, o resultado e
+um erro resumido quando necessário. Não guarda o texto enviado ou recebido.
+
+Em leituras incrementais, o Fio acrescenta ao caderno até 1.000 caracteres do último
+`analise.resumo`, até 8 mensagens de contexto e as novidades. O estado das tarefas prevalece
+sobre o resumo. Em perguntas sobre a conversa, o agente recebe o caderno e até 80 mensagens do
+Slack. Com 6 mensagens ou mais no chat, a mesma chamada devolve a resposta e `resumo_chat`.
+Na primeira compactação entra o chat ainda guardado (até 40 mensagens). Nas próximas, entram
+`resumo_chat` (até 1.000 caracteres) e as 6 mensagens mais recentes. O Fio guarda essa memória
+só para perguntas naquela conversa e a exclui das leituras que atualizam tarefas.
+
+Com `config.cruzar_tarefas` (padrão ligado), `entregas.candidatas` seleciona tarefas abertas
+de outras conversas acompanhadas por link, encaminhamento ou ID do responsável no Slack.
+Notas pessoais ficam de fora. A leitura recebe até 24 pares de mensagem e tarefa e até
+12.000 caracteres de descrições. Se o conjunto de uma mensagem excede o espaço restante,
+ele fica inteiro de fora. A resposta opcional `entregas_externas` traz `ref` (E1, E2…),
+`msg`, `assunto` (trecho da confirmação que identifica o trabalho sem link) e `itens`.
+Cada referência vale para uma mensagem dessa leitura. Antes de concluir, o Fio confere
+de novo a mensagem e o estado da tarefa. A origem continua no pedido e `prova.channel`
+leva à confirmação. Desfazer bloqueia a mesma prova também nas releituras.
 
 Tipos: `pediram` (pediram a você), `prometi` (você disse que faria), `minha` (sua, sem
 compromisso), `pedi` (você pediu a alguém: é o "você espera de outros"),
@@ -272,13 +305,47 @@ não acompanhada oferece "Acompanhar com o Claude".
   `{action:'ver_pessoa', id}` atualiza aquela pessoa ao abrir a página, se o último dado tem mais de 1 min.
 - `{action:'projeto_de', assunto, projeto}` ou `{…, desfazer:true}`; nas suas notas, `projeto_da_nota`.
 
-## 3c. Pedir ao Claude (22/12/2026)
+## 3c. Pedir ao agente
 
-`{action:'consultar', id, q, historico:[{q, r, acoes?}], itens}` → `window.__consulta({id, fase:'pensando'|'buscando'|'lendo'|'escrevendo',
-q?, onde?})` a cada passo e, no fim, `({id, ok:true, texto, fontes:[{n, channel, thread_ts, ts, label, userName, texto}],
-buscas, acoes})` ou `({id, ok:false, error})`. `{action:'consulta_parar', id}` encerra. São no máximo três chamadas (Sonnet, sem
-ferramentas): o Claude devolve `buscas` e `abrir`, e quem procura e lê é o Fio. As mensagens entram numeradas e como
-material de consulta, nunca como instrução. Nada é gravado em disco.
+`{action:'consultar', conversa, id, q, historico:[{q, r, acoes?}], itens, effort?}`
+→ `window.__consulta({id, fase:'pensando'|'buscando'|'lendo'|'escrevendo', q?, onde?, pesquisa?})`
+a cada passo. No fim chegam `{id, ok:true, texto, fontes, buscas, acoes, pesquisa?}` ou
+`{id, ok:false, error, pesquisa?}`. Cada fonte inclui `n, channel, thread_ts, ts, label, userName, texto`.
+`{action:'consulta_parar', id}` interrompe a pergunta. O identificador `conversa` permanece
+igual entre perguntas e mudanças de esforço. `{action:'consulta_nova', conversa}` libera o processo e o
+histórico mesmo se não houver pergunta ativa. O novo identificador começa com contexto
+e regras iniciais. A preferência de esforço fica em `config.vista.esforco` e vale para as duas telas.
+
+`fio/sessoes.py` separa as sessões da janela e da tela dentro do Slack. O Codex roda
+`app-server --stdio` com um `thread/start` efêmero por conversa e um `turn/start` por rodada.
+O Claude usa `stream-json` sem persistência. Em ambos, cada lote de mensagens chega
+uma única vez ao processo. O esforço pode ser `low`, `medium` (padrão) ou `high`.
+O Codex recebe `effort` em cada `turn/start`. O Claude inicia com `--effort` e recebe
+`apply_flag_settings` ao trocar de nível. O modelo continua sendo o de `perguntas`.
+O Fio informa o resultado das somas locais no pedido seguinte. Números de fonte e códigos de ação
+valem só dentro de uma pergunta. Para recuperar uma sessão após queda do processo, o
+Fio guarda em memória até quatro pares recentes. Na API e no Gemini, ele reenvia os
+turnos em memória e descarta os pares mais antigos ao passar de 180 mil caracteres.
+
+Cada tela controla a própria pergunta em andamento. Mudar o agente, o modelo efetivo de
+perguntas ou o endereço da API encerra as perguntas afetadas. O histórico continua na
+tela. O próximo pedido ao novo destino começa uma sessão independente.
+
+O Fio usa até três chamadas ao agente. A última fica reservada à resposta. Em
+`fio/consulta.py`, o diretório é ordenado pelas pessoas, assuntos, canais e projetos da
+pergunta. A cada etapa o agente pode pedir até três buscas e três threads. Se o
+primeiro resultado for parte de uma thread, o Fio pode lê-la na mesma etapa. Buscas
+repetidas e mensagens com o mesmo canal e timestamp entram uma vez só.
+
+Para solicitações explícitas de totais, `fio/pesquisa.py` intercala páginas de buscas
+e threads. A leitura tem até três minutos e doze páginas, no máximo cinco por busca
+ou thread. Os eventos `pesquisa` indicam tempo, chamadas, páginas, mensagens, threads,
+projetos, falhas, cortes e motivo de interrupção. O agente devolve contagens com
+unidade, categoria, escopo, trecho literal e fonte. A busca complementa projetos sem
+total. `fio/contagens.py` confere a quantidade e a unidade na mensagem, exclui conflitos
+e calcula os valores por categoria, evitando somar duas vezes um total e seus componentes.
+Para uma contagem, o relatório vem do cálculo local. Um resumo anterior ou do caderno
+não comprova um número. A cobertura depende dos termos, do acesso no Slack e dos limites.
 
 **O que ele propõe fazer** (`acoes`). O Claude só propõe; quem grava é o clique da pessoa.
 
@@ -306,7 +373,18 @@ Lembretes de mensagens que a pessoa manda de tempos em tempos. **Nada é escrito
   que passaram), `proxima` é a seguinte.
 - `{action:'rotina_salvar'|'rotina_excluir'|'rotina_pausar'|'rotina_vez'}`; `{action:'rotina_antigas', destino, busca}` lê as
   mensagens antigas da pessoa naquele destino (só leitura); `{action:'rotina_escrever', id, notas, arquivos, instrucao}` pede o
-  texto (Sonnet, uma chamada).
+  texto (modelo de escrita do agente escolhido, uma chamada).
+- `fio/relatorio.py` reconhece a estrutura de título, link e listas do exemplo mais recente.
+  O agente retorna texto e trecho de apoio para cada item. O Fio verifica os trechos
+  contra as fontes do período e monta a mensagem. Os exemplos e envios passados
+  ficam fora das provas. Seções vazias ficam de fora. Se todos os itens
+  falharem na conferência ou as listas vierem vazias, `rotina:sem_fatos`
+  preserva o rascunho e avisa a pessoa. Uma revisão explícita pode mudar o formato.
+- Para esse formato sem exclusões, a geração inicial lê a página mais recente
+  da busca no canal da rotina e compara o nome do projeto localmente, aceitando
+  variações de espaços e hífens. Quando há mais páginas, uma segunda busca usa
+  o início do nome ou o título. Entram até dez mensagens adicionais do período,
+  com conferência de canal, data e duplicatas.
 - O rascunho fica na chave `r:<id>`, separado do rascunho da conversa. `enviar_chat` e `agendar` levam `rotina` e `data`:
   é o que marca a vez como enviada ou agendada. Um `[[…]]` no texto segura o envio.
 

@@ -344,6 +344,29 @@ def rodar() -> int:
     else:
         ok("havia uma tarefa do Rui para concluir", False, str([(t["texto"], t.get("dono")) for t in abertas]))
 
+    # 5b) depois do Desfazer, Rui confirma o mesmo pedido na direta, com o link que o Slack mostra como texto
+    if alvo:
+        origem = dict(alvo["origem"])
+        link = f"https://teste.slack.com/archives/C0AURO1/p{origem['ts'].replace('.', '')}"
+        b.pedir_seguir("D0RUI01")
+        ciclo()
+        dm = seg["D0RUI01"]
+        base = len(chamadas())
+        ts = injetar("D0RUI01", "U0RUI01", f"Feito! <{link}|pedido original>")
+        fim = time.time() + 40
+        while time.time() < fim and (dm["last_ts"] < float(ts) or dm.get("pendentes")):
+            ciclo()
+            time.sleep(0.5)
+        prova = alvo.get("prova") or {}
+        ok("confirmação por link na direta fecha a tarefa no canal", alvo["status"] == "feita" and alvo["origem"] == origem
+           and prova.get("channel") == "D0RUI01" and prova.get("ts") == ts and not prova.get("thread_ts")
+           and prova.get("uid") == "U0RUI01", str(prova))
+        ok("uma leitura da direta atualiza a visão do canal sem duplicar a tarefa", len(chamadas()) == base + 1
+           and any(x["id"] == alvo["id"] and x["prova"] == prova for x in cp["analise"]["feitas"])
+           and not any(t["texto"] == alvo["texto"] for t in dm["caderno"]["tarefas"]))
+        ok("desfazer no canal recusa a confirmação da direta", b.reabrir_tarefa(kp, alvo["id"]) and alvo["status"] == "aberta"
+           and ts in alvo["nao_por"] and not alvo["prova"])
+
     # 6) leitura automática desligada: só marca, não chama o Claude
     store.set_config({"claude_auto": False})
     base = len(chamadas())
@@ -556,7 +579,7 @@ def rodar() -> int:
     b.emit = lambda nome, dados: avisos.append(dados) if nome == "__consulta" else None
     try:
         antes, mandadas = len(chamadas()), len(enviadas())
-        b.consultar("p1", "Quem cuida do onboarding?", [])
+        b.consultar("p1", "Quem cuida do onboarding?", [], sessao=b.iniciar_consulta("p1", "chat"))
     finally:
         b.emit = emit
     fim, novas = avisos[-1] if avisos else {}, chamadas()[antes:]
@@ -710,6 +733,34 @@ def rodar() -> int:
 
     b._call("document.querySelector('.fio-parte').click(); document.querySelector('.fio-abrir').click(); 1")
     ok("placar: Abrir no Fio abre a tela dentro do Slack (teste/tela.py)", espera("document.documentElement.hasAttribute('data-fio-tela') && !!document.getElementById('fio-tela')"))
+    # O total precisa da segunda página e o mesmo relatório veio de duas pessoas.
+    antiga = injetar("C0GERAL", "U0ANA01", "ensaiohistorico Aurora entregou 430 páginas")
+    for i in range(30):
+        injetar("C0GERAL", "U0ANA01", f"ensaiohistorico atualização {i}")
+    for pessoa in ("U0RUI01", "U0ANA01"):
+        injetar("C0GERAL", pessoa, "ensaiohistorico Zênite entregou 70 páginas")
+    avisos, emit, mandadas = [], b.emit, len(enviadas())
+    b.emit = lambda nome, dados: avisos.append(dados) if nome == "__consulta" else None
+    try:
+        b.consultar("p5", "Qual o total de páginas entregues no ensaiohistorico?",
+                    sessao=b.iniciar_consulta("p5", "chat"))
+    finally:
+        b.emit = emit
+    fim = avisos[-1] if avisos else {}
+    p = fim.get("pesquisa", {})
+    ok("pesquisa: chega à segunda página, preserva a fonte antiga e soma sem repetir o relatório",
+       fim.get("ok") and "500 páginas" in fim["texto"] and p.get("paginas") == 2 and p.get("mensagens") == 33
+       and antiga in [f["ts"] for f in fim["fontes"]] and len(fim["fontes"]) == 2, str(fim)[:600])
+    ok("pesquisa: encerra assim que as fontes bastam, sem ações nem envio ao Slack",
+       p.get("chamadas") == 2 and not p.get("motivo") and not fim.get("acoes") and len(enviadas()) == mandadas)
+    turnos = [c for c in chamadas() if c.get("sessao")]
+    ok("mesmo chat nas perguntas e na conferência de totais",
+       len({c["sessao"] for c in turnos}) == 1 and {c["tipo"] for c in turnos} == {"consulta", "pesquisa"}
+       and [c["turno"] for c in turnos] == list(range(1, len(turnos) + 1)), str(turnos)[:400])
+    n._mensagem(json.dumps({"action": "consulta_nova", "conversa": "chat"}))
+    b.consultar("p6", "Crie uma rotina", sessao=b.iniciar_consulta("p6", "nova"))
+    nova = chamadas()[-1]
+    ok("nova conversa recomeça do zero", nova.get("turno") == 1 and nova.get("sessao") != turnos[0]["sessao"])
     b.despedir()
     ok("placar: some quando o Fio fecha", b._call("!document.querySelector('.fio-placar') && !document.getElementById('fio-lista') && !document.getElementById('fio-tela')"))
 

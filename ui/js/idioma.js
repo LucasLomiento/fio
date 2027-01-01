@@ -8,6 +8,15 @@ const IDIOMA=IDIOMAS[localStorage.getItem('fio.idioma')]?localStorage.getItem('f
 const LOCALE=IDIOMAS[IDIOMA][1];
 const DIC=IDIOMA==='pt'?null:(window.FIO_TEXTOS||{})[IDIOMA]||{};
 const SEM_TRADUCAO=new Set(), MOLDES=new Map();
+// Só os moldes da interface mudam de nome. Os valores interpolados (mensagens, nomes,
+// projetos…) e as referências ao histórico do Claude Code ficam como vieram.
+const NOMES_AGENTES={claude:'Claude',codex:'Codex',gemini:'Gemini',api:'API',invalido:IDIOMA==='en'?'AI':'IA'};
+let tipoAgente='claude';
+function comNomeAgente(texto){
+  if(tipoAgente==='claude') return texto;
+  const nome=tipoAgente==='api'?{pt:'modelo da API',en:'API assistant',es:'asistente de la API'}[IDIOMA]:NOMES_AGENTES[tipoAgente];
+  return texto.replace(/\bClaude\b(?! Code)/g,nome);
+}
 function molde(texto){
   const chave=texto.replace(/\s+/g,' ').trim();
   if(!chave) return [texto];
@@ -17,10 +26,13 @@ function molde(texto){
 }
 function T(partes,...v){
   if(typeof partes==='string') return DIC?molde(partes).join(''):partes;
-  if(!DIC) return partes.reduce((o,p,i)=>o+v[i-1]+p);
+  if(!DIC && tipoAgente==='claude') return partes.reduce((o,p,i)=>o+v[i-1]+p);
   let m=MOLDES.get(partes);
-  if(!m) MOLDES.set(partes,m=molde(partes.reduce((o,p,i)=>o+'{'+(i-1)+'}'+p)));
-  return m.map((p,i)=>i%2?v[p]:p).join('');
+  if(!m){
+    const formato=DIC?molde(partes.reduce((o,p,i)=>o+'{'+(i-1)+'}'+p)):partes;
+    MOLDES.set(partes,m=formato.map(comNomeAgente));
+  }
+  return DIC?m.map((p,i)=>i%2?v[p]:p).join(''):m.reduce((o,p,i)=>o+v[i-1]+p);
 }
 // dias e datas: "22/12" em português e espanhol, "Dec 22" em inglês (12/22 e 22/12 se confundem)
 const DIAS=[T`domingo`,T`segunda`,T`terça`,T`quarta`,T`quinta`,T`sexta`,T`sábado`];
@@ -46,4 +58,13 @@ if(DIC){
     if(n.nodeType===3){ if(n.parentNode.nodeName!=='SCRIPT' && /\p{L}{2}/u.test(n.data)) n.data=T(n.data); }
     else for(const a of ['title','aria-label','placeholder']) if(n.getAttribute(a)) n.setAttribute(a,T(n.getAttribute(a)));
   }
+}
+const ROTULOS_AGENTE=Array.from(document.querySelectorAll('[data-nome-agente]'),el=>[el,el.textContent]);
+function nomeAgenteMudou(tipo='claude'){
+  if(!Object.hasOwn(NOMES_AGENTES,tipo)) tipo='invalido';
+  if(tipo===tipoAgente) return false;
+  tipoAgente=tipo;
+  MOLDES.clear();
+  for(const [el,original] of ROTULOS_AGENTE) el.textContent=comNomeAgente(original);
+  return true;
 }
